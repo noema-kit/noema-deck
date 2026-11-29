@@ -1,6 +1,9 @@
-/* Galaxy: deep space. A near-black sky that the map fills with glowing gas and
-   far stars, warm starlight for words, indigo plates and champagne as the one
-   accent. Names are set in the system's serif, italic. */
+/* Galaxy: deep space. The map is a black sky that glowing gas and far stars
+   fill, and the plates around it are the same night: near black, with a few
+   faint stars that stay put as the map moves. Words are cool starlight, a pale
+   amber is the one accent, as the warm stars are, and names are set in the
+   system's serif, italic. Everything is matte: hairlines and light washes,
+   no gloss and no glow on the controls. */
 
 :root {
   color-scheme: dark;
@@ -9,36 +12,48 @@
   --display-style: italic;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  --canvas: #05060e;
-  --surface: #0a0c18;
-  --raised: #161a2e;
-  --ink: #ece7dc;
-  --muted: #8a91ad;
-  --accent: #e6c48a;
-  --on-accent: #0a0c18;
-  --accent-line: rgb(230 196 138 / 0.6);
-  --accent-wash: rgb(230 196 138 / 0.08);
-  --danger: #e48a7a;
-  --danger-wash: rgb(228 138 122 / 0.12);
-  --live: #e6c48a;
-  --ready: #e6c48a;
-  --quiet: #8ea2d8;
-  --line: rgb(142 160 220 / 0.13);
-  --field: rgb(142 160 220 / 0.06);
-  --scrim: rgb(5 6 14 / 0.6);
-  --shadow: 0 16px 44px rgb(0 0 0 / 0.6);
-  --primary-fill: rgb(230 196 138 / 0.14);
-  --primary-ink: #e6c48a;
-  --primary-line: rgb(230 196 138 / 0.5);
+  --canvas: #04050a;
+  --surface: #07080e;
+  --raised: #131624;
+  --ink: #e6e8ee;
+  --muted: #8a92a6;
+  --accent: #e3c89b;
+  --on-accent: #07080e;
+  --accent-line: rgb(227 200 155 / 0.55);
+  --accent-wash: rgb(227 200 155 / 0.08);
+  --danger: #e8877c;
+  --danger-wash: rgb(232 135 124 / 0.12);
+  --live: #a9c4ff;
+  --ready: #e3c89b;
+  --quiet: #5d6782;
+  --line: rgb(185 200 240 / 0.1);
+  --field: rgb(185 200 240 / 0.05);
+  --scrim: rgb(2 3 7 / 0.66);
+  --shadow: 0 18px 50px rgb(0 0 0 / 0.7);
+  --primary-fill: rgb(227 200 155 / 0.12);
+  --primary-ink: #e3c89b;
+  --primary-line: rgb(227 200 155 / 0.45);
+  --tip: #181b28;
+  --thumb: #151827;
+  /* The monitor's two series as starlight, blue-white and amber, checked for colour-blind readers on this surface. */
+  --series-in: #7393dc;
+  --series-out: #c4824f;
 
-  --map-canvas: #05060e;
-  --map-ink: #ece7dc;
-  --map-accent: #e6c48a;
+  --map-canvas: #04050a;
+  --map-ink: #e6e8ee;
+  --map-accent: #e3c89b;
   --map-link: #8ea2d8;
-  --map-node: #ece7dc;
-  --map-faded: #8a91ad;
-  --map-live: #e6c48a;
+  --map-node: #e6e8ee;
+  --map-faded: #8a92a6;
+  --map-live: #a9c4ff;
   --map-name: italic 400 14.5px var(--font-display);
   --map-top: 500 17px var(--font-display);
   --map-count: 600 11px var(--font-ui);
 }
+
+/* The plates share one sky, fixed to the window, so the stars run on from the
+   list to the panel to a sheet. The terminals stay plain for reading. */
+#list, #panel, #monitor, .sheet, .settings > header {
+  background: url("sky.svg") 0 0 / 640px 640px fixed, var(--surface);
+}
+#settings-nav { background: url("sky.svg") 0 0 / 640px 640px fixed, var(--canvas); }

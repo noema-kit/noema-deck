@@ -71,7 +71,7 @@ Every rule lives in the core: a refused link, a domain's count, which sessions a
 The map is one canvas, because a pan or a zoom repaints every domain on every frame.
 
 - **View and painter.** `map.js` owns the view, its motion, hit testing, names and counts. The theme's painter draws the backdrop, links and domains. [Themes](themes.md#the-painter) gives the interface.
-- **A frame only when something changed.** A still map costs nothing.
+- **A frame only when something changed.** A still map costs nothing. A painter that prepares something slow, as Galaxy's gas, does it between frames and asks for frames only while it fades in.
 - **Sharp on any screen.** The canvas is sized again when the window moves to a screen of another pixel ratio, which leaves its size alone.
 - **Hit testing is arithmetic.** The domain under the pointer is the nearest one within reach. No element stands for one.
 

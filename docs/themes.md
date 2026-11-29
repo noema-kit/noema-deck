@@ -55,7 +55,7 @@ Tokens on `:root`, per mode under `:root[data-mode="light"]` and `:root[data-mod
 
 A **body** is one domain as drawn: `domain`, `top` (a root domain), `count`, `warmth` (1 for today's work, falling to 0 over three months), `live` (a session runs there now), and on each frame `x`, `y`, `size` and `dim`.
 
-A **scene** is one frame: `ctx`, `width`, `height`, `ratio`, `view`, `ink` (the map tokens), the `bodies` in view, the `links` in view as `{ from, to, second }` where `second` marks a subdomain's link to a further parent, `focus` and `hover`.
+A **scene** is one frame: `ctx`, `width`, `height`, `ratio`, `view`, `ink` (the map tokens), the `bodies` in view, the `links` in view as `{ from, to, second }` where `second` marks a subdomain's link to a further parent, `focus` and `hover`, the frame's time `now`, and `redraw()`, which asks for another frame, so a painter can fade in what it prepared in the background.
 
 ## Adding a theme
 

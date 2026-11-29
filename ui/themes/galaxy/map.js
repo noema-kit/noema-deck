@@ -25,14 +25,18 @@ const DUST = [
 ];
 
 // What the gas glows with: the red, green and blue one cloud adds at its
-// middle, and the share of clouds that take that colour.
+// middle, and the share of clouds that take that colour. As in a photograph
+// of the Milky Way: blue starlight, warm dust, and a little of the teal of
+// oxygen and the rose of hydrogen.
 const GAS = [
-  [[1.5, 3.1, 9], 0.5],
-  [[0.7, 4.4, 5.8], 0.2],
-  [[4.2, 2, 7.6], 0.2],
-  [[6.6, 3.1, 2.8], 0.1],
+  [[1.5, 3, 7.8], 0.45],
+  [[5.8, 3.7, 2.3], 0.2],
+  [[0.8, 4, 5], 0.2],
+  [[5.4, 2.2, 3.4], 0.15],
 ];
-const SPACE = [5, 6, 14]; // The sky where no gas glows.
+const SPACE = [3, 4, 9]; // The sky where no gas glows: black, a shade towards blue.
+const FADE = 900; // Milliseconds the gas takes to come up once it is painted.
+const SLICE = 8; // Milliseconds of painting the gas between frames.
 
 const mod = (value, by) => ((value % by) + by) % by;
 
@@ -113,8 +117,18 @@ function dust({ seed, count, size }, ratio) {
   });
 }
 
-/** The glowing gas behind everything: a faint band from the lower left to the upper right. */
-function nebula() {
+/**
+ * The glowing gas behind everything: a faint band from the lower left to the
+ * upper right. It takes a moment to paint, so it is painted a slice at a time
+ * between frames, and the map draws the sky without it until it is done.
+ */
+async function nebula() {
+  let lap = performance.now();
+  const breathe = async () => {
+    if (performance.now() - lap < SLICE) return;
+    await new Promise((resume) => setTimeout(resume));
+    lap = performance.now();
+  };
   // The glow is summed as fractions on a coarse grid and only then turned into
   // pixels with a little grain. Painted straight in the 256 levels a canvas
   // keeps, a glow this dark shows as bands.
@@ -140,6 +154,7 @@ function nebula() {
   // A few wide clouds give the band its body, many small ones its texture, and
   // dark lanes of dust then cut through it.
   for (let puff = 0; puff < 260; puff += 1) {
+    await breathe();
     const wide = puff < 60;
     let pick = next();
     const [colour] = GAS.find(([, share]) => (pick -= share) < 0) ?? GAS[0];
@@ -155,38 +170,42 @@ function nebula() {
     });
   }
 
-  return paint(cols * scale, rows * scale, (ctx) => {
-    const image = ctx.createImageData(cols * scale, rows * scale);
-    for (let y = 0; y < image.height; y += 1) {
-      const fy = Math.min(rows - 1.001, y / scale);
-      const [row, down] = [Math.floor(fy), fy % 1];
-      for (let x = 0; x < image.width; x += 1) {
-        const fx = Math.min(cols - 1.001, x / scale);
-        const [col, right] = [Math.floor(fx), fx % 1];
-        const [above, below] = [(row * cols + col) * 3, ((row + 1) * cols + col) * 3];
-        const [at, grain] = [(y * image.width + x) * 4, Math.random() - 0.5];
-        for (let channel = 0; channel < 3; channel += 1) {
-          const top = gas[above + channel] + (gas[above + 3 + channel] - gas[above + channel]) * right;
-          const low = gas[below + channel] + (gas[below + 3 + channel] - gas[below + channel]) * right;
-          image.data[at + channel] = SPACE[channel] + top + (low - top) * down + grain;
-        }
-        image.data[at + 3] = 255;
+  const canvas = Object.assign(document.createElement("canvas"), { width: cols * scale, height: rows * scale });
+  const ctx = canvas.getContext("2d");
+  const image = ctx.createImageData(cols * scale, rows * scale);
+  for (let y = 0; y < image.height; y += 1) {
+    await breathe();
+    const fy = Math.min(rows - 1.001, y / scale);
+    const [row, down] = [Math.floor(fy), fy % 1];
+    for (let x = 0; x < image.width; x += 1) {
+      const fx = Math.min(cols - 1.001, x / scale);
+      const [col, right] = [Math.floor(fx), fx % 1];
+      const [above, below] = [(row * cols + col) * 3, ((row + 1) * cols + col) * 3];
+      const [at, grain] = [(y * image.width + x) * 4, Math.random() - 0.5];
+      for (let channel = 0; channel < 3; channel += 1) {
+        const top = gas[above + channel] + (gas[above + 3 + channel] - gas[above + channel]) * right;
+        const low = gas[below + channel] + (gas[below + 3 + channel] - gas[below + channel]) * right;
+        image.data[at + channel] = SPACE[channel] + top + (low - top) * down + grain;
       }
+      image.data[at + 3] = 255;
     }
-    ctx.putImageData(image, 0, 0);
+  }
+  ctx.putImageData(image, 0, 0);
 
-    // Stars too far to tell apart, thickest where the gas is.
-    for (let speck = 0; speck < 900; speck += 1) {
-      const [u, v] = along(1.3);
-      ctx.fillStyle = fade("#dfe6ff", 0.05 + 0.2 * next());
-      ctx.beginPath();
-      ctx.arc(u * image.width, v * image.height, 0.4 + 0.5 * next(), 0, TAU);
-      ctx.fill();
-    }
-  });
+  // Stars too far to tell apart, thickest where the gas is.
+  for (let speck = 0; speck < 900; speck += 1) {
+    const [u, v] = along(1.3);
+    ctx.fillStyle = fade("#dfe6ff", 0.05 + 0.2 * next());
+    ctx.beginPath();
+    ctx.arc(u * image.width, v * image.height, 0.4 + 0.5 * next(), 0, TAU);
+    ctx.fill();
+  }
+  return canvas;
 }
 
-let gas = null; // Painted on first use, as it takes a moment.
+let gas = null; // The gas once painted, which is begun on first use.
+let painting = null;
+let gasAt = 0; // When the gas was ready, from which it fades in.
 let tiles = [];
 
 export default {
@@ -205,17 +224,28 @@ export default {
     tiles = DUST.map((layer) => ({ ...layer, tile: dust(layer, ratio) }));
   },
 
-  backdrop({ ctx, width, height, view: { x, y, k } }) {
-    gas ??= nebula();
+  backdrop({ ctx, width, height, view: { x, y, k }, now, redraw }) {
+    painting ??= nebula().then((canvas) => {
+      [gas, gasAt] = [canvas, performance.now()];
+      redraw();
+    });
     // The world point in the middle of the window, which the backdrop drifts against.
     const [wx, wy] = [(width / 2 - x) / k, (height / 2 - y) / k];
 
-    // The gas slides a little and then no further, however far the map is panned.
-    const slack = 140;
-    const slide = (far) => slack * Math.tanh((far * 0.04) / slack);
-    const scale = Math.max((width + slack * 2) / gas.width, (height + slack * 2) / gas.height);
-    const [across, down] = [gas.width * scale, gas.height * scale];
-    ctx.drawImage(gas, (width - across) / 2 - slide(wx), (height - down) / 2 - slide(wy), across, down);
+    ctx.fillStyle = `rgb(${SPACE})`;
+    ctx.fillRect(0, 0, width, height);
+    if (gas) {
+      // The gas slides a little and then no further, however far the map is panned.
+      const slack = 140;
+      const slide = (far) => slack * Math.tanh((far * 0.04) / slack);
+      const scale = Math.max((width + slack * 2) / gas.width, (height + slack * 2) / gas.height);
+      const [across, down] = [gas.width * scale, gas.height * scale];
+      const shown = clamp((now - gasAt) / FADE, 0, 1);
+      ctx.globalAlpha = 1 - (1 - shown) ** 2;
+      ctx.drawImage(gas, (width - across) / 2 - slide(wx), (height - down) / 2 - slide(wy), across, down);
+      ctx.globalAlpha = 1;
+      if (shown < 1) redraw();
+    }
 
     for (const { tile, drift, swell } of tiles) {
       const grown = k ** swell;

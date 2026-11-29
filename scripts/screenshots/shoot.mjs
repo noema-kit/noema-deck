@@ -35,6 +35,8 @@ async function shot(name) {
   console.log("took", name);
 }
 
+// In front, as a page out of sight gets no frames and slow timers.
+await call("Page.bringToFront");
 await call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false });
 await call("Page.navigate", { url: page });
 await sleep(2500);
@@ -113,6 +115,7 @@ await run(`
   deck.app.show("map");
   deck.$("close-panel").click(); await deck.wait(300);
   await deck.fit();
+  await deck.wait(3000); // The gas is painted between frames and then fades in.
 `);
 await shot("galaxy");
 socket.close();

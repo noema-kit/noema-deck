@@ -343,6 +343,8 @@ export class MapView {
       links: this.#links.filter(({ from, to }) => from.seen || to.seen),
       focus: this.focus,
       hover: this.hover,
+      now,
+      redraw: () => this.redraw(),
     };
     painter.backdrop(scene);
     painter.links(scene);
