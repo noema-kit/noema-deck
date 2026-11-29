@@ -32,7 +32,7 @@ cargo test --workspace
 scripts/selftest.sh
 ```
 
-The self-test drives the map, the session list, terminal panes, the monitor, a new session, an import, Settings with its Profile and Usage pages, and shortcuts from inside the page. It uses a fixture store, fixture sessions with a reply's tokens each, and stand-ins for Claude Code, Codex and Antigravity, so it changes nothing of yours, and reads only what this machine is doing, for the monitor.
+The self-test drives the map, the session list, terminal panes, the monitor, a new session, an import, Settings with its Profile and Usage pages, and shortcuts from inside the page. It uses a fixture store, fixture sessions with a reply's tokens each, and stand-ins for Claude Code, Codex and Antigravity, so it changes nothing of yours, and reads only what this machine is doing, for the monitor. It shortens Deck's waits on panes (`timing` in `ui/app.js`), and each step that tests one waits it out, so a run takes about fifteen seconds. The steps build on one another, so they run as a whole.
 
 By default the local server gives the page to a headless Chrome, so no window opens and nothing takes your focus; `CHROME` names another Chromium browser. `scripts/selftest.sh window` runs it in the real desktop window instead, which also proves what only the window does: its commands, its version and zooming. Run that before a release.
 

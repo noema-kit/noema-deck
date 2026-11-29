@@ -155,14 +155,13 @@ done
 browser=$!
 
 # The page reports when every step has run, and the server then exits.
-waited=0
+deadline=$(($(date +%s) + 300))
 while kill -0 "$server" 2> /dev/null; do
-    if [ "$waited" -ge 300 ]; then
+    if [ "$(date +%s)" -ge "$deadline" ]; then
         echo "The self-test did not finish in five minutes" >&2
         kill "$server"
     fi
-    sleep 1
-    waited=$((waited + 1))
+    sleep 0.1
 done
 status=0
 wait "$server" || status=$?

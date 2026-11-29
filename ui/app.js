@@ -17,9 +17,12 @@ const WIDTHS = { list: [200, 264, 520], panel: [260, 320, 560] };
 const MAP_ROOM = 240; // The least width the list and the panel leave the map.
 // The sizes the window can be zoomed to, as multiples of its actual size.
 const ZOOMS = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
-const QUIET = 3000; // Milliseconds without output before an open session counts as quiet.
-const LINGER = 2000; // A pane whose process ends sooner stays up, so what it printed can be read.
-const SETTLE = 5000; // Milliseconds a new pane spends drawing itself before its output counts as news.
+/** How long Deck waits on a pane, in milliseconds. The self-test shortens these and waits each one out. */
+export const timing = {
+  quiet: 3000, // Without output before an open session counts as quiet.
+  linger: 2000, // A pane whose process ends sooner stays up, so what it printed can be read.
+  settle: 5000, // A new pane spends drawing itself before its output counts as news.
+};
 const REREAD = 10000; // Milliseconds between readings of the agents' sessions while some are open.
 const CLICK = 220; // Milliseconds a click on a session waits, in case it is the first of a double click.
 const SHOWN = 8; // Sessions a domain in the list shows before it offers the rest.
@@ -740,7 +743,7 @@ function moodOf(pane, now) {
   const said = pane.status.now?.state;
   if (said === "blocked") return "blocked";
   if (said) return said === "working" ? "active" : said !== "idle" && pane.fresh ? "ready" : "quiet";
-  return now - pane.heard < QUIET ? "active" : pane.unseen ? "ready" : "quiet";
+  return now - pane.heard < timing.quiet ? "active" : pane.unseen ? "ready" : "quiet";
 }
 
 /** Marks each open session as active, blocked, ready, quiet or ended. */
@@ -1703,12 +1706,12 @@ async function follow(pane) {
     if (!panes.includes(pane)) return;
     if (reply.data) {
       pane.heard = Date.now();
-      if (!seen(pane) && pane.heard - pane.born > SETTLE) pane.unseen = true;
+      if (!seen(pane) && pane.heard - pane.born > timing.settle) pane.unseen = true;
       pane.term.write(reply.data);
     }
     if (reply.exited) {
       // A process that ends at once most likely failed, and what it printed says why.
-      if (Date.now() - pane.born > LINGER) return closePane(pane);
+      if (Date.now() - pane.born > timing.linger) return closePane(pane);
       pane.ended = true;
       pane.term.write("\r\n\x1b[2mEnded.\x1b[0m\r\n");
       return arrange();

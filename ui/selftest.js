@@ -3,7 +3,7 @@
 // real desktop window, with fixtures in place of the store, the sessions and
 // the agents, and only then is this file loaded.
 
-import { map, panes, screenText, send, setWidth, showList, state } from "./app.js";
+import { map, panes, screenText, send, setWidth, showList, state, timing } from "./app.js";
 
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -363,9 +363,9 @@ const steps = [
   ["a session that writes out of sight is marked ready, and the open panes are kept", async () => {
     const alpha = panes.find((pane) => pane.title.textContent === "Alpha");
     expect(alpha.node.hidden, "Alpha was still on screen");
-    await until("Alpha to settle", () => Date.now() - alpha.born > 5200, 8000);
+    await until("Alpha to settle", () => Date.now() - alpha.born > timing.settle + 200);
     await send("pane", { command: "write", args: { pane: alpha.id, data: "ping\r" } });
-    await until("Alpha to be ready", () => row("open-list", "Alpha")?.querySelector(".dot.ready"), 8000);
+    await until("Alpha to be ready", () => row("open-list", "Alpha")?.querySelector(".dot.ready"));
     expect($("show-shell").classList.contains("ready"), "the terminal button showed nothing");
     const { open, layout } = (await snapshot()).panes;
     expect(open.length === 2 && layout === 1, `the panes kept were ${JSON.stringify({ open, layout })}`);
@@ -388,7 +388,7 @@ const steps = [
     await until("the shell's prompt", () => shell().includes("$"));
     type("echo deck-$((6*7))\r");
     await until("the shell's answer", () => shell().includes("deck-42"));
-    await sleep(2000);
+    await sleep(timing.linger);
     type("exit\r");
     await until("the shell's pane to close", () => onScreen() === 1 && titles("open-list").join() === "Alpha");
   }],
@@ -409,7 +409,7 @@ const steps = [
 
     type(`${says("state=working:app=stand-in")}; sleep 30\r`);
     await until("the pane at work", () => mood() === "active");
-    await sleep(3500); // Longer than a pane without reports takes to count as quiet.
+    await sleep(timing.quiet + 500); // Longer than a pane without reports takes to count as quiet.
     expect(mood() === "active", `a silent program at work shows as ${mood()}`);
 
     // Interrupting the sleep leaves the shell free to report again.
@@ -420,7 +420,7 @@ const steps = [
     expect(waits === "Waiting for your answer: Red or blue?", `the pane waits with "${waits}"`);
 
     // Finished while the map is in view, it is ready, and no longer waits.
-    type(`sleep 1; ${says("state=done")}\r`);
+    type(`sleep 0.3; ${says("state=done")}\r`);
     $("show-map").click();
     await until("the pane ready", () => mood() === "ready" && $("show-shell").className.includes("ready"));
     expect(!$("show-shell").classList.contains("blocked"), "the terminal's button still says a pane waits");
@@ -770,6 +770,8 @@ export async function run(hold) {
   // while the next step aims at it.
   Element.prototype.setPointerCapture = () => {};
   map.still = true;
+  // Deck's waits on panes are shortened, and each step that tests one waits it out.
+  Object.assign(timing, { quiet: 600, linger: 400, settle: 800 });
 
   // The window opens on someone's desk. Their own pointer, wheel and keys are
   // kept out of the page, so a stray move cannot disturb a step.
