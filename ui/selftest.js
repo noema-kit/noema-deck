@@ -207,7 +207,8 @@ const steps = [
     pointer($("panel-edge"), "pointerdown", [innerWidth - 320, 300]);
     pointer($("panel-edge"), "pointermove", [innerWidth - 400, 300]);
     pointer($("panel-edge"), "pointerup", [innerWidth - 400, 300]);
-    expect($("panel").getBoundingClientRect().width === 400, "the panel kept its width");
+    // Rounded, as the panel may still be sliding in, which leaves a fraction of a pixel.
+    expect(Math.round($("panel").getBoundingClientRect().width) === 400, "the panel kept its width");
     setWidth("panel");
     const parents = [...$("domain-links").querySelectorAll(".go")].map((node) => node.textContent);
     expect(parents.sort().join() === "AI,System", `parents were ${parents}`);

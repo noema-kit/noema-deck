@@ -70,6 +70,7 @@ export class MapView {
     this.#ctx = canvas.getContext("2d", { alpha: false });
     new ResizeObserver(() => this.#resize()).observe(canvas);
     this.#resize();
+    this.#watchRatio();
     this.#restore();
   }
 
@@ -258,6 +259,14 @@ export class MapView {
     this.#canvas.height = Math.round(this.#height * ratio);
     // Sizing a canvas clears it, so it is painted again before the page is shown.
     this.#paint(performance.now());
+  }
+
+  /** Paints sharp again when the window moves to a screen of another pixel ratio, which leaves its size alone. */
+  #watchRatio() {
+    matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => {
+      this.#resize();
+      this.#watchRatio();
+    }, { once: true });
   }
 
   // Motion

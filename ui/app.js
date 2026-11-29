@@ -9,6 +9,7 @@ import { closeSettings, openSettings, setupSettings } from "./settings.js";
 import { KNOWN, Status, waits } from "./status.js";
 import { setupUsage } from "./usage.js";
 import { apply, loadThemes, look, watch } from "./theme.js";
+import "./tip.js";
 
 const tauri = window.__TAURI__;
 // The narrowest, usual and widest a part beside the map can be dragged.
@@ -313,6 +314,7 @@ export function show(view) {
   const shell = view === "shell";
   $("shell").hidden = !shell;
   for (const name of ["map", "shell", "monitor"]) $(`show-${name}`).classList.toggle("on", view === name);
+  $("views").dataset.view = view;
   document.body.classList.toggle("on-map", view === "map");
   showMonitor(view === "monitor");
   renderPanel();
@@ -346,11 +348,16 @@ export function showList(listed) {
 
 /**
  * The narrowest a part is drawn. The list is never narrower than the window's
- * buttons and the views' buttons at its top, which would otherwise hang over
- * its edge; how much room they take changes with the zoom.
+ * buttons, the list's toggle and the view switch at its top, which would
+ * otherwise hang over its edge; the window's buttons take less of the page as
+ * it is zoomed.
  */
-const leastOf = (part) =>
-  part === "list" ? Math.max(WIDTHS.list[0], Math.ceil($("chrome").getBoundingClientRect().right) + 6) : WIDTHS[part][0];
+function leastOf(part) {
+  if (part !== "list") return WIDTHS[part][0];
+  const chrome = $("chrome");
+  const room = parseFloat(getComputedStyle(chrome).getPropertyValue("--chrome"));
+  return Math.max(WIDTHS.list[0], Math.ceil(chrome.getBoundingClientRect().left + room) + 8);
+}
 
 /** Sets the width of the session list or the domain panel, or puts it back to the usual one. */
 export function setWidth(part, width) {
@@ -568,10 +575,13 @@ function foldable({ roots, kids, own } = treeOf()) {
   return paths;
 }
 
+const revealing = new Set(); // Paths of the domains just unfolded, whose rows slide out once.
+
 /** Unfolds or folds the domains at `paths`, and keeps the choice for the next run. */
 function unfold(paths, open) {
   for (const path of paths) open ? state.unfolded.add(path) : state.unfolded.delete(path);
   keep("tree", JSON.stringify([...state.unfolded]));
+  if (open) for (const path of paths) revealing.add(path);
   renderList();
 }
 
@@ -644,6 +654,7 @@ function domainRows(tree, domain, depth, path) {
     more.addEventListener("keydown", (event) => event.key === "Enter" && showAll());
     leaves.push(more);
   }
+  if (revealing.has(path)) for (const shown of [...inner, ...leaves]) shown.classList.add("enter");
   return [row, ...inner, ...leaves];
 }
 
@@ -662,6 +673,7 @@ function renderList() {
   const held = document.activeElement?.closest?.("#tree .node")?.dataset.path;
   $("open-list").replaceChildren(...open);
   $("tree").replaceChildren(...rows);
+  revealing.clear();
   if (held) $("tree").querySelector(`[data-path="${held}"]`)?.focus();
   // A folded part keeps its heading, with how much it holds.
   for (const [section, list, count] of [["open", "open-list", open.length], ["tree", "tree", domains.length]]) {
@@ -697,6 +709,8 @@ for (const head of document.querySelectorAll("#list h3 .fold")) {
     renderList();
   });
 }
+
+$("list-body").addEventListener("scroll", () => $("list-body").classList.toggle("scrolled", $("list-body").scrollTop > 0), { passive: true });
 
 $("fold-tree").addEventListener("click", () => {
   const paths = foldable();

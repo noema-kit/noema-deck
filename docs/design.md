@@ -24,7 +24,7 @@ Deck sorts Claude Code, Codex and Antigravity sessions by domain, runs them in t
 
 ## Window
 
-The session list runs down the left, and the map, the terminal or the monitor fills the rest. As in Claude's and Codex's desktop apps there is no top bar: the window's buttons, the list toggle and the three views sit together at the top left. The empty parts of the headers drag the window.
+The session list runs down the left, and the map, the terminal or the monitor fills the rest. As in Claude's and Codex's desktop apps there is no top bar: the window's buttons and the list toggle sit at the top left, and one switch for the three views follows them. It fills the top of the list, names the views when the list is wide enough, and keeps to its icons beside the toggle when the list is hidden. The empty parts of the headers drag the window.
 
 | Part | Content |
 | --- | --- |
@@ -36,6 +36,8 @@ The session list runs down the left, and the map, the terminal or the monitor fi
 
 - **Domain tree.** A domain is a folder, empty while it has no session. A session carries its agent's logo, Claude's, OpenAI's or Antigravity's, and its time; a running one shows its [state](#sessions) in the logo's corner. A shell carries a terminal window. A domain with two parents appears under both. A search unfolds everything and keeps what matches, by name or by [what was said](#sessions). Folding is remembered.
 - **Sizes.** The list, the panel and the dividers between panes drag by their edges and are remembered.
+- **Tooltips.** Resting the pointer on a control shows what it does and its shortcut.
+- **Motion.** A view fades in, the panel slides in, a popup settles, and the rows a domain unfolds slide out from under it. Each takes under a fifth of a second, and none moves when the system asks for less motion.
 - **Zoom.** ⌘= and ⌘− draw the whole window larger or smaller, from 67% to 200%, and ⌘0 puts it back, as in Claude's desktop app. The zoom is remembered. In a browser, the browser zooms its own page.
 
 ## Map
