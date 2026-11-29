@@ -5,7 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { type IBuffer, type ILink, Terminal } from "@xterm/xterm";
+import { type IBuffer, type ILink, type IMarker, Terminal } from "@xterm/xterm";
 import { $, type Child, el, targetOf } from "./dom";
 import { MapView } from "./map";
 import { actionFor, label as labelKeys, mac, setMoved } from "./keys";
@@ -52,7 +52,21 @@ export interface Pane {
   hears?: boolean; // Whether its program asked to hear of light and dark.
   light?: boolean; // Whether it started in light mode.
   located?: Map<string, { path: string | null; at: number }>; // What the paths in its text name.
+  held?: Held; // What its program drew since its size changed, kept off the screen.
+  resized?: number; // When its size last changed.
 }
+
+/** Where a reader is in a pane's scrollback, from `placeOf`, or null at its foot. */
+type Place = {
+  mark: IMarker | undefined; // On the line at the top of the view, which xterm.js moves as it wraps lines again.
+  into: number; // How many rows of that line are above the view.
+  words: string | null; // The start of the first row in view with words, for when the scrollback is cleared and the mark with it.
+  offset: number; // How far into the view that row is.
+  fromFoot: number; // How far the view is from the foot.
+} | null;
+
+/** What a pane's program drew since its size changed, and where the reader was then. */
+type Held = { place: Place; top: number; data: string; timer: number; until: number };
 
 /** What a row shows of a session, or of a shell, which has only a title and a folder. */
 type Listed = Session | { title: string; folder: string | null | undefined; domains: DomainId[]; agent?: undefined; id?: undefined; updated?: undefined };
@@ -106,6 +120,11 @@ export const timing = {
   linger: 2000, // A pane whose process ends sooner stays up, so what it printed can be read.
   settle: 5000, // A new pane spends drawing itself before its output counts as news.
 };
+// Milliseconds a pane waits, after its size changes, for its program to start
+// drawing again, for it to stop, and at most, before it shows what was drawn.
+// A program that clears its scrollback later than `start`, but within `late`,
+// is drawing again too.
+const REDRAW = { start: 250, quiet: 100, most: 800, late: 2000 };
 const REREAD = 10000; // Milliseconds between readings of the agents' sessions while some are open.
 const CLICK = 220; // Milliseconds a click on a session waits, in case it is the first of a double click.
 const SHOWN = 8; // Sessions a domain in the list shows before it offers the rest.
@@ -1498,7 +1517,7 @@ function arrange() {
       pane.gap.toggleAttribute("data-tauri-drag-region", top);
       pane.node.classList.toggle("corner", top && box.left - edge.left < 2);
     }
-    for (const pane of shown) pane.fit.fit();
+    for (const pane of shown) fitPane(pane);
     // The terminal takes the keys, unless they are being typed somewhere else.
     const elsewhere = document.activeElement?.matches("input, select") || ["settings", "picker", "starter", "namer"].some((id) => !$(id).hidden);
     if (!elsewhere) active?.term.focus();
@@ -1811,10 +1830,8 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
     pane.status.clear();
     return false;
   });
-  pane.term.onResize(({ rows, cols }) => {
-    if (live()) paneCall("resize", { pane: pane.id, rows, cols }).catch(() => {});
-  });
-  pane.watch = new ResizeObserver(() => state.view === "shell" && shown.includes(pane) && pane.fit.fit());
+  pane.term.onResize(({ rows, cols }) => live() && paneCall("resize", { pane: pane.id, rows, cols }).catch(() => {}));
+  pane.watch = new ResizeObserver(() => state.view === "shell" && shown.includes(pane) && fitPane(pane));
   pane.watch.observe(body);
   pane.node.addEventListener("focusin", () => active !== pane && activate(pane));
   panes.push(pane);
@@ -2169,9 +2186,17 @@ async function follow(pane: Pane) {
     if (reply.data) {
       pane.heard = Date.now();
       if (!seen(pane) && pane.heard - pane.born > timing.settle) pane.unseen = true;
-      pane.term.write(reply.data);
+      // A busy machine can bring a program's new drawing after the hold let go.
+      if (!pane.held && pane.heard - (pane.resized ?? 0) < REDRAW.late && reply.data.includes("\x1b[3J")) holdRedraw(pane, placeOf(pane.term));
+      if (pane.held) {
+        pane.held.data += reply.data;
+        waitRedraw(pane, REDRAW.quiet);
+      } else {
+        pane.term.write(reply.data);
+      }
     }
     if (reply.exited) {
+      showRedraw(pane);
       // A process that ends at once most likely failed, and what it printed says why.
       if (Date.now() - pane.born > timing.linger) return closePane(pane);
       pane.ended = true;
@@ -2179,6 +2204,117 @@ async function follow(pane: Pane) {
       return arrange();
     }
   }
+}
+
+/**
+ * Fits a pane's terminal to its box, and keeps the reader on what they were
+ * reading. At a new width xterm.js wraps the lines again, and that moves the
+ * view: joined, the rows above the reader go, and it slides towards the foot.
+ * So the reader is put back before the frame is shown. Then the program draws
+ * again, an agent maybe everything it shows, which is kept off the screen
+ * until it is done.
+ */
+function fitPane(pane: Pane) {
+  const { term } = pane;
+  const size = pane.fit.proposeDimensions();
+  if (!size || isNaN(size.cols) || isNaN(size.rows) || (size.cols === term.cols && size.rows === term.rows)) return;
+  const place = pane.held ? pane.held.place : placeOf(term);
+  pane.fit.fit();
+  goBack(term, place);
+  pane.resized = Date.now();
+  if (pane.id !== null && !pane.ended) holdRedraw(pane, place);
+  else place?.mark?.dispose();
+}
+
+/** Keeps what a pane's program draws off the screen until it pauses, or for long enough. */
+function holdRedraw(pane: Pane, place: Place) {
+  pane.held ??= { place, top: 0, data: "", timer: 0, until: Date.now() + REDRAW.most };
+  pane.held.top = pane.term.buffer.active.viewportY;
+  waitRedraw(pane, REDRAW.start);
+}
+
+/** Shows what a pane holds after `wait` milliseconds more without output, or once it has held it long enough. */
+function waitRedraw(pane: Pane, wait: number) {
+  const held = pane.held;
+  if (!held) return;
+  clearTimeout(held.timer);
+  held.timer = window.setTimeout(() => showRedraw(pane), Math.min(wait, held.until - Date.now()));
+}
+
+/** Shows what a pane's program drew while held, all at once, and the reader where they were. */
+function showRedraw(pane: Pane) {
+  const held = pane.held;
+  if (!held) return;
+  clearTimeout(held.timer);
+  pane.held = undefined;
+  const done = () => held.place?.mark?.dispose();
+  if (!panes.includes(pane)) return done(); // Closed, and its terminal let go.
+  // A reader who scrolled meanwhile stays where they went.
+  const stay = pane.term.buffer.active.viewportY === held.top;
+  // xterm.js shows it as one frame, which the program's own frames would end early.
+  const data = held.data.replaceAll("\x1b[?2026h", "").replaceAll("\x1b[?2026l", "");
+  pane.term.write(`\x1b[?2026h${data}\x1b[?2026l`, () => {
+    if (stay) goBack(pane.term, held.place);
+    done();
+  });
+}
+
+/** The text of a buffer row, with its runs of spaces made one. */
+const rowText = (buffer: IBuffer, y: number) => buffer.getLine(y)?.translateToString(true).replace(/\s+/g, " ").trim() ?? "";
+
+/** Where the reader is in a pane's scrollback, or null at its foot. The mark it holds is the caller's to dispose of. */
+function placeOf(term: Terminal): Place {
+  const buffer = term.buffer.active;
+  if (buffer.viewportY >= buffer.baseY) return null;
+  let line = buffer.viewportY;
+  while (line > 0 && buffer.getLine(line)?.isWrapped) line -= 1;
+  const mark = term.registerMarker(line - buffer.baseY - buffer.cursorY);
+  const place = { mark, into: buffer.viewportY - line, words: null, offset: 0, fromFoot: buffer.baseY - buffer.viewportY };
+  for (let offset = 0; offset < term.rows; offset += 1) {
+    const text = rowText(buffer, buffer.viewportY + offset);
+    if (text.length >= 12) return { ...place, words: text.slice(0, 16), offset };
+  }
+  return place;
+}
+
+/**
+ * Scrolls back to `place`, and draws it at once: to the line it marks,
+ * however that is wrapped now. Once the scrollback was cleared and the mark
+ * with it, to the row its words start on that is nearest where the view was,
+ * or to as far from the foot when no row has them.
+ */
+function goBack(term: Terminal, place: Place) {
+  const buffer = term.buffer.active;
+  let line = buffer.baseY;
+  if (place?.mark && !place.mark.isDisposed) {
+    line = place.mark.line;
+    for (let row = 0; row < place.into && buffer.getLine(line + 1)?.isWrapped; row += 1) line += 1;
+  } else if (place) {
+    const guess = buffer.baseY - place.fromFoot;
+    const words = place.words;
+    let best: number | null = null;
+    for (let y = 0, next = rowText(buffer, 0); words && y < buffer.length; y += 1) {
+      const row = next;
+      next = rowText(buffer, y + 1);
+      // The words may now run on to the next row.
+      const here = row.includes(words) || (!next.includes(words) && `${row} ${next}`.includes(words));
+      if (here && (best === null || Math.abs(y - place.offset - guess) < Math.abs(best - guess))) best = y - place.offset;
+    }
+    line = best ?? guess;
+  }
+  line = Math.max(0, Math.min(buffer.baseY, line));
+  // The public scroll glides, and goes through the viewport, whose range xterm.js
+  // leaves as it was until the next frame. The buffer's own scroll is at once.
+  const core = coreOf(term);
+  if (!core._bufferService) return term.scrollToLine(line);
+  core._bufferService.scrollLines(line - buffer.viewportY);
+  core._bufferService.isUserScrolling = line < buffer.baseY;
+  // Without a scroll, as at the foot, xterm.js leaves the scrollbar where the
+  // view was before the lines were wrapped again, and the wheel would leap.
+  core._viewport?._sync();
+  // xterm.js drew the moved view as it changed size, and the page is painted
+  // before its next frame: drawn now, the reader never sees it.
+  core._renderService?.refreshRows(0, term.rows - 1, true);
 }
 
 const closed: Pick<Pane, "key" | "shell" | "folder" | "name">[] = []; // What the panes closed by hand ran, the last closed last, so they can open again.
@@ -2417,7 +2553,7 @@ watch(({ painter, mode }) => {
     // The graphics card keeps each glyph drawn in its colours, which a new
     // palette or contrast leaves stale until they are drawn again.
     pane.term.clearTextureAtlas();
-    pane.fit.fit();
+    fitPane(pane);
     if (pane.hears && shownMode && mode !== shownMode && pane.id !== null && !pane.ended) type(pane, scheme());
   }
   if (shownMode && mode !== shownMode) offerReopen(mode);

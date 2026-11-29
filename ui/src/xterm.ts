@@ -24,7 +24,17 @@ interface Core {
     /** The keys a program asked to be told of in full, by the kitty keyboard protocol. */
     kittyKeyboard?: { flags: number };
   };
-  _renderService?: { dimensions?: { css?: { cell?: { width: number; height: number } } } };
+  _renderService?: {
+    dimensions?: { css?: { cell?: { width: number; height: number } } };
+    /** Draws the rows now when `sync`, else at the next frame. */
+    refreshRows(start: number, end: number, sync?: boolean): void;
+    /** Every drawing, even the one a change of size makes, which the terminal's own event leaves out. */
+    onRender(listener: () => void): { dispose(): void };
+  };
+  /** The buffer's own scrolling, which leaves the viewport to follow. */
+  _bufferService?: { isUserScrolling: boolean; scrollLines(amount: number): void };
+  /** Brings the scrollbar, which a wheel scrolls from, in step with the buffer. */
+  _viewport?: { _sync(): void };
   _mouseCoordsService: {
     getMouseReportCoords(event: MouseEvent, screen: HTMLElement): { col: number; row: number; x: number; y: number } | undefined;
     getCoords(event: MouseEvent, screen: HTMLElement, cols: number, rows: number): [number, number] | undefined;

@@ -763,6 +763,93 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one(".close", pane.node).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
+  ["a reader keeps their place while hiding the list wraps the lines again and makes a program draw again", async () => {
+    // Each program prints lines too long for the pane beside the list, which
+    // xterm.js wraps there and joins again without it, as it does an agent's:
+    // joined, the rows above the reader went, and the view slid down. Then it
+    // draws again at the new width. One draws its screen as a frame of its own
+    // (DEC 2026), as Claude Code does. The other clears even the scrollback and
+    // prints it all, at once the first time and a while later the next, as a
+    // busy agent might.
+    const programs = {
+      "draws its screen again": "draw() { printf '\\033[?2026h\\033[H\\033[J'; say 250; printf '\\033[?2026l'; }",
+      "prints everything again": "draw() { [ $n -ge 2 ] && sleep 0.4; printf '\\033[2J\\033[3J\\033[H'; say 1; }",
+    };
+    for (const [does, draw] of Object.entries(programs)) {
+      $("new-shell").click();
+      await until("a shell", () => panes.at(-1)?.id != null);
+      const pane = newest();
+      const { term } = pane;
+      const buffer = term.buffer.active;
+      const width = term.cols + 12;
+      // Without job control, the shell hears of the size, not the `sleep` it waits on.
+      const script = `set +m; n=0; pad=$(printf '%${width - 26}s' '' | tr ' ' .); say() { i=$1; while [ $i -le 300 ]; do printf 'line %d of what was said %s\\n' $i "$pad"; i=$((i+1)); done; }; ${draw}; trap 'n=$((n+1)); draw' WINCH; say 1; while :; do sleep 0.05; done\r`;
+      term.textarea!.dispatchEvent(new InputEvent("input", { data: script, inputType: "insertText", bubbles: true }));
+      const row = (start: string) => Array.from({ length: buffer.length }, (_, y) => buffer.getLine(y)!.translateToString(true)).findIndex((text) => text.startsWith(start));
+      await until("the lines", () => row("line 300 of") >= 0);
+      // The shell may still hear of its first size, and draw again.
+      await sleep(500);
+      await until("the program to finish drawing", () => !pane.held && row("line 300 of") >= 0);
+      const at = "line 120 of";
+      term.scrollToLine(row(at));
+      const top = () => buffer.getLine(buffer.viewportY)!.translateToString(true);
+      await until("the view to glide up to the line", () => top().startsWith(at));
+      // What the terminal last drew when the page is painted after a change of
+      // size: Deck fits a pane as its box changes, and this observer comes after.
+      let drawn = top();
+      const draws = coreOf(term)._renderService!.onRender(() => (drawn = top()));
+      let shown: string | undefined;
+      let cols = term.cols;
+      const sizes = new ResizeObserver(() => {
+        if (term.cols !== cols) [shown, cols] = [drawn, term.cols];
+      });
+      sizes.observe(pane.node);
+      for (const when of ["the list went", "the list came back"]) {
+        let drew = false;
+        const clears = term.parser.registerCsiHandler({ final: "J" }, () => {
+          drew = true;
+          return false;
+        });
+        shown = undefined;
+        key("b", { metaKey: true });
+        await until("the pane to change size", () => shown !== undefined);
+        expect(term.cols >= width || when !== "the list went", `the pane without the list is too narrow to join the lines: ${term.cols}`);
+        expect(shown!.startsWith(at), `a program that ${does}: when ${when}, the first frame showed ${JSON.stringify(shown)}`);
+        await until("the program to draw again", () => drew && !pane.held);
+        clears.dispose();
+        expect(top().startsWith(at), `a program that ${does}: when ${when}, the view moved to ${JSON.stringify(top())}`);
+      }
+      sizes.disconnect();
+      draws.dispose();
+      one(".close", pane.node).click();
+      await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+    }
+    // A shell at its prompt draws nothing at a new width. xterm.js left its
+    // scrollbar where the view had been before the lines were wrapped again,
+    // and the wheel scrolled from there, hundreds of lines away.
+    $("new-shell").click();
+    await until("a shell", () => panes.at(-1)?.id != null);
+    const pane = newest();
+    const { term } = pane;
+    const buffer = term.buffer.active;
+    const script = `pad=$(printf '%${term.cols}s' '' | tr ' ' .); i=1; while [ $i -le 300 ]; do echo "row $i $pad"; i=$((i+1)); done\r`;
+    term.textarea!.dispatchEvent(new InputEvent("input", { data: script, inputType: "insertText", bubbles: true }));
+    await until("the rows", () => buffer.baseY > 500 && !pane.held);
+    for (const when of ["the list went", "the list came back"]) {
+      const resized = pane.resized;
+      key("b", { metaKey: true });
+      await until("the pane to change size", () => pane.resized !== resized && !pane.held);
+      const foot = buffer.viewportY;
+      term.scrollLines(-3);
+      await sleep(300);
+      const up = foot - buffer.viewportY;
+      term.scrollLines(3);
+      await sleep(300);
+      expect(up === 3 && buffer.viewportY === foot, `when ${when}, three lines up went ${up}, and three down left the view ${foot - buffer.viewportY} above the foot`);
+    }
+    one(".close", pane.node).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
   ["a program that draws its own screen scrolls as far as the wheel turns, and ⌘W and ⇧⌘T close and reopen", async () => {
     expect(!key("t", { metaKey: true }), "⌘T opened no shell");
     await until("a shell", () => panes.at(-1)?.id != null);
