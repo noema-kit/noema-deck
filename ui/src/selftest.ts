@@ -3,7 +3,7 @@
 // real desktop window, with fixtures in place of the store, the sessions and
 // the agents, and only then is this file loaded.
 
-import { dropFiles, map, panes, screenText, send, setWidth, showList, state, timing } from "./app";
+import { dropFiles, map, type Pane, panes, reopen, screenText, send, setWidth, showList, state, timing } from "./app";
 import { $ } from "./dom";
 import type { ILink } from "@xterm/xterm";
 import type { Snapshot } from "./types";
@@ -848,6 +848,33 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
       expect(up === 3 && buffer.viewportY === foot, `when ${when}, three lines up went ${up}, and three down left the view ${foot - buffer.viewportY} above the foot`);
     }
     one(".close", pane.node).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["a pane found again after Deck quit shows what its keeper kept, without answering the questions in it", async () => {
+    $("new-shell").click();
+    await until("a shell", () => panes.at(-1)?.id != null);
+    const first = newest();
+    // The terminal answers the question once, and the answer shows as typed.
+    const script = "clear; printf 'kept words\\033[c'; cat -v\r";
+    first.term.textarea!.dispatchEvent(new InputEvent("input", { data: script, inputType: "insertText", bubbles: true }));
+    const text = (pane: Pane) => Array.from({ length: pane.term.buffer.active.length }, (_, y) => pane.term.buffer.active.getLine(y)!.translateToString(true)).join("\n");
+    const answered = "kept words^[[?1;2c";
+    await until("the answer", () => text(first).includes(answered));
+    expect(first.keeper, "the pane has no keeper");
+    // Sooner, the first pane would end as one whose program failed at once, and stay.
+    await sleep(timing.linger);
+    // As when Deck starts again: the pane comes back from what was kept for it.
+    state.snapshot.panes = { open: [{ kind: "shell", folder: first.folder!, name: null, keeper: first.keeper }], layout: 0 };
+    void reopen();
+    await until("the pane again", () => panes.at(-1) !== first && newest().id != null && !panes.includes(first));
+    const again = newest();
+    expect(again.keeper === first.keeper, "the pane came back with another keeper");
+    await until("what was kept", () => text(again).includes(answered));
+    await sleep(300);
+    expect(!text(again).includes(`${answered}^[`), `the question was answered again: ${JSON.stringify(text(again))}`);
+    again.term.textarea!.dispatchEvent(new InputEvent("input", { data: "live\r", inputType: "insertText", bubbles: true }));
+    await until("the program to hear the pane again", () => text(again).split("live").length > 2);
+    one(".close", again.node).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
   ["a program that draws its own screen scrolls as far as the wheel turns, and ⌘W and ⇧⌘T close and reopen", async () => {

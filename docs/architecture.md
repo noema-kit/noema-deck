@@ -13,7 +13,7 @@ flowchart LR
     CLI --> CORE
     CORE --> S["SQLite store"]
     CORE --> A["Claude Code, Codex and Antigravity: session files and CLIs"]
-    CORE --> T["Pseudoterminals"]
+    CORE --> K["Keepers: one process per pane, on a pseudoterminal"]
 ```
 
 | Part | Role |
@@ -32,7 +32,7 @@ flowchart LR
 | `store` | The SQLite file: tables and upgrades, domains, assignments, settings. |
 | `import` | A folder tree turned into domains laid out on rings. |
 | `map` | Domains, links and assignments joined with the agents' sessions. One `Request` goes in and one `Snapshot` comes out. `map::arrange` lays the domains out by depth around one centre. |
-| `pane` | Terminal panes on pseudoterminals. |
+| `pane`, `pane::keep` | Terminal panes, each on a pseudoterminal that a keeper process holds. |
 | `usage`, `usage::claude`, `usage::codex`, `usage::antigravity` | The tokens each agent's records hold, added up by day, model and session. `usage::limits` asks each agent how much of its plan is used. |
 | `search`, `search::claude`, `search::codex`, `search::antigravity` | What was said in each session, and the sessions that hold a phrase. |
 | `records` | The agents' files, each read once and again only when it changes, on every core. `usage` and `search` both read through it. |
@@ -84,20 +84,22 @@ One SQLite file in the per-user application data directory, beside `limits.json`
 | `domain` | `id`, `name`, `x`, `y` |
 | `link` | `parent`, `child` |
 | `assignment` | `domain`, `agent`, `session` |
-| `setting` | `name`, `value`: the last folder, the panes to reopen with their layout tree, the appearance, the shortcuts moved to other keys, and the profile's name and picture |
+| `setting` | `name`, `value`: the last folder, the panes to reopen with their keepers and layout tree, the appearance, the shortcuts moved to other keys, and the profile's name and picture |
 
 `PRAGMA user_version` counts the upgrade steps a store has had. Opening runs the ones it lacks, and refuses a store from a newer Deck.
 
 ## Panes
 
-A pane runs one command on a pseudoterminal: an agent on a session, or the user's login shell.
+A pane runs one command on a pseudoterminal: an agent on a session, or the user's login shell. A keeper holds the pseudoterminal, so the command can outlive Deck.
 
-- **Two threads per pane.** One copies what the process writes. The other waits for the process to end.
-- **Ending.** A pane ends when its terminal closes, or shortly after its process exits if something it started holds the terminal open.
+- **Keepers.** A keeper is Deck's own program started again with `--keep`, in a process group of its own, so a Control-C where Deck was started stops Deck alone. It runs the command and listens on a socket in `keep/` beside the store, a folder only the user can open, since whoever reaches a keeper can type into what it runs. Deck connects at once and stays connected; frames carry what is typed, the terminal's size and the word to stop one way, and what the program prints the other. Typing waits in a queue in the keeper, so a program that stops reading holds up neither a new size nor a stop.
+- **Deck away.** When Deck quits or crashes, its connections close and the keeper reads on, so the program never waits on a full terminal. It stops the program once that is done: an agent when its last report says idle, done or failed, or when it reports nothing and has printed nothing for a minute, or says it works and has printed nothing for ten; a shell when it has the terminal back, at its prompt. One blocked on the person waits on. Until Deck first connects, the keeper waits up to thirty seconds before counting it away.
+- **Found again.** Each pane is kept for the next run with its keeper's name. At the next start Deck connects to each keeper still there and the page draws what it kept: the first 64 KB the program printed, which set the terminal up, and the last 4 MB. The answers xterm.js gives to the questions in it are dropped, as the program had them long ago and would take them for typing. A keeper that has gone leaves the pane to start again on its session, as before keepers.
+- **Ending.** A pane ends when its keeper does: when the terminal closes, or a second after the process exits if something it started holds the terminal open. Closing a pane stops its program.
 - **Resizing.** At a new width xterm.js wraps the lines again, and the view moves: as lines join, the rows above the reader go and it slides towards the foot. So before fitting a pane, the page marks the line at the top of the view with an xterm.js marker, which follows it through the wrapping, and notes the first words in view. After fitting, it scrolls back to the mark through the buffer's own scroll, brings the scrollbar into step and draws at once, before the page paints the moved view xterm.js drew while resizing. What the program then draws again, an agent maybe the whole conversation, stays off the terminal until the program has been quiet for a tenth of a second, or for most of a second, and is written as one frame, without the program's own frame marks (mode 2026), which would end it early. A program that clears its scrollback within two seconds is held again; the clearing takes the mark, so the reader goes back to the row with the same first words nearest where they were. A reader who scrolled meanwhile stays where they went.
 - **Many panes.** Any number can run. The interface keeps reading those out of sight too, which is how it knows a session is active.
 - **Reading waits.** The interface asks for output and the answer comes when there is some, or after twenty seconds.
-- **Writing.** Each pane has a lock of its own for writes, so a program that stops reading holds up only its own pane.
+- **Writing.** Each pane has a lock of its own for writes to its keeper, so a program that stops reading holds up only its own pane.
 - **Environment.** A desktop app starts without a terminal's `PATH`. Deck asks the login shell for its environment at startup, and again later if it did not answer in time, and runs every agent with it. A shell pane is a login shell, which makes that environment itself, so it starts from Deck's own, as in a terminal app: given what the profile already made, it would list every `PATH` folder twice, in another order. Every pane goes without the variables of whatever terminal started Deck, and has `TERM=xterm-256color`, `COLORTERM=truecolor` and `TERM_PROGRAM=NoemaDeck`. A program missing from that `PATH` is named as such, rather than with every folder searched.
 - **State.** A program may tell its terminal what it is doing, by the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), OSC 7501: idle, working, blocked on a permission, a question or a sign-in, done, or failed. It first asks whether the terminal reads such reports, and reports only once answered, so the page answers, and `status.ts` keeps each pane's reports. Deck writes nothing to an agent's settings for this and never reads the screen to guess. Claude Code 2.1.332 and Antigravity 1.5.19 were seen to ask and report, and Codex 0.172.0 to report without asking. Codex 0.171.0 sent nothing, and a pane without reports, like a shell's, goes by its output.
 - **Questions.** An agent asks its terminal what it can do, and uses only what is answered. Captured on a pseudoterminal, Claude Code 2.1.332, Codex 0.172.0 and Antigravity 1.5.20 each ask which keys it tells of in full, by the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/); Claude Code and Antigravity ask which terminal it is (XTVERSION), and Claude Code asks about drawing a frame at once (mode 2026) only of one that named itself; Antigravity asks whether characters are measured whole (mode 2027). xterm.js 6.0.0 left the keys and the name unanswered, so in a pane each agent kept to what any terminal does. Panes answer all four: the keys and the frames through xterm.js, the name as `NoemaDeck`, and whole characters as set for good. The name is Deck's own and not xterm.js's: Claude Code treats the wheel of a terminal so named as xterm.js reports it, and a pane reports it line by line, as a native terminal does.

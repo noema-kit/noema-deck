@@ -12,7 +12,9 @@ cd "$(dirname "$0")/.."
 mode=${1:-headless}
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# Panes' keepers outlive Deck while their programs have work, and stand-in
+# agents that report nothing count as having some for a minute.
+trap 'pkill -f -- "--keep $work/" || true; rm -rf "$work"' EXIT
 
 sessions="$work/claude/projects/fixture"
 mkdir -p "$sessions"

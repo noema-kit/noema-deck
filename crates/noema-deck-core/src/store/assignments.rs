@@ -44,7 +44,7 @@ impl Store {
         self.forget_session(from)?;
         let mut panes = self.open_panes()?;
         for pane in &mut panes.open {
-            if let OpenPane::Session { session } = pane
+            if let OpenPane::Session { session, .. } = pane
                 && session == from
             {
                 session.clone_from(to);
@@ -155,7 +155,10 @@ mod tests {
         store.assign(second, &session("new"))?;
         store.assign(second, &stored)?;
 
-        let open = |session| OpenPanes { open: vec![OpenPane::Session { session }], layout: None };
+        let open = |session| OpenPanes {
+            open: vec![OpenPane::Session { session, keeper: None }],
+            layout: None,
+        };
         store.set_open_panes(open(session("new")))?;
 
         store.rekey(&session("new"), &stored)?;

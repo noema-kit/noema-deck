@@ -35,8 +35,8 @@ export interface MissingSession extends SessionKey {
   domains: DomainId[];
 }
 
-/** A pane kept for the next run: a session, or a shell in a folder. */
-export type OpenPane = { kind: "session"; session: SessionKey } | { kind: "shell"; folder: string; name: string | null };
+/** A pane kept for the next run: a session, or a shell in a folder, with its keeper, which may still run it. */
+export type OpenPane = ({ kind: "session"; session: SessionKey } | { kind: "shell"; folder: string; name: string | null }) & { keeper?: string | null };
 export type Direction = "row" | "column";
 /** How kept panes tile: a pane by its place in `open`, or a split of parts. */
 export type Layout = number | { dir: Direction; items: Layout[]; sizes: number[] };
@@ -86,6 +86,7 @@ export interface Snapshot {
 /** The answer to a "pane" request, holding what its command gives. */
 export interface PaneReply {
   pane?: PaneId;
+  keeper?: string; // The name the pane's keeper is found again by.
   session?: SessionKey;
   data?: string;
   exited?: boolean;

@@ -21,11 +21,22 @@ pub struct OpenPanes {
     pub layout: Option<Layout>,
 }
 
+/// An open pane, with the name of its keeper, which may still run it when
+/// Deck next starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OpenPane {
-    Session { session: SessionKey },
-    Shell { folder: String, name: Option<String> },
+    Session {
+        session: SessionKey,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keeper: Option<String>,
+    },
+    Shell {
+        folder: String,
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keeper: Option<String>,
+    },
 }
 
 /// Panes tiled on screen: one pane, by its place in [`OpenPanes::open`], or
@@ -324,9 +335,9 @@ mod tests {
         assert_eq!(store.open_panes()?, OpenPanes::default());
         let session = SessionKey { agent: Agent::Claude, id: "a".into() };
         let open = vec![
-            OpenPane::Session { session },
-            OpenPane::Shell { folder: "~/work".into(), name: Some("Build".into()) },
-            OpenPane::Shell { folder: "~".into(), name: None },
+            OpenPane::Session { session, keeper: Some("19ad-1".into()) },
+            OpenPane::Shell { folder: "~/work".into(), name: Some("Build".into()), keeper: None },
+            OpenPane::Shell { folder: "~".into(), name: None, keeper: None },
         ];
         let below = Layout::Split {
             dir: Direction::Column,

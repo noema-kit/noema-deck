@@ -24,6 +24,8 @@ export interface Pane {
   serial: number; // Its own number, which names it in the layout.
   id: PaneId | null; // The core's number for it, once its process runs.
   key: string | null; // Its session, or null for a shell and for a session not yet started.
+  keeper: string | null; // The name of the process that holds its terminal, and may outlive Deck.
+  replaying?: boolean; // Whether it is drawing what its keeper kept, whose questions are long answered.
   agent: Agent | undefined;
   folder: string | null | undefined;
   shell?: boolean;
@@ -1550,7 +1552,8 @@ function remember() {
   const kept = panes.filter((pane) => sessionByKey(pane.key) || pane.shell);
   const open = kept.map((pane) => {
     const session = sessionByKey(pane.key);
-    return session ? { kind: "session", session: refOf(session) } : { kind: "shell", folder: pane.folder, name: pane.name ?? null };
+    const item = session ? { kind: "session", session: refOf(session) } : { kind: "shell", folder: pane.folder, name: pane.name ?? null };
+    return { ...item, keeper: pane.keeper };
   });
   const save = (pane: Pane) => (kept.includes(pane) ? kept.indexOf(pane) : null);
   const panesNow = { open, layout: retile<Leaf, number>(layout, (node: Tile) => node.pane && save(node.pane)) };
@@ -1569,18 +1572,19 @@ function rememberSoon() {
 }
 
 /** Opens the panes that were open when Deck last stopped, tiled as they were, behind the map. */
-async function reopen() {
+export async function reopen() {
   const { open, layout: saved } = state.snapshot.panes;
   remembered = JSON.stringify(state.snapshot.panes);
   const opened = open.map((item) => {
     if (item.kind === "shell") {
       const pane = Object.assign(addPane(item.name ?? "Shell", item.folder, null), { shell: true, name: item.name ?? undefined });
-      return { pane, command: "shell", args: { folder: item.folder } };
+      return { pane, command: "shell", args: { folder: item.folder, keeper: item.keeper } };
     }
     const session = sessionByKey(keyOf(item.session));
     if (!session) return null;
     const pane = addPane(session.title, session.folder, keyOf(session));
-    return { pane, command: "open", args: { session: refOf(session) } };
+    // A session at work when Deck quit may still be: its keeper is found again.
+    return { pane, command: "open", args: { session: refOf(session), keeper: item.keeper } };
   });
   // Turns the saved layout back into panes, leaving out any that could not open.
   const restore = (node: number) => (opened[node] ? { pane: opened[node].pane } : null);
@@ -1708,7 +1712,14 @@ async function launch(pane: Pane, command: string, args: object) {
       paneCall("close", { pane: reply.pane }).catch(() => {});
       return null;
     }
-    Object.assign(pane, { id: reply.pane, born: Date.now(), light });
+    Object.assign(pane, { id: reply.pane, keeper: reply.keeper ?? null, born: Date.now(), light });
+    // A keeper found again sends what it kept. The questions in it were
+    // answered long ago, and the answers would now reach the program as typing.
+    if (reply.data != null) {
+      pane.replaying = true;
+      pane.term.write(reply.data, () => (pane.replaying = false));
+    }
+    rememberSoon();
     return reply;
   } catch (error) {
     toast((error as Error).message);
@@ -1725,7 +1736,7 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
   const body = el("div", { className: "term" });
   const gap = el("span", { className: "gap" });
   // Its parts are made one after another below, as each needs the pane to act on.
-  const pane = { serial: ++serials, id: null, key, agent, folder, title, gap, dots: [], ended: false, heard: Date.now(), sent: Promise.resolve(), wheel: 0 } as unknown as Pane;
+  const pane = { serial: ++serials, id: null, key, keeper: null, agent, folder, title, gap, dots: [], ended: false, heard: Date.now(), sent: Promise.resolve(), wheel: 0 } as unknown as Pane;
   pane.status = new Status();
   pane.locate = button("", icon("locate"), "Show on the map", () => locate(pane));
   pane.again = button("", icon("again"), "Run again", () => restart(pane));
@@ -1841,6 +1852,7 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
 
 /** Sends text to a pane's process as if typed. Keystrokes go one after another, so they arrive in the order typed. */
 function type(pane: Pane, data: string) {
+  if (pane.replaying) return;
   pane.sent = pane.sent.then(() => paneCall("write", { pane: pane.id, data })).catch(() => {});
 }
 

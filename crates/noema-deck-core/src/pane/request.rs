@@ -9,7 +9,8 @@ use crate::{agent::Agent, domain::DomainId, session::SessionKey};
 #[derive(Debug, Deserialize)]
 #[serde(tag = "command", content = "args", rename_all = "snake_case")]
 pub enum Request {
-    /// Open a session in a new pane. Answered with the pane's ID.
+    /// Open a session in a new pane. Answered with the pane's ID and its
+    /// keeper's name.
     Open {
         session: SessionKey,
         rows: u16,
@@ -17,9 +18,13 @@ pub enum Request {
         /// Whether the pane's terminal is light, so the agent can match it.
         #[serde(default)]
         light: bool,
+        /// The keeper of a pane open when Deck last stopped, found again if it
+        /// still runs the session. Answered then with what it kept as `data`.
+        #[serde(default)]
+        keeper: Option<String>,
     },
     /// Start a new session on a domain, in a new pane. Answered with the pane's
-    /// ID and the session's key.
+    /// ID, its keeper's name and the session's key.
     Start {
         domain: DomainId,
         /// The agent to run. Claude Code unless given.
@@ -35,13 +40,16 @@ pub enum Request {
     },
     /// Run the user's own shell in a folder, in a new pane, or where the pane
     /// `beside` works now, as a terminal's new tab starts where the last one
-    /// is. Answered with the pane's ID and the folder.
+    /// is. Answered with the pane's ID, its keeper's name and the folder.
     Shell {
         folder: String,
         #[serde(default)]
         beside: Option<PaneId>,
         rows: u16,
         cols: u16,
+        /// As for [`Request::Open`].
+        #[serde(default)]
+        keeper: Option<String>,
     },
     /// Wait for output. Answered with it, and whether the process has ended.
     Read {
@@ -80,6 +88,9 @@ pub enum Request {
 pub struct Reply {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane: Option<PaneId>,
+    /// The name of a new or found pane's keeper.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keeper: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionKey>,
     #[serde(skip_serializing_if = "Option::is_none")]

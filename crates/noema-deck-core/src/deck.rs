@@ -1,7 +1,7 @@
 //! One running Deck: the map, the shell panes and the machine's activity,
 //! shared by every window and connection.
 
-use std::{path::Path, sync::Arc, thread, time::Duration};
+use std::{env, path::Path, sync::Arc, thread, time::Duration};
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
@@ -11,7 +11,7 @@ use crate::{
     folder,
     map::{self, Map, Snapshot},
     monitor::{Monitor, Sample},
-    pane::{self, Panes, login_environment},
+    pane::{self, Kind, PaneId, Panes, login_environment},
     search::{Hit, Query, Texts},
     store,
     usage::{Asker, Ledger, LimitsRequest, Plan, Report},
@@ -45,7 +45,8 @@ impl Deck {
         map.forget_stand_ins()?;
         let deck = Self {
             map: Mutex::new(map),
-            panes: Panes::default(),
+            // Keepers are this very program, started again to keep one pane.
+            panes: Panes::new(store.with_file_name("keep"), env::current_exe()?),
             usage: Arc::default(),
             asker: Arc::new(Asker::keeping(store.with_file_name("limits.json"))),
             texts: Mutex::default(),
@@ -117,36 +118,48 @@ impl Deck {
     pub fn pane(&self, request: pane::Request) -> Result<pane::Reply> {
         let mut reply = pane::Reply::default();
         match request {
-            pane::Request::Open { session, rows, cols, light } => {
-                let launch = {
-                    let map = self.map.lock();
-                    let session =
-                        map.session(&session).context("That session is no longer listed")?;
-                    agent::for_pane(session.key.agent, agent::open(session)?, light)
-                };
-                reply.pane = Some(self.panes.open(&launch, login_environment(), rows, cols)?);
+            pane::Request::Open { session, rows, cols, light, keeper } => {
+                if !self.found(keeper, rows, cols, &mut reply)? {
+                    let launch = {
+                        let map = self.map.lock();
+                        let session =
+                            map.session(&session).context("That session is no longer listed")?;
+                        agent::for_pane(session.key.agent, agent::open(session)?, light)
+                    };
+                    let opened =
+                        self.panes.open(&launch, login_environment(), rows, cols, Kind::Agent)?;
+                    opened_in(&mut reply, opened);
+                }
             }
             pane::Request::Start { domain, agent, folder, name, rows, cols, light } => {
                 let mut plan =
                     self.map.lock().plan_start(domain, agent, &folder, name.as_deref())?;
                 plan.launch = agent::for_pane(agent, plan.launch, light);
-                let pane = self.panes.open(&plan.launch, login_environment(), rows, cols)?;
+                let (pane, keeper) =
+                    self.panes.open(&plan.launch, login_environment(), rows, cols, Kind::Agent)?;
                 let key = plan.key.clone();
                 let recorded = self.map.lock().record_start(domain, plan, pane, name.as_deref());
                 if recorded.is_err() {
                     self.panes.close(pane);
                 }
                 recorded?;
-                (reply.pane, reply.session) = (Some(pane), Some(key));
+                opened_in(&mut reply, (pane, keeper));
+                reply.session = Some(key);
             }
-            pane::Request::Shell { folder, beside, rows, cols } => {
-                let working = beside.and_then(|pane| self.panes.folder(pane).ok());
-                let launch = pane::shell(&working.unwrap_or_else(|| folder::from_label(&folder)))?;
-                // A login shell makes its environment from its profile, as in
-                // a terminal app. Given what the profile already made, it
-                // would search every folder of `PATH` twice, in another order.
-                reply.pane = Some(self.panes.open(&launch, None, rows, cols)?);
-                reply.folder = Some(folder::label(&launch.folder));
+            pane::Request::Shell { folder, beside, rows, cols, keeper } => {
+                if self.found(keeper, rows, cols, &mut reply)? {
+                    let pane = reply.pane.context("A pane was found with no number")?;
+                    reply.folder = Some(folder::label(&self.panes.folder(pane)?));
+                } else {
+                    let working = beside.and_then(|pane| self.panes.folder(pane).ok());
+                    let launch =
+                        pane::shell(&working.unwrap_or_else(|| folder::from_label(&folder)))?;
+                    // A login shell makes its environment from its profile, as
+                    // in a terminal app. Given what the profile already made, it
+                    // would search every folder of `PATH` twice, in another order.
+                    opened_in(&mut reply, self.panes.open(&launch, None, rows, cols, Kind::Shell)?);
+                    reply.folder = Some(folder::label(&launch.folder));
+                }
             }
             pane::Request::Read { pane } => {
                 let (data, exited) = self.panes.read(pane, READ_WAIT)?;
@@ -168,4 +181,24 @@ impl Deck {
         }
         Ok(reply)
     }
+
+    /// Finds a pane's keeper again, if one is named and is still there, and
+    /// answers with the pane and what its program printed, as kept.
+    fn found(
+        &self,
+        keeper: Option<String>,
+        rows: u16,
+        cols: u16,
+        reply: &mut pane::Reply,
+    ) -> Result<bool> {
+        let Some(name) = keeper else { return Ok(false) };
+        let Some((pane, kept)) = self.panes.attach(&name, rows, cols)? else { return Ok(false) };
+        (reply.pane, reply.keeper, reply.data) = (Some(pane), Some(name), Some(kept));
+        Ok(true)
+    }
+}
+
+/// Answers with a new pane and its keeper's name.
+fn opened_in(reply: &mut pane::Reply, (pane, keeper): (PaneId, String)) {
+    (reply.pane, reply.keeper) = (Some(pane), Some(keeper));
 }

@@ -56,6 +56,7 @@ The session list runs down the left, and the map, the terminal or the monitor fi
 - **Renaming.** A double click on a row or a pane's title. Deck writes the name where the agent keeps it, as its own renaming does, so both agree.
 - **State.** Claude Code and Antigravity say what they are doing, and Deck shows it: active while one works, waiting while it needs your permission, your answer or a sign-in, and ready once it finished out of sight. A waiting session takes the theme's warning colour, says what it waits for under the pointer, and puts a dot of that colour on the terminal button, where a ready one puts its own. Of a program that says nothing, such as Codex or a shell, Deck knows only the output: active while it writes, quiet after three seconds, and ready when it fell quiet with output nobody saw.
 - **Reopening.** Open panes come back at the next start, tiled as they were. Run again restarts an ended pane in its place.
+- **Quitting.** What a pane runs carries on while it has work: an agent mid-reply finishes it, one waiting for your answer waits for it, and a shell finishes its command. The pane comes back with what happened meanwhile. Agents and shells with nothing to do stop when Deck quits, and start again on their session.
 
 ## Terminal
 

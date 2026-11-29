@@ -1,32 +1,40 @@
 //! Shell panes: each runs one command on a pseudoterminal, so an agent's own
-//! interface works inside Deck as it does in any terminal.
+//! interface works inside Deck as it does in any terminal. Each terminal is
+//! held by a keeper, a process of its own, so what a pane runs can outlive
+//! Deck and be found again when Deck next starts.
 
 mod environment;
+mod keep;
 mod link;
 mod output;
 mod request;
+mod wire;
 
 use std::{
     collections::HashMap,
     env,
     ffi::OsStr,
-    io::{Read, Write},
+    fs::{self, DirBuilder},
+    io::Read,
+    net::Shutdown,
+    os::unix::{ffi::OsStrExt, fs::DirBuilderExt, net::UnixStream, process::CommandExt},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;
-use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{CommandBuilder, PtySize};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use self::environment::login as login_environment;
+pub use self::keep::{Kind, run_if_asked as keep_if_asked};
 use self::output::Output;
 pub use self::request::{Reply, Request};
 use crate::agent::Launch;
@@ -58,18 +66,29 @@ impl PaneId {
 }
 
 /// Every open pane.
-#[derive(Default)]
 pub struct Panes {
     last: AtomicU32,
     open: Mutex<HashMap<PaneId, Pane>>,
+    /// The folder of the keepers' sockets.
+    room: PathBuf,
+    keeper: Keeper,
+}
+
+/// How a pane's keeper runs.
+enum Keeper {
+    /// As one of Deck's programs started again with [`keep::FLAG`], which
+    /// outlives this one.
+    Program(PathBuf),
+    /// On a thread of this process, for tests.
+    #[cfg(test)]
+    Thread,
 }
 
 struct Pane {
-    master: Box<dyn MasterPty + Send>,
-    /// A program that stops reading leaves a write waiting, so each pane's
-    /// writes go through a lock of its own, taken after the panes' lock is let go.
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    killer: Box<dyn ChildKiller + Send + Sync>,
+    /// The socket to the pane's keeper. A program that stops reading leaves a
+    /// write waiting, so each pane's writes go through a lock of its own, taken
+    /// after the panes' lock is let go.
+    keeper: Arc<Mutex<UnixStream>>,
     output: Arc<Output>,
     /// The process the pane runs, when the system names it.
     process: Option<u32>,
@@ -78,15 +97,28 @@ struct Pane {
 }
 
 impl Panes {
+    /// Panes whose keepers listen in `room`, each run as `program`, which must
+    /// be one of Deck's own: they run as keepers when asked.
+    #[must_use]
+    pub fn new(room: PathBuf, program: PathBuf) -> Self {
+        Self::keeping(room, Keeper::Program(program))
+    }
+
+    fn keeping(room: PathBuf, keeper: Keeper) -> Self {
+        Self { last: AtomicU32::default(), open: Mutex::default(), room, keeper }
+    }
+
     /// Runs `launch` on a new pseudoterminal, with `environment` instead of
-    /// this process's own when one is given.
+    /// this process's own when one is given. Answers the pane and its keeper's
+    /// name, by which [`Panes::attach`] finds it again.
     pub fn open(
         &self,
         launch: &Launch,
         environment: Option<&[(String, String)]>,
         rows: u16,
         cols: u16,
-    ) -> Result<PaneId> {
+        kind: Kind,
+    ) -> Result<(PaneId, String)> {
         let command = command(launch, environment);
         // Missing, the program would be reported with every folder searched.
         ensure!(
@@ -94,30 +126,60 @@ impl Panes {
             "`{}` is not installed, or not on the login shell's PATH",
             launch.program
         );
-        let pair = native_pty_system().openpty(size(rows, cols)).map_err(|error| anyhow!(error))?;
-        let child =
-            pair.slave.spawn_command(command).map_err(|error| anyhow!(error)).with_context(
-                || format!("Run `{}` in {}", launch.program, launch.folder.display()),
-            )?;
-        drop(pair.slave);
-
-        let output = Arc::new(Output::default());
-        let pane = Pane {
-            writer: Arc::new(Mutex::new(
-                pair.master.take_writer().map_err(|error| anyhow!(error))?,
-            )),
-            killer: child.clone_killer(),
-            output: Arc::clone(&output),
-            process: child.process_id(),
-            folder: launch.folder.clone(),
-            master: pair.master,
+        // Whoever reaches a keeper can type into what it runs.
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.room)
+            .with_context(|| format!("Make {}", self.room.display()))?;
+        let id = self.next();
+        let started = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+        let name = format!("{started:x}-{}", id.0);
+        let socket = self.socket(&name);
+        let stream = match &self.keeper {
+            Keeper::Program(program) => start(program, &socket, kind, rows, cols, &command)?,
+            #[cfg(test)]
+            Keeper::Thread => {
+                let at = socket.clone();
+                thread::spawn(move || keep::keep(&at, kind, rows, cols, command));
+                connect(&socket, None)?
+            }
         };
-        let reader = pane.master.try_clone_reader().map_err(|error| anyhow!(error))?;
-        follow(reader, child, output);
-
-        let id = PaneId(self.last.fetch_add(1, Ordering::Relaxed) + 1);
+        let (pane, first) = join(stream)?;
+        // A program's first words may ask the terminal something, which only
+        // the terminal can answer, so they go out as any others.
+        pane.output.push(&first);
         self.open.lock().insert(id, pane);
-        Ok(id)
+        Ok((id, name))
+    }
+
+    /// Finds the keeper named `name` again, as Deck does when it starts after
+    /// being quit, and tells it the terminal's size. Answers the pane and what
+    /// the program printed, as much as was kept, or `None` once the keeper has
+    /// gone.
+    pub fn attach(&self, name: &str, rows: u16, cols: u16) -> Result<Option<(PaneId, String)>> {
+        let plain = name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+        ensure!(plain && !name.is_empty(), "No pane is named {name:?}");
+        let socket = self.socket(name);
+        let Ok(stream) = UnixStream::connect(&socket) else {
+            // A keeper that was itself stopped leaves its socket behind.
+            let _ = fs::remove_file(&socket);
+            return Ok(None);
+        };
+        // One that was stopping takes the connection and leaves with it.
+        let Ok((pane, kept)) = join(stream) else { return Ok(None) };
+        wire::write(&mut *pane.keeper.lock(), wire::RESIZE, &sized(rows, cols))?;
+        let id = self.next();
+        self.open.lock().insert(id, pane);
+        Ok(Some((id, String::from_utf8_lossy(&kept).into_owned())))
+    }
+
+    fn next(&self) -> PaneId {
+        PaneId(self.last.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    fn socket(&self, name: &str) -> PathBuf {
+        self.room.join(format!("{name}.sock"))
     }
 
     /// Waits up to `wait` for output. Answers with the text so far and whether
@@ -129,19 +191,24 @@ impl Panes {
     }
 
     pub fn write(&self, pane: PaneId, data: &[u8]) -> Result<()> {
-        let writer = self.with(pane, |pane| Ok(Arc::clone(&pane.writer)))?;
-        Ok(writer.lock().write_all(data)?)
+        self.tell(pane, wire::INPUT, data)
     }
 
     pub fn resize(&self, pane: PaneId, rows: u16, cols: u16) -> Result<()> {
-        self.with(pane, |pane| pane.master.resize(size(rows, cols)).map_err(|error| anyhow!(error)))
+        self.tell(pane, wire::RESIZE, &sized(rows, cols))
     }
 
-    /// Stops the pane's process and forgets the pane. Letting go of a
-    /// terminal can wait on it, so that happens on a thread of its own.
+    fn tell(&self, pane: PaneId, kind: u8, body: &[u8]) -> Result<()> {
+        let keeper = self.with(pane, |pane| Ok(Arc::clone(&pane.keeper)))?;
+        Ok(wire::write(&mut *keeper.lock(), kind, body)?)
+    }
+
+    /// Stops the pane's process and forgets the pane. Telling its keeper can
+    /// wait on the socket, so that happens on a thread of its own.
     pub fn close(&self, pane: PaneId) {
         if let Some(pane) = self.open.lock().remove(&pane) {
-            thread::spawn(move || drop(pane));
+            pane.output.end();
+            thread::spawn(move || wire::write(&mut *pane.keeper.lock(), wire::STOP, &[]));
         }
     }
 
@@ -180,10 +247,11 @@ impl Panes {
     }
 }
 
+/// Letting go of a pane, as when Deck quits, leaves its keeper to stop the
+/// program once that is done.
 impl Drop for Pane {
     fn drop(&mut self) {
-        let _ = self.killer.kill();
-        self.output.end();
+        let _ = self.keeper.lock().shutdown(Shutdown::Both);
     }
 }
 
@@ -265,34 +333,98 @@ fn working_folder(process: u32) -> Option<PathBuf> {
     text.lines().find_map(|line| line.strip_prefix('n')).map(PathBuf::from)
 }
 
-/// Copies what the process writes into `output`, and ends the output when the
-/// process does.
-fn follow(
-    mut reader: Box<dyn Read + Send>,
-    mut child: Box<dyn Child + Send + Sync>,
-    output: Arc<Output>,
-) {
+/// Starts a keeper as `program` for `command`, out of Deck's own process
+/// group, so a Control-C where Deck was started stops Deck alone, and connects
+/// to it.
+fn start(
+    program: &Path,
+    socket: &Path,
+    kind: Kind,
+    rows: u16,
+    cols: u16,
+    command: &CommandBuilder,
+) -> Result<UnixStream> {
+    let mut keeper = Command::new(program);
+    keeper.arg(keep::FLAG).arg(socket).arg(kind.name());
+    keeper.args([rows.to_string(), cols.to_string()]);
+    keeper.arg(command.get_cwd().context("No folder to run in")?).args(command.get_argv());
+    keeper.env_clear().envs(command.iter_full_env_as_str());
+    keeper.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).process_group(0);
+    let mut child = keeper.spawn().context("Start the pane's keeper")?;
+    let stream = connect(socket, Some(&mut child));
+    drop(child.stderr.take());
+    // Waited for, so it leaves nothing behind when it ends.
+    thread::spawn(move || child.wait());
+    stream
+}
+
+/// Connects to a keeper once it listens, or says why it stopped first.
+fn connect(socket: &Path, mut keeper: Option<&mut Child>) -> Result<UnixStream> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(stream) = UnixStream::connect(socket) {
+            return Ok(stream);
+        }
+        if let Some(child) = keeper.as_deref_mut()
+            && let Some(status) = child.try_wait()?
+        {
+            let mut said = String::new();
+            if let Some(mut stderr) = child.stderr.take() {
+                let _ = stderr.read_to_string(&mut said);
+            }
+            match said.trim() {
+                "" => bail!("The pane's keeper stopped: {status}"),
+                said => bail!("{said}"),
+            }
+        }
+        ensure!(Instant::now() < deadline, "The pane's keeper did not start");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Reads a keeper's greeting and all it kept, then copies what follows into
+/// the pane's output, which ends when the keeper goes, as it does once the
+/// program has ended.
+fn join(stream: UnixStream) -> Result<(Pane, Vec<u8>)> {
+    let mut reader = stream.try_clone()?;
+    reader.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let (kind, hello) = wire::read(&mut reader).context("The pane's keeper did not answer")?;
+    let (wire::HELLO, [a, b, c, d, folder @ ..]) = (kind, hello.as_slice()) else {
+        bail!("The pane's keeper answered with something else");
+    };
+    let (process, folder) =
+        (u32::from_le_bytes([*a, *b, *c, *d]), PathBuf::from(OsStr::from_bytes(folder)));
+    let mut kept = Vec::new();
+    loop {
+        match wire::read(&mut reader)? {
+            (wire::OUTPUT, part) => kept.extend_from_slice(&part),
+            (wire::LIVE, _) => break,
+            _ => {}
+        }
+    }
+    reader.set_read_timeout(None)?;
+    let output = Arc::new(Output::default());
     let written = Arc::clone(&output);
     thread::spawn(move || {
-        let mut chunk = [0; 8192];
-        while let Ok(count @ 1..) = reader.read(&mut chunk) {
-            written.push(&chunk[..count]);
+        while let Ok((kind, body)) = wire::read(&mut reader) {
+            if kind == wire::OUTPUT {
+                written.push(&body);
+            }
         }
-        // The terminal closed, so the process and all it started are gone.
         written.end();
     });
-    // The process is watched as well. Its terminal can stay open after it has
-    // gone, held by something it started.
-    thread::spawn(move || {
-        let _ = child.wait();
-        // Its last output may still be on the way.
-        thread::sleep(Duration::from_millis(200));
-        output.end();
-    });
+    let keeper = Arc::new(Mutex::new(stream));
+    Ok((Pane { keeper, output, process: (process != 0).then_some(process), folder }, kept))
 }
 
 fn size(rows: u16, cols: u16) -> PtySize {
     PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 }
+}
+
+/// Rows and columns as a keeper takes them.
+fn sized(rows: u16, cols: u16) -> [u8; 4] {
+    let ([rows_low, rows_high], [cols_low, cols_high]) = (rows.to_le_bytes(), cols.to_le_bytes());
+    [rows_low, rows_high, cols_low, cols_high]
 }
 
 #[cfg(test)]
@@ -304,6 +436,63 @@ mod tests {
     fn shell(script: &str) -> Launch {
         let args = vec!["-c".into(), script.into()];
         Launch { folder: env::temp_dir(), program: "/bin/sh".into(), args }
+    }
+
+    /// Panes whose keepers run on threads, in a folder of their own.
+    fn panes() -> Result<(tempfile::TempDir, Panes)> {
+        let room = tempfile::tempdir()?;
+        let panes = Panes::keeping(room.path().join("keep"), Keeper::Thread);
+        Ok((room, panes))
+    }
+
+    fn open(panes: &Panes, script: &str, kind: Kind) -> Result<(PaneId, String)> {
+        panes.open(&shell(script), None, 24, 80, kind)
+    }
+
+    /// Whether process `pid` still runs.
+    fn alive(pid: &str) -> Result<bool> {
+        Ok(Command::new("kill").args(["-0", pid]).output()?.status.success())
+    }
+
+    /// Waits for `holds` to hold, for up to five seconds.
+    fn soon(mut holds: impl FnMut() -> Result<bool>) -> Result<bool> {
+        for _ in 0..100 {
+            if holds()? {
+                return Ok(true);
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        Ok(false)
+    }
+
+    /// Reads until `text` has come, for up to ten seconds, and answers all that came.
+    fn read_until(panes: &Panes, pane: PaneId, text: &str) -> Result<String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut read = String::new();
+        while !read.contains(text) {
+            ensure!(Instant::now() < deadline, "{text:?} did not come: {read:?}");
+            let (more, ended) = panes.read(pane, Duration::from_millis(200))?;
+            ensure!(!more.is_empty() || !ended, "the pane ended before {text:?}: {read:?}");
+            read += &more;
+        }
+        Ok(read)
+    }
+
+    /// Reads until the pane prints `pid=` and a number, and answers the number.
+    fn read_pid(panes: &Panes, pane: PaneId) -> Result<String> {
+        let mut read = String::new();
+        loop {
+            // A shell first shows the command typed, `echo pid=$$`.
+            let found = read.split("pid=").skip(1).find_map(|after| {
+                let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+                (!digits.is_empty() && after.len() > digits.len()).then_some(digits)
+            });
+            if let Some(pid) = found {
+                return Ok(pid);
+            }
+            read += &read_until(panes, pane, "pid=")?;
+            read += &panes.read(pane, Duration::from_millis(200))?.0;
+        }
     }
 
     /// Reads until the pane's process ends.
@@ -320,9 +509,9 @@ mod tests {
 
     #[test]
     fn a_pane_carries_input_and_output_and_knows_its_size() -> Result<()> {
-        let panes = Panes::default();
+        let (_room, panes) = panes()?;
         let script = "stty size; read line; echo \"got $line in $PWD\"";
-        let pane = panes.open(&shell(script), None, 30, 100)?;
+        let (pane, _) = panes.open(&shell(script), None, 30, 100, Kind::Agent)?;
 
         panes.write(pane, "héllo\n".as_bytes())?;
         let text = read_all(&panes, pane)?;
@@ -335,8 +524,8 @@ mod tests {
 
     #[test]
     fn resizing_reaches_the_process() -> Result<()> {
-        let panes = Panes::default();
-        let pane = panes.open(&shell("read line; stty size"), None, 24, 80)?;
+        let (_room, panes) = panes()?;
+        let (pane, _) = open(&panes, "read line; stty size", Kind::Agent)?;
 
         panes.resize(pane, 40, 120)?;
         panes.write(pane, b"\n")?;
@@ -347,31 +536,24 @@ mod tests {
 
     #[test]
     fn closing_a_pane_stops_its_process() -> Result<()> {
-        let panes = Panes::default();
-        let pane = panes.open(&shell("echo pid=$$; exec sleep 600"), None, 24, 80)?;
-        let text = panes.read(pane, Duration::from_secs(10))?.0;
-        let pid = text.trim().strip_prefix("pid=").context("no process ID")?.to_owned();
-        let alive = || Command::new("kill").args(["-0", &pid]).output();
-        assert!(alive()?.status.success());
+        let (_room, panes) = panes()?;
+        let (pane, _) = open(&panes, "echo pid=$$; exec sleep 600", Kind::Agent)?;
+        let pid = read_pid(&panes, pane)?;
+        assert!(alive(&pid)?);
 
         panes.close(pane);
 
         assert!(panes.read(pane, Duration::ZERO).is_err());
         assert!(panes.write(pane, b"x").is_err());
-        for _ in 0..100 {
-            if !alive()?.status.success() {
-                return Ok(());
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-        panic!("process {pid} outlived its pane");
+        assert!(soon(|| Ok(!alive(&pid)?))?, "process {pid} outlived its pane");
+        Ok(())
     }
 
     #[test]
     fn a_pane_ends_with_its_process_even_if_the_terminal_stays_open() -> Result<()> {
-        let panes = Panes::default();
+        let (_room, panes) = panes()?;
 
-        let pane = panes.open(&shell("sleep 20 & echo started"), None, 24, 80)?;
+        let (pane, _) = open(&panes, "sleep 20 & echo started", Kind::Agent)?;
 
         assert!(read_all(&panes, pane)?.contains("started"));
         Ok(())
@@ -379,11 +561,11 @@ mod tests {
 
     #[test]
     fn a_pane_can_run_with_another_environment() -> Result<()> {
-        let panes = Panes::default();
+        let (_room, panes) = panes()?;
         let environment = [("DECK".to_owned(), "set".to_owned())];
         let script = "echo $DECK-${HOME:-nohome}-$TERM";
 
-        let pane = panes.open(&shell(script), Some(&environment), 24, 80)?;
+        let (pane, _) = panes.open(&shell(script), Some(&environment), 24, 80, Kind::Agent)?;
 
         assert!(read_all(&panes, pane)?.contains("set-nohome-xterm-256color"));
         Ok(())
@@ -397,13 +579,79 @@ mod tests {
             args: Vec::new(),
         };
         let environment = [("PATH".to_owned(), "/usr/bin:/bin".to_owned())];
-        let opened = Panes::default().open(&launch, Some(&environment), 24, 80);
+        let (_room, panes) = panes()?;
+        let opened = panes.open(&launch, Some(&environment), 24, 80, Kind::Agent);
         let error = opened.err().context("a missing program opened")?;
         assert_eq!(
             error.to_string(),
             "`deck-no-such-program` is not installed, or not on the login shell's PATH"
         );
         assert!(on_path("sh", Some(OsStr::new("/usr/bin:/bin"))));
+        Ok(())
+    }
+
+    #[test]
+    fn a_pane_outlives_deck_and_is_found_again_with_what_it_printed() -> Result<()> {
+        let (room, panes) = panes()?;
+        let working = "printf '\\033]7501;state=working\\007'";
+        let script = format!("{working}; echo before; read line; echo \"got $line\"; sleep 600");
+        let (pane, keeper) = open(&panes, &script, Kind::Agent)?;
+        read_until(&panes, pane, "before")?;
+        // Deck quits: its sockets close and the keeper is left alone.
+        drop(panes);
+
+        let again = Panes::keeping(room.path().join("keep"), Keeper::Thread);
+        let (pane, kept) = again.attach(&keeper, 30, 100)?.context("the keeper was gone")?;
+        assert!(kept.contains("before"), "{kept:?}");
+        again.write(pane, b"after\n")?;
+        read_until(&again, pane, "got after")?;
+        again.close(pane);
+        assert!(
+            soon(|| Ok(again.attach(&keeper, 24, 80)?.is_none()))?,
+            "the keeper outlived its pane"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn with_deck_away_a_keeper_stops_what_is_done_and_keeps_what_is_not() -> Result<()> {
+        let (room, panes) = panes()?;
+        let interactive =
+            Launch { folder: env::temp_dir(), program: "/bin/sh".into(), args: vec!["-i".into()] };
+        // Each pane prints its process number, and the busy shell then runs a command.
+        let mut started = Vec::new();
+        for (kind, script) in [
+            (Kind::Agent, Some("working")),
+            (Kind::Agent, Some("blocked")),
+            (Kind::Agent, Some("done")),
+            (Kind::Shell, None),
+            (Kind::Shell, None),
+        ] {
+            let (pane, keeper) = if let Some(state) = script {
+                let report = format!("printf '\\033]7501;state={state}\\007'");
+                open(&panes, &format!("{report}; echo pid=$$; exec sleep 600"), kind)?
+            } else {
+                let (pane, keeper) = panes.open(&interactive, None, 24, 80, kind)?;
+                panes.write(pane, b"echo pid=$$\n")?;
+                (pane, keeper)
+            };
+            started.push((pane, keeper, read_pid(&panes, pane)?));
+        }
+        let [working, waiting, done, idle, busy] = started.as_slice() else { unreachable!() };
+        panes.write(busy.0, b"sleep 600\n")?;
+        thread::sleep(Duration::from_millis(300));
+        drop(panes);
+
+        let gone = |pid: &str| soon(|| Ok(!alive(pid)?));
+        assert!(gone(&done.2)?, "an agent that said it was done kept running");
+        assert!(gone(&idle.2)?, "a shell at its prompt kept running");
+        for (_, keeper, pid) in [working, waiting, busy] {
+            assert!(alive(pid)?, "a working agent, a waiting one or a busy shell was stopped");
+            let again = Panes::keeping(room.path().join("keep"), Keeper::Thread);
+            let (pane, _) = again.attach(keeper, 24, 80)?.context("a busy keeper was gone")?;
+            again.close(pane);
+            assert!(gone(pid)?, "closing a found pane left its process running");
+        }
         Ok(())
     }
 
