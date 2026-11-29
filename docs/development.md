@@ -46,14 +46,14 @@ By default the local server gives the page to a headless Chrome, so no window op
 
 ## Release
 
-Set the version in `Cargo.toml` and `crates/noema-deck/tauri.conf.json`, commit, then push a tag that names it:
+Set the version in `Cargo.toml` and `crates/noema-deck/tauri.conf.json`, commit, then push a tag that names it, with the release notes as its message:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag -a v0.1.1 -F notes.md
+git push origin v0.1.1
 ```
 
-The Release workflow builds one app for Apple silicon and Intel, packs it in a disk image and publishes it as the tag's release, with notes drawn from the commits. The app is signed ad hoc, not with a Developer ID, and is not notarised. To build the same disk image here for this Mac alone:
+The message's first line is its title, such as `Noema Deck 0.1.1`, and the rest becomes the notes. Git drops lines that start with `#`, so use bold words, not headings. The Release workflow builds one app for Apple silicon and Intel, packs it in a disk image and publishes it as the tag's release, with those notes and a link to the commits. The app is signed ad hoc, not with a Developer ID, and is not notarised. To build the same disk image here for this Mac alone:
 
 ```sh
 cd crates/noema-deck && npx @tauri-apps/cli@2.12.6 build --bundles app,dmg

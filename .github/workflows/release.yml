@@ -1,8 +1,9 @@
 name: Release
 
 # Pushing a tag such as `v0.1.0` builds the macOS app for Apple silicon and
-# Intel and publishes it as the release of that tag. The app is signed ad hoc,
-# not with a Developer ID, so macOS asks once before it first opens.
+# Intel and publishes it as the release of that tag, with the body of the
+# tag's message as its notes. The app is signed ad hoc, not with a Developer
+# ID, so macOS asks once before it first opens.
 on:
   push:
     tags: ["v*"]
@@ -37,6 +38,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The checkout makes the tag point at its commit, which loses the tag's message.
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          {
+            git tag --list --format='%(contents:body)' "$GITHUB_REF_NAME"
+            echo "Noema Deck is not notarised. After moving it to Applications, open it once, then choose **Open Anyway** in System Settings → Privacy & Security."
+          } > notes.md
           gh release create "$GITHUB_REF_NAME" target/universal-apple-darwin/release/bundle/dmg/*.dmg \
-            --title "Noema Deck $GITHUB_REF_NAME" --generate-notes \
-            --notes "Noema Deck is not notarised. After moving it to Applications, open it once, then choose **Open Anyway** in System Settings → Privacy & Security."
+            --title "Noema Deck $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
