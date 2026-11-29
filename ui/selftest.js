@@ -467,6 +467,35 @@ const steps = [
     for (const node of [...$("open-list").querySelectorAll(".close")]) node.click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
+  ["a program that draws its own screen scrolls as far as the wheel turns", async () => {
+    $("new-shell").click();
+    await until("a shell", () => panes.at(-1)?.id != null);
+    const pane = panes.at(-1);
+    const write = (data) => new Promise((done) => pane.term.write(data, done));
+    const sent = [];
+    const heard = pane.term.onData((data) => sent.push(data));
+    const screen = pane.node.querySelector(".xterm-screen");
+    // A turn of so many lines and a half, as a trackpad's is rarely whole.
+    const turn = (lines) => {
+      const box = screen.getBoundingClientRect();
+      const deltaY = (lines + Math.sign(lines) / 2) * (box.height / pane.term.rows);
+      screen.dispatchEvent(new WheelEvent("wheel", { deltaY, clientX: box.left + 30, clientY: box.top + 30, bubbles: true, cancelable: true }));
+    };
+    // On the alternate screen with the mouse asked for, as Claude Code is, each line is a report.
+    await write("\x1b[?1049h\x1b[?1000h\x1b[?1006h");
+    turn(3);
+    const reports = sent.join("").match(/\x1b\[<65;\d+;\d+M/g) ?? [];
+    expect(reports.length === 3, `three lines down sent ${reports.length} reports`);
+    // Without the mouse, each line is an arrow key, and turning back drops what was left over.
+    sent.length = 0;
+    await write("\x1b[?1000l\x1b[?1006l");
+    turn(-2);
+    expect(sent.join("") === "\x1b[A\x1b[A", `two lines up sent ${JSON.stringify(sent.join(""))}`);
+    await write("\x1b[?1049l");
+    heard.dispose();
+    pane.node.querySelector(".close").click();
+    await until("the map", () => $("shell").hidden && !panes.includes(pane));
+  }],
   ["a new session joins its domain at once", async () => {
     $("start-here").click();
     await until("the folder box", () => !$("starter").hidden && $("starter-folder").value);

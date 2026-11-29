@@ -1556,7 +1556,7 @@ function addPane(name, folder, key, agent = key?.split("/")[0]) {
   const sub = el("span", { className: "sub", textContent: folder ?? "" });
   const body = el("div", { className: "term" });
   const gap = el("span", { className: "gap" });
-  const pane = { serial: ++serials, id: null, key, agent, folder, title, gap, dots: [], ended: false, heard: Date.now(), sent: Promise.resolve() };
+  const pane = { serial: ++serials, id: null, key, agent, folder, title, gap, dots: [], ended: false, heard: Date.now(), sent: Promise.resolve(), wheel: 0 };
   pane.status = new Status();
   pane.locate = button("", icon("locate"), "Show on the map", () => locate(pane));
   pane.again = button("", icon("again"), "Run again", () => restart(pane));
@@ -1572,7 +1572,8 @@ function addPane(name, folder, key, agent = key?.split("/")[0]) {
   pane.node = el("div", { className: "pane" }, head, body);
   $("shell").append(pane.node);
 
-  pane.term = new Terminal({ cursorBlink: true, scrollback: 5000, ...look.terminal });
+  // A mouse wheel glides through the scrollback; a trackpad already moves it smoothly.
+  pane.term = new Terminal({ cursorBlink: true, scrollback: 5000, smoothScrollDuration: 120, ...look.terminal });
   pane.fit = new FitAddon.FitAddon();
   pane.term.loadAddon(pane.fit);
   pane.term.open(body);
@@ -1588,6 +1589,7 @@ function addPane(name, folder, key, agent = key?.split("/")[0]) {
   const live = () => pane.id !== null && !pane.ended;
 
   pane.term.attachCustomKeyEventHandler((event) => !shortcut(event));
+  pane.term.attachCustomWheelEventHandler((event) => wheel(pane, event));
   pane.term.onData((data) => live() && type(pane, data));
   // A program can ask to hear when Deck turns light or dark, as Neovim does
   // (mode 2031), and ask which it is now (996). It then reads the colours
@@ -1649,6 +1651,40 @@ function addPane(name, folder, key, agent = key?.split("/")[0]) {
 /** Sends text to a pane's process as if typed. Keystrokes go one after another, so they arrive in the order typed. */
 function type(pane, data) {
   pane.sent = pane.sent.then(() => paneCall("write", { pane: pane.id, data })).catch(() => {});
+}
+
+/**
+ * Scrolls a program that draws its own screen, as Claude Code and Codex do, by
+ * as many lines as the wheel moved, as a native terminal does. xterm.js sends
+ * such a program at most one step per wheel event, however far it turned, and
+ * shrinks small turns further, so a long transcript crawls under a trackpad.
+ * A program asks for the wheel as mouse reports, or else takes it as arrow
+ * keys on the alternate screen. The scrollback of a shell stays xterm.js's.
+ * Returns whether xterm.js should handle the event after all.
+ */
+function wheel(pane, event) {
+  const { term } = pane;
+  const core = term._core; // Not public, but the version is pinned in `vendor/`.
+  const mouse = term.modes.mouseTrackingMode !== "none";
+  const cell = core?._renderService?.dimensions?.css?.cell?.height;
+  if ((!mouse && term.buffer.active.type === "normal") || event.shiftKey || !event.deltaY || !cell) return true;
+  event.preventDefault();
+  const lines = [event.deltaY / cell, event.deltaY, event.deltaY * term.rows][event.deltaMode];
+  // What is left of a line is carried to the next event, unless the wheel turns back.
+  if (Math.sign(lines) !== Math.sign(pane.wheel)) pane.wheel = 0;
+  pane.wheel += lines;
+  const steps = Math.trunc(pane.wheel);
+  pane.wheel -= steps;
+  const [up, count] = [steps < 0, Math.abs(steps)];
+  if (mouse) {
+    const at = core._mouseService.getMouseReportCoords(event, core.screenElement);
+    for (let step = 0; at && step < count; step += 1) {
+      core.coreMouseService.triggerMouseEvent({ ...at, button: 4, action: up ? 0 : 1, ctrl: event.ctrlKey, alt: event.altKey, shift: false });
+    }
+  } else if (count) {
+    term.input(`\x1b${term.modes.applicationCursorKeysMode ? "O" : "["}${up ? "A" : "B"}`.repeat(count));
+  }
+  return false;
 }
 
 /** The report that says whether Deck is dark (1) or light (2). */
