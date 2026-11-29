@@ -1,11 +1,14 @@
 // Noema paints the map as a graph in ink, after the graph in the Noema Kit
 // mark: each domain a dot, each link a hairline, on a plain ground.
 
+import type { Painter } from "../../src/map";
+import type { DomainId } from "../../src/types";
+
 const TAU = Math.PI * 2;
 
 /** The colour `t` of the way from `a` to `b`, both six-digit. */
-function mix(a, b, t) {
-  const channel = (colour, at) => parseInt(colour.slice(1 + at, 3 + at), 16);
+function mix(a: string, b: string, t: number) {
+  const channel = (colour: string, at: number) => parseInt(colour.slice(1 + at, 3 + at), 16);
   return `#${[0, 2, 4]
     .map((at) => Math.round(channel(a, at) * (1 - t) + channel(b, at) * t).toString(16).padStart(2, "0"))
     .join("")}`;
@@ -29,7 +32,7 @@ export default {
   links({ ctx, ink, links, focus, hover }) {
     ctx.lineWidth = 1;
     for (const { from, to, second } of links) {
-      const touches = (id) => from.domain.id === id || to.domain.id === id;
+      const touches = (id: DomainId | null) => from.domain.id === id || to.domain.id === id;
       const [dx, dy] = [to.x - from.x, to.y - from.y];
       const length = Math.hypot(dx, dy);
       const [start, end] = [from.size + 4, length - to.size - 4];
@@ -85,4 +88,4 @@ export default {
     ctx.globalAlpha = 1;
     ctx.lineWidth = 1;
   },
-};
+} satisfies Painter;

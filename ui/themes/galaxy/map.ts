@@ -1,7 +1,7 @@
 // Galaxy paints the map as a night sky: each domain is a star of light coloured
 // by how recently it was worked on, over glowing gas and far stars.
 
-import { clamp, fade } from "../../map.js";
+import { type Body, clamp, fade, type Painter } from "../../src/map";
 
 const TAU = Math.PI * 2;
 const REACH = 9; // A star's light dies out this many core radii from its middle.
@@ -14,6 +14,14 @@ const UNLIT = "#b4bfe6"; // A star that holds no sessions yet.
 
 // How long a kind of star's four spikes run, in core radii, and how strong they are.
 const SPIKES = { top: [8.8, 1], lit: [6.6, 0.8], unlit: [4.4, 0.45] };
+
+/** A domain as a star: its kind, its colour, how bright it burns, and its light once painted. `shape` sets them. */
+interface Star extends Body {
+  kind: keyof typeof SPIKES;
+  tint: string;
+  glow: number;
+  light?: HTMLCanvasElement;
+}
 
 // Far stars from the farthest layer to the nearest: how far a layer drifts when
 // the map pans, how it swells when the map zooms, how many specks one tile
@@ -28,7 +36,7 @@ const DUST = [
 // middle, and the share of clouds that take that colour. As in a photograph
 // of the Milky Way: blue starlight, warm dust, and a little of the teal of
 // oxygen and the rose of hydrogen.
-const GAS = [
+const GAS: [colour: number[], share: number][] = [
   [[1.5, 3, 7.8], 0.45],
   [[5.8, 3.7, 2.3], 0.2],
   [[0.8, 4, 5], 0.2],
@@ -38,10 +46,10 @@ const SPACE = [3, 4, 9]; // The sky where no gas glows: black, a shade towards b
 const FADE = 900; // Milliseconds the gas takes to come up once it is painted.
 const SLICE = 8; // Milliseconds of painting the gas between frames.
 
-const mod = (value, by) => ((value % by) + by) % by;
+const mod = (value: number, by: number) => ((value % by) + by) % by;
 
 /** Random numbers that repeat from a seed, so the backdrop is the same sky on every run. */
-function random(seed) {
+function random(seed: number) {
   return () => {
     seed = (seed + 0x6d2b79f5) | 0;
     let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -51,14 +59,14 @@ function random(seed) {
 }
 
 /** Paints once onto a surface that is never shown, to draw from it every frame after. */
-function paint(width, height, draw) {
+function paint(width: number, height: number, draw: (ctx: CanvasRenderingContext2D) => void) {
   const canvas = Object.assign(document.createElement("canvas"), { width, height });
-  draw(canvas.getContext("2d"));
+  draw(canvas.getContext("2d")!);
   return canvas;
 }
 
 /** A star's light: a white core, a bloom in its colour and four thin spikes. */
-function starlight(size, tint, [reach, strength]) {
+function starlight(size: number, tint: string, [reach, strength]: number[]) {
   return paint(size, size, (ctx) => {
     const [half, core] = [size / 2, size / 2 / REACH];
     ctx.translate(half, half);
@@ -92,16 +100,16 @@ function starlight(size, tint, [reach, strength]) {
 
 // Each light is painted once at a few sizes and scaled a little from the
 // nearest, because a thin spike breaks up when it is shrunk a long way.
-const lights = new Map();
+const lights = new Map<string, HTMLCanvasElement>();
 
-function light(kind, tint, size) {
+function light(kind: Star["kind"], tint: string, size: number) {
   const name = `${kind} ${tint} ${size}`;
   if (!lights.has(name)) lights.set(name, starlight(size, tint, SPIKES[kind]));
-  return lights.get(name);
+  return lights.get(name)!;
 }
 
 /** One tile of far stars, which repeats across the whole sky. */
-function dust({ seed, count, size }, ratio) {
+function dust({ seed, count, size }: (typeof DUST)[number], ratio: number) {
   return paint(TILE * ratio, TILE * ratio, (ctx) => {
     const next = random(seed);
     ctx.scale(ratio, ratio);
@@ -142,7 +150,7 @@ async function nebula() {
     return [far * 1.3 - 0.15, 1 - far + across * width];
   };
   /** Runs `change` over the grid around a cloud, with how much of the cloud reaches each cell. */
-  const cloud = ([u, v], radius, change) => {
+  const cloud = ([u, v]: number[], radius: number, change: (at: number, fall: number) => void) => {
     const [cx, cy, reach] = [u * cols, v * rows, radius * 2];
     for (let y = Math.max(0, Math.floor(cy - reach)); y < Math.min(rows, cy + reach); y += 1) {
       for (let x = Math.max(0, Math.floor(cx - reach)); x < Math.min(cols, cx + reach); x += 1) {
@@ -171,7 +179,7 @@ async function nebula() {
   }
 
   const canvas = Object.assign(document.createElement("canvas"), { width: cols * scale, height: rows * scale });
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d")!;
   const image = ctx.createImageData(cols * scale, rows * scale);
   for (let y = 0; y < image.height; y += 1) {
     await breathe();
@@ -203,10 +211,10 @@ async function nebula() {
   return canvas;
 }
 
-let gas = null; // The gas once painted, which is begun on first use.
-let painting = null;
+let gas: HTMLCanvasElement | null = null; // The gas once painted, which is begun on first use.
+let painting: Promise<void> | null = null;
 let gasAt = 0; // When the gas was ready, from which it fades in.
-let tiles = [];
+let tiles: ((typeof DUST)[number] & { tile: HTMLCanvasElement })[] = [];
 
 export default {
   reach: REACH,
@@ -237,7 +245,7 @@ export default {
     if (gas) {
       // The gas slides a little and then no further, however far the map is panned.
       const slack = 140;
-      const slide = (far) => slack * Math.tanh((far * 0.04) / slack);
+      const slide = (far: number) => slack * Math.tanh((far * 0.04) / slack);
       const scale = Math.max((width + slack * 2) / gas.width, (height + slack * 2) / gas.height);
       const [across, down] = [gas.width * scale, gas.height * scale];
       const shown = clamp((now - gasAt) / FADE, 0, 1);
@@ -268,7 +276,7 @@ export default {
         const [dx, dy] = [to.x - from.x, to.y - from.y];
         const length = Math.hypot(dx, dy);
         // A link stops short of its stars, and outside the ring around the focused one.
-        const clear = (body) => body.size + (body.domain.id === focus ? 17 : 7);
+        const clear = (body: Body) => body.size + (body.domain.id === focus ? 17 : 7);
         const [start, end] = [clear(from), length - clear(to)];
         if (end <= start) continue;
         const [ux, uy] = [dx / length, dy / length];
@@ -308,4 +316,4 @@ export default {
     }
     ctx.stroke();
   },
-};
+} satisfies Painter<Star>;

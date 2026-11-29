@@ -3,39 +3,60 @@
 // real desktop window, with fixtures in place of the store, the sessions and
 // the agents, and only then is this file loaded.
 
-import { map, panes, screenText, send, setWidth, showList, state, timing } from "./app.js";
+import { dropFiles, map, panes, screenText, send, setWidth, showList, state, timing } from "./app";
+import { $ } from "./dom";
+import type { ILink } from "@xterm/xterm";
+import type { Snapshot } from "./types";
+import { coreOf } from "./xterm";
 
-const $ = (id) => document.getElementById(id);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The page itself, for the screenshot script. */
+export * as app from "./app";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const SCROLL_BAR = 14; // The width xterm keeps free for a terminal's scroll bar.
 const tauri = window.__TAURI__;
 
-async function until(what, test, ms = 10000) {
-  for (let waited = 0; waited < ms; waited += 50) {
+/** Waits for `test` to hold, by the clock: a window out of sight gets slow timers, which a count of tries would stretch. */
+async function until<Found>(what: string, test: () => Found | Promise<Found>, ms = 10000): Promise<NonNullable<Found>> {
+  for (const deadline = performance.now() + ms; performance.now() < deadline; await sleep(50)) {
     const found = await test();
-    if (found) return found;
-    await sleep(50);
+    if (found) return found as NonNullable<Found>;
   }
   throw new Error(`timed out waiting for ${what}`);
 }
 
-function expect(holds, otherwise) {
+function expect(holds: unknown, otherwise: string): asserts holds {
   if (!holds) throw new Error(otherwise);
 }
+
+/** The first element in `within` that matches, which a step expects to be there. */
+function one<Tag extends keyof HTMLElementTagNameMap>(selector: Tag, within?: ParentNode): HTMLElementTagNameMap[Tag];
+function one<Found extends Element = HTMLElement>(selector: string, within?: ParentNode): Found;
+function one(selector: string, within: ParentNode = document) {
+  const found = within.querySelector(selector);
+  if (!found) throw new Error(`nothing on the page matches ${selector}`);
+  return found;
+}
+
+/** Every element in `within` that matches. */
+const all = (selector: string, within: ParentNode = document) => [...within.querySelectorAll<HTMLElement>(selector)];
+
+/** The pane opened last. */
+const newest = () => panes.at(-1)!;
 
 // Reading the page. The map is one canvas, so its domains are read from what
 // the page was told to draw, and one step checks that they are in fact painted.
 
-const domain = (name) => state.snapshot.domains.find((item) => item.name === name);
-const count = (name) => domain(name)?.sessions.length ?? 0;
+const domain = (name: string) => state.snapshot.domains.find((item) => item.name === name);
+const count = (name: string) => domain(name)?.sessions.length ?? 0;
 const links = () => state.snapshot.links.length;
-const toast = () => ($("toast").hidden ? "" : $("toast").firstChild.textContent);
+const toast = () => ($("toast").hidden ? "" : $("toast").firstChild!.textContent!);
 const terminal = () => screenText(0);
 const onScreen = () => document.querySelectorAll(".pane:not([hidden])").length;
-const titles = (list) => [...$(list).querySelectorAll(".title")].map((node) => node.textContent);
-const row = (list, title) =>
-  [...$(list).children].find((node) => node.querySelector(".title")?.textContent === title);
-const snapshot = () => send("map", { command: "snapshot" });
+const titles = (list: string) => all(".title", $(list)).map((node) => node.textContent);
+const row = (list: string, title: string) =>
+  [...$(list).children].find((node) => node.querySelector<HTMLElement>(".title")?.textContent === title);
+const snapshot = () => send<Snapshot>("map", { command: "snapshot" });
 
 /** Unfolds every domain in the list, as its button does. */
 function unfoldTree() {
@@ -43,20 +64,26 @@ function unfoldTree() {
 }
 
 /** A session's row in the domain tree, and the sessions the tree shows, each once. */
-function leaf(title) {
+function leaf(title: string) {
   unfoldTree();
-  return [...$("tree").querySelectorAll(".leaf")].find((node) => node.querySelector(".title").textContent === title);
+  const found = all(".leaf", $("tree")).find((node) => one(".title", node).textContent === title);
+  if (!found) throw new Error(`the tree has no row for ${title}`);
+  return found;
 }
 
 function leaves() {
   unfoldTree();
-  return [...new Set([...$("tree").querySelectorAll(".leaf .title")].map((node) => node.textContent))];
+  return [...new Set(all(".leaf .title", $("tree")).map((node) => node.textContent))];
 }
 
-const treeRow = (title) => [...$("tree").children].find((node) => node.querySelector(".title").textContent === title);
+const treeRow = (title: string) => [...$("tree").children].find((node) => one(".title", node).textContent === title);
+
+/** A domain on the map or an element on the page, if the step found it. */
+type Place = { x: number; y: number } | Element | undefined;
 
 /** Middle of a domain on the map, or of an element on the page. */
-function centre(thing) {
+function centre(thing: Place) {
+  if (!thing) throw new Error("nothing to point at");
   if (!(thing instanceof Element)) return map.toScreen(thing.x, thing.y);
   const box = thing.getBoundingClientRect();
   return [box.x + box.width / 2, box.y + box.height / 2];
@@ -64,19 +91,19 @@ function centre(thing) {
 
 // Acting on the page as a pointer and keyboard would
 
-function pointer(target, type, [x, y], more = {}) {
+function pointer(target: Element, type: string, [x, y]: number[], more = {}) {
   const event = { bubbles: true, clientX: x, clientY: y, button: 0, pointerId: 1, ...more };
   target.dispatchEvent(new PointerEvent(type, event));
 }
 
-async function clickDomain(name) {
+async function clickDomain(name: string) {
   pointer($("map"), "pointerdown", centre(domain(name)));
   pointer($("map"), "pointerup", centre(domain(name)));
   await until(`the panel for ${name}`, () => $("domain-name").value === name);
 }
 
 /** Presses on one domain, moves to another and lets go. */
-async function drag(from, to, more) {
+async function drag(from: Place, to: Place, more?: PointerEventInit) {
   const [a, b] = [centre(from), centre(to)];
   pointer($("map"), "pointerdown", a, more);
   pointer($("map"), "pointermove", [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], more);
@@ -86,19 +113,19 @@ async function drag(from, to, more) {
 }
 
 /** Double-clicks the map at a fraction `x` across and `y` down the window. */
-function doubleClickMap(x, y) {
+function doubleClickMap(x: number, y: number) {
   const at = { bubbles: true, clientX: innerWidth * x, clientY: innerHeight * y };
   $("map").dispatchEvent(new MouseEvent("dblclick", at));
 }
 
-async function enterName(text) {
+async function enterName(text: string) {
   await until("the name box", () => !$("namer").hidden);
   $("namer-input").value = text;
   $("namer").requestSubmit();
 }
 
 /** Carries `node` by the pointer to a screen point and lets go. */
-async function carryTo(node, [x, y]) {
+async function carryTo(node: Element, [x, y]: number[]) {
   const from = centre(node);
   pointer(node, "pointerdown", from);
   for (const step of [0.3, 0.7, 1]) {
@@ -108,12 +135,12 @@ async function carryTo(node, [x, y]) {
   await sleep(100);
 }
 
-async function giveName(text) {
+async function giveName(text: string) {
   await enterName(text);
   await until(`the domain ${text}`, () => domain(text));
 }
 
-async function addRootDomain(text, x, y) {
+async function addRootDomain(text: string, x: number, y: number) {
   doubleClickMap(x, y);
   await giveName(text);
 }
@@ -122,7 +149,7 @@ async function addRootDomain(text, x, y) {
  * Presses a key, with the code a keyboard gives it, such as `KeyB` or
  * `Digit1`. False when the page took the press, so nothing else acts on it.
  */
-function key(name, more) {
+function key(name: string, more?: KeyboardEventInit) {
   const code = /^\d$/.test(name) ? `Digit${name}` : /^[a-z]$/i.test(name) ? `Key${name.toUpperCase()}` : name;
   const event = { key: name, code, bubbles: true, cancelable: true, ...more };
   return (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", event));
@@ -130,7 +157,7 @@ function key(name, more) {
 
 // The steps, in the order a person would meet them
 
-const steps = [
+const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
   ["the agent's history stays out of the session list", async () => {
     await until("five sessions", () => state.snapshot.sessions.length === 5);
     expect(!titles("list-body").length, `the list showed ${titles("list-body")}`);
@@ -145,7 +172,7 @@ const steps = [
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
     const scale = $("map").width / $("map").clientWidth;
-    const ctx = $("map").getContext("2d");
+    const ctx = $("map").getContext("2d")!;
     const [r0, g0, b0] = ctx.getImageData(2, $("map").height - 2, 1, 1).data; // The bare map.
     for (const item of state.snapshot.domains) {
       const [x, y] = centre(item).map((at) => Math.round(at * scale));
@@ -168,7 +195,7 @@ const steps = [
     expect(links() === 2, `expected 2 links, found ${links()}`);
   }],
   ["dragging a domain moves it and the move is saved", async () => {
-    const saved = async () => (await snapshot()).domains.find((item) => item.name === "AI");
+    const saved = async () => (await snapshot()).domains.find((item) => item.name === "AI")!;
     const before = await saved();
     const [x, y] = centre(domain("AI"));
     pointer($("map"), "pointerdown", [x, y]);
@@ -186,18 +213,18 @@ const steps = [
     await clickDomain("Memory");
     $("add-existing").click();
     await until("the history", () => titles("picker-list").length === 5);
-    const sign = (title) => row("picker-list", title).querySelector("svg.agent").classList;
+    const sign = (title: string) => one("svg.agent", row("picker-list", title)!).classList;
     const signs = sign("Alpha").contains("claude") && sign("Delta").contains("codex") && sign("Epsilon").contains("antigravity");
     expect(signs, "the history did not show each session's agent");
-    const only = (name) => [...$("picker-agent").children].find((option) => option.textContent === name).click();
+    const only = (name: string) => [...$("picker-agent").children].find((option) => option.textContent === name)!.click();
     only("Codex");
     expect(titles("picker-list").join() === "Delta", `Codex's sessions were ${titles("picker-list")}`);
     only("Antigravity");
     expect(titles("picker-list").join() === "Epsilon", `Antigravity's sessions were ${titles("picker-list")}`);
-    $("picker-agent").firstChild.click();
-    row("picker-list", "Alpha").click();
-    row("picker-list", "Beta").click();
-    $("picker").querySelector("form").requestSubmit();
+    $("picker-agent").children[0].click();
+    row("picker-list", "Alpha")!.click();
+    row("picker-list", "Beta")!.click();
+    one("form", $("picker")).requestSubmit();
     await until("the sessions in Memory", () => count("Memory") === 2 && $("picker").hidden);
     expect(count("System") === 2 && count("AI") === 2, "the parents did not count them");
     expect(leaves().sort().join() === "Alpha,Beta", `the list showed ${leaves()}`);
@@ -210,11 +237,11 @@ const steps = [
     // Rounded, as the panel may still be sliding in, which leaves a fraction of a pixel.
     expect(Math.round($("panel").getBoundingClientRect().width) === 400, "the panel kept its width");
     setWidth("panel");
-    const parents = [...$("domain-links").querySelectorAll(".go")].map((node) => node.textContent);
+    const parents = all(".go", $("domain-links")).map((node) => node.textContent);
     expect(parents.sort().join() === "AI,System", `parents were ${parents}`);
   }],
   ["a search finds a session by what was said in it, in the list and in the history", async () => {
-    const search = (box, text) => {
+    const search = (box: "list-search" | "picker-search", text: string) => {
       $(box).focus();
       $(box).value = text;
       $(box).dispatchEvent(new Event("input", { bubbles: true }));
@@ -225,8 +252,8 @@ const steps = [
     // What the agent answered in Beta, in other letters' case, comes a moment later with the place it was said.
     search("list-search", "REPLAYED once");
     await until("the session that said it", () => leaves().length > 0 && leaves().every((title) => title === "Beta"));
-    const quote = $("tree").querySelector(".quote .said");
-    expect(quote.querySelector("mark").textContent === "replayed once", `the list marked "${quote.textContent}"`);
+    const quote = one(".quote .said", $("tree"));
+    expect(one("mark", quote).textContent === "replayed once", `the list marked "${quote.textContent}"`);
     expect(quote.textContent === "It is replayed once per mount.", `the list quoted "${quote.textContent}"`);
     search("list-search", "");
     expect(leaves().sort().join() === "Alpha,Beta" && !$("tree").querySelector(".quote"), `the list kept ${leaves()}`);
@@ -236,8 +263,8 @@ const steps = [
     await until("the history", () => titles("picker-list").length === 3);
     search("picker-search", "journal");
     await until("the session that said it", () => titles("picker-list").join() === "Delta");
-    const said = row("picker-list", "Delta").querySelector(".said");
-    expect(said.textContent === "Journal written to disk." && said.querySelector("mark").textContent === "Journal", `the history quoted "${said.textContent}"`);
+    const said = one(".said", row("picker-list", "Delta")!);
+    expect(said.textContent === "Journal written to disk." && one("mark", said).textContent === "Journal", `the history quoted "${said.textContent}"`);
     $("picker-cancel").click();
   }],
   ["a subdomain is added from the panel, and the sessions' rows stay in place as the panel is drawn again", async () => {
@@ -246,12 +273,12 @@ const steps = [
     $("add-subdomain").click();
     await giveName("CXL");
     expect(links() === 3, `expected 3 links, found ${links()}`);
-    await until("the panel drawn again", () => [...$("domain-links").querySelectorAll(".go")].some((node) => node.textContent === "CXL"));
+    await until("the panel drawn again", () => all(".go", $("domain-links")).some((node) => node.textContent === "CXL"));
     expect(rows.length === 2 && rows.every((row, at) => $("domain-sessions").children[at] === row), "the rows were made again");
   }],
   ["the list folds its domains, and a session dropped on one there joins it", async () => {
     unfoldTree();
-    const shown = () => [...$("tree").children].map((node) => node.querySelector(".title").textContent);
+    const shown = () => [...$("tree").children].map((node) => one(".title", node).textContent);
     expect(shown().includes("CXL") && shown().includes("Alpha"), `the unfolded list showed ${shown()}`);
     $("fold-tree").click();
     expect(shown().sort().join() === "AI,System", `the folded list showed ${shown()}`);
@@ -271,7 +298,7 @@ const steps = [
     // the scroll bar, and the last row sits at the pane's foot. A fit that
     // took the room around the text for room for text would cut the text off
     // at some of these sizes, which span a row's height.
-    const part = (name) => document.querySelector(`.pane:not([hidden]) ${name}`);
+    const part = (name: string) => one(`.pane:not([hidden]) ${name}`);
     for (let less = 0; less < 24; less += 3) {
       Object.assign($("shell").style, { bottom: `${less}px`, right: `${less}px` });
       await sleep(100);
@@ -284,7 +311,7 @@ const steps = [
     // That room shows the pane's ground, not the black xterm paints behind a terminal.
     const around = getComputedStyle(part(".xterm-viewport")).backgroundColor;
     expect(around === "rgba(0, 0, 0, 0)", `the room around the text was painted ${around}`);
-    const input = document.querySelector(".pane .xterm-helper-textarea");
+    const input = one(".pane .xterm-helper-textarea");
     input.focus();
     const typed = { data: "hello\r", inputType: "insertText", bubbles: true };
     input.dispatchEvent(new InputEvent("input", typed));
@@ -313,9 +340,9 @@ const steps = [
     // The pane's agent is a process of this machine, and counts for its pane.
     const pane = () => [...$("monitor-panes").tBodies[0].rows].find((row) => row.cells[0].textContent === "Alpha");
     await until("the pane's processes", pane);
-    expect(Number(pane().cells[1].textContent) >= 1, "the pane had no process");
+    expect(Number(pane()!.cells[1].textContent) >= 1, "the pane had no process");
     // The filter reads the pane's name too, so it lists what runs in the pane.
-    const filter = (text) => {
+    const filter = (text: string) => {
       $("process-search").value = text;
       $("process-search").dispatchEvent(new Event("input"));
     };
@@ -333,18 +360,18 @@ const steps = [
     await sleep(100);
     expect(body.scrollTop === 140, `the monitor moved its reader from 140 to ${body.scrollTop}`);
     expect(listed()[0] === row, "the rows were made again");
-    pane().querySelector("button").click();
+    one("button", pane()!).click();
     expect(!$("shell").hidden && $("monitor").hidden, "the pane's row did not open it");
   }],
   ["a session carried to a pane's right edge opens beside it, and hiding one keeps it running", async () => {
-    const alpha = document.querySelector(".pane:not([hidden])").getBoundingClientRect();
+    const alpha = one(".pane:not([hidden])").getBoundingClientRect();
     await carryTo(leaf("Beta"), [alpha.right - 20, alpha.top + alpha.height / 2]);
     await until("two terminals", () => onScreen() === 2);
     await until("both agents", () => screenText(1).includes("fake agent --resume"));
 
     // The edge between them moves the split, and the list's edge its width.
-    const [divider, box] = [document.querySelector(".divider"), $("shell").getBoundingClientRect()];
-    const first = divider.previousElementSibling;
+    const [divider, box] = [one(".divider"), $("shell").getBoundingClientRect()];
+    const first = divider.previousElementSibling!;
     pointer(divider, "pointerdown", [box.left + box.width / 2, 300]);
     pointer(divider, "pointermove", [box.left + box.width * 0.3, 300]);
     pointer(divider, "pointerup", [box.left + box.width * 0.3, 300]);
@@ -356,12 +383,12 @@ const steps = [
     expect($("shell").getBoundingClientRect().left === 300, "the list kept its width");
     setWidth("list");
 
-    document.querySelector('.pane:not([hidden]) [title^="Hide"]').click();
+    one('.pane:not([hidden]) [title^="Hide"]').click();
     expect(onScreen() === 1, `${onScreen()} terminals were on screen`);
     expect(titles("open-list").length === 2, `open sessions were ${titles("open-list")}`);
   }],
   ["a session that writes out of sight is marked ready, and the open panes are kept", async () => {
-    const alpha = panes.find((pane) => pane.title.textContent === "Alpha");
+    const alpha = panes.find((pane) => pane.title.textContent === "Alpha")!;
     expect(alpha.node.hidden, "Alpha was still on screen");
     await until("Alpha to settle", () => Date.now() - alpha.born > timing.settle + 200);
     await send("pane", { command: "write", args: { pane: alpha.id, data: "ping\r" } });
@@ -370,20 +397,30 @@ const steps = [
     const { open, layout } = (await snapshot()).panes;
     expect(open.length === 2 && layout === 1, `the panes kept were ${JSON.stringify({ open, layout })}`);
   }],
+  ["keys bring the session that needs you, and each open session in turn", async () => {
+    const [alpha, beta] = ["Alpha", "Beta"].map((title) => panes.find((pane) => pane.title.textContent === title)!);
+    const onTop = () => panes.find((pane) => !pane.node.hidden);
+    expect(!key("a", { altKey: true, metaKey: true }), "⌥⌘A ran nothing");
+    expect(onTop() === alpha && onScreen() === 1, "⌥⌘A did not bring Alpha, which finished out of sight, in Beta's place");
+    key("]", { code: "BracketRight", shiftKey: true, metaKey: true });
+    expect(onTop() === beta && alpha.node.hidden, "⇧⌘] did not bring the next open session");
+    key("[", { code: "BracketLeft", shiftKey: true, metaKey: true });
+    expect(onTop() === alpha, "⇧⌘[ did not bring the previous open session");
+  }],
   ["closing the last session returns to the map", async () => {
-    for (const title of ["Alpha", "Beta"]) row("open-list", title).querySelector(".close").click();
+    for (const title of ["Alpha", "Beta"]) one(".close", row("open-list", title)!).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
     expect(!$("panel").hidden, "the domain panel did not come back");
   }],
   ["a shell opens below a session, and its pane closes when the shell exits", async () => {
     leaf("Alpha").click();
     await until("the agent", () => terminal().includes("fake agent --resume"));
-    document.querySelector('.pane [title^="Split down"]').click();
+    one('.pane [title^="Split down"]').click();
     await until("two terminals", () => onScreen() === 2 && titles("open-list").includes("Shell"));
-    const [above, below] = [...document.querySelectorAll(".pane:not([hidden])")].map((node) => node.getBoundingClientRect());
+    const [above, below] = all(".pane:not([hidden])").map((node) => node.getBoundingClientRect());
     expect(below.top >= above.bottom && below.left === above.left, "the shell did not open below");
-    const input = [...document.querySelectorAll(".pane .xterm-helper-textarea")][1];
-    const type = (data) => input.dispatchEvent(new InputEvent("input", { data, inputType: "insertText", bubbles: true }));
+    const input = all(".pane .xterm-helper-textarea")[1];
+    const type = (data: string) => input.dispatchEvent(new InputEvent("input", { data, inputType: "insertText", bubbles: true }));
     const shell = () => screenText(1);
     await until("the shell's prompt", () => shell().includes("$"));
     type("echo deck-$((6*7))\r");
@@ -393,14 +430,14 @@ const steps = [
     await until("the shell's pane to close", () => onScreen() === 1 && titles("open-list").join() === "Alpha");
   }],
   ["a program that says what it is doing marks its pane, and one that waits for an answer stands out", async () => {
-    document.querySelector('.pane:not([hidden]) [title^="Split down"]').click();
+    one('.pane:not([hidden]) [title^="Split down"]').click();
     await until("a shell below", () => onScreen() === 2 && titles("open-list").includes("Shell"));
-    const input = [...document.querySelectorAll(".pane .xterm-helper-textarea")][1];
-    const type = (data) => input.dispatchEvent(new InputEvent("input", { data, inputType: "insertText", bubbles: true }));
-    const says = (report) => `printf '\\033]7501;${report}\\033\\\\'`;
+    const input = all(".pane .xterm-helper-textarea")[1];
+    const type = (data: string) => input.dispatchEvent(new InputEvent("input", { data, inputType: "insertText", bubbles: true }));
+    const says = (report: string) => `printf '\\033]7501;${report}\\033\\\\'`;
     const shell = () => screenText(1);
-    const row = () => [...$("open-list").querySelectorAll(".title")].find((node) => node.textContent === "Shell").closest(".node");
-    const mood = () => row().querySelector(".dot").className.replace("dot ", "");
+    const row = () => all(".title", $("open-list")).find((node) => node.textContent === "Shell")!.closest<HTMLElement>(".node")!;
+    const mood = () => one(".dot", row()).className.replace("dot ", "");
     await until("the shell's prompt", () => shell().includes("$"));
 
     // A program asks whether its reports are read, and Deck answers in ten characters.
@@ -416,7 +453,7 @@ const steps = [
     type("\x03");
     type(`${says(`state=blocked:kind=question:msg=${btoa("Red or blue?")}`)}\r`);
     await until("the pane waiting", () => mood() === "blocked" && $("show-shell").classList.contains("blocked"));
-    const waits = row().querySelector(".kind").title;
+    const waits = one(".kind", row()).title;
     expect(waits === "Waiting for your answer: Red or blue?", `the pane waits with "${waits}"`);
 
     // Finished while the map is in view, it is ready, and no longer waits.
@@ -433,50 +470,309 @@ const steps = [
     await until("the shell's pane to close", () => onScreen() === 1);
   }],
   ["a split divides only its own pane, so panes tile in rows and columns", async () => {
-    document.querySelector('.pane:not([hidden]) [title^="Split down"]').click();
+    one('.pane:not([hidden]) [title^="Split down"]').click();
     await until("a shell below", () => onScreen() === 2);
-    const shellPane = () => [...document.querySelectorAll(".pane:not([hidden])")].find((node) => node.querySelector(".title").textContent === "Shell");
-    shellPane().querySelector('[title^="Split right"]').click();
+    const shellPane = () => all(".pane:not([hidden])").find((node) => one(".title", node).textContent === "Shell");
+    one('[title^="Split right"]', shellPane()!).click();
     await until("a third pane", () => onScreen() === 3);
-    const [alpha, left, right] = [...document.querySelectorAll(".pane:not([hidden])")].map((node) => node.getBoundingClientRect());
+    const [alpha, left, right] = all(".pane:not([hidden])").map((node) => node.getBoundingClientRect());
     expect(left.top >= alpha.bottom && right.top === left.top && right.left >= left.right, "the shells did not sit side by side below");
     expect(Math.abs(alpha.width - (right.right - left.left)) < 2, "the session above did not keep the full width");
     expect(document.querySelectorAll(".divider").length === 2, "expected an edge between each pair");
   }],
+  ["keys move between the panes on screen, by place and in turn", async () => {
+    const visible = () => all(".pane:not([hidden])");
+    const [alpha, left, right] = visible();
+    const on = () => visible().find((node) => node.classList.contains("active"));
+    const toward = (code: string) => key(code, { altKey: true, metaKey: true });
+    const turn = (name: string, code: string) => key(name, { code, metaKey: true });
+    expect(on() === right, "the new shell was not the active pane");
+    toward("ArrowLeft");
+    expect(on() === left && left.contains(document.activeElement), "⌥⌘← left the keys elsewhere than the shell on the left");
+    toward("ArrowUp");
+    expect(on() === alpha, "⌥⌘↑ did not reach Alpha above");
+    turn("]", "BracketRight");
+    expect(on() === left, "⌘] did not go on to the next pane");
+    turn("]", "BracketRight");
+    turn("]", "BracketRight");
+    expect(on() === alpha, "⌘] did not come round to the first pane");
+    turn("[", "BracketLeft");
+    expect(on() === right, "⌘[ did not go back round to the last pane");
+    toward("ArrowRight");
+    expect(on() === right, "⌥⌘→ moved past the right edge");
+  }],
   ["a pane carried onto another's top edge moves above it", async () => {
-    const visible = () => [...document.querySelectorAll(".pane:not([hidden])")];
-    const named = (text) => visible().find((node) => node.querySelector(".title").textContent === text);
-    const [shell] = visible().filter((node) => node.querySelector(".title").textContent === "Shell").slice(-1);
-    const alpha = named("Alpha").getBoundingClientRect();
-    await carryTo(shell.querySelector("header"), [alpha.left + alpha.width / 2, alpha.top + 12]);
+    const visible = () => all(".pane:not([hidden])");
+    const named = (text: string) => visible().find((node) => one(".title", node).textContent === text);
+    const [shell] = visible().filter((node) => one(".title", node).textContent === "Shell").slice(-1);
+    const alpha = named("Alpha")!.getBoundingClientRect();
+    await carryTo(one("header", shell), [alpha.left + alpha.width / 2, alpha.top + 12]);
     expect(onScreen() === 3, `${onScreen()} terminals were on screen`);
-    const [moved, under] = [shell.getBoundingClientRect(), named("Alpha").getBoundingClientRect()];
+    const [moved, under] = [shell.getBoundingClientRect(), named("Alpha")!.getBoundingClientRect()];
     expect(moved.bottom <= under.top + 1 && Math.abs(moved.width - under.width) < 2, "the shell did not move above Alpha");
     expect($("drop").hidden, "the drop outline stayed");
   }],
   ["a shell is renamed by a double click on its title", async () => {
-    const title = [...document.querySelectorAll(".pane:not([hidden]) .title")].find((node) => node.textContent === "Shell");
+    const title = all(".pane:not([hidden]) .title").find((node) => node.textContent === "Shell")!;
     title.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    const input = title.querySelector("input");
+    const input = one("input", title);
     input.value = "Logs";
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await until("the name in the list", () => titles("open-list").includes("Logs"));
     // The name reaches the core apart from the snapshot asked for here, so it may come second.
-    const kept = async () => (await snapshot()).panes.open.map((item) => item.name).filter(Boolean).join();
+    const kept = async () => (await snapshot()).panes.open.map((item) => item.kind === "shell" && item.name).filter(Boolean).join();
     await until("the name kept", async () => (await kept()) === "Logs");
-    for (const node of [...$("open-list").querySelectorAll(".close")]) node.click();
+    for (const node of all(".close", $("open-list"))) node.click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
-  ["a program that draws its own screen scrolls as far as the wheel turns", async () => {
+  ["what an input method types reaches the pane however late its text comes", async () => {
     $("new-shell").click();
     await until("a shell", () => panes.at(-1)?.id != null);
-    const pane = panes.at(-1);
-    const write = (data) => new Promise((done) => pane.term.write(data, done));
-    const sent = [];
+    const pane = newest();
+    const area = pane.term.textarea!;
+    const sent: string[] = [];
     const heard = pane.term.onData((data) => sent.push(data));
-    const screen = pane.node.querySelector(".xterm-screen");
+    // Under an input method a key that composes nothing, such as +, comes as
+    // key 229, and WebKit hands its text over apart from the key.
+    const down = () => area.dispatchEvent(new KeyboardEvent("keydown", { key: "Process", code: "Equal", keyCode: 229, bubbles: true, cancelable: true }));
+    const up = () => area.dispatchEvent(new KeyboardEvent("keyup", { key: "+", code: "Equal", keyCode: 187, bubbles: true, cancelable: true }));
+    const text = () => {
+      area.value += "+";
+      area.dispatchEvent(new InputEvent("input", { data: "+", inputType: "insertText", composed: true, bubbles: true }));
+    };
+    const shift = () => area.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", code: "ShiftLeft", keyCode: 16, shiftKey: true, bubbles: true, cancelable: true }));
+    const orders = {
+      "at once": async () => (down(), text(), await sleep(20), up()),
+      // As WebKit hands over a character typed with ⇧, such as + or ？.
+      "before its key, with ⇧ held": async () => (shift(), text(), down(), await sleep(20), up()),
+      "after xterm.js looked": async () => (down(), await sleep(20), text(), await sleep(20), up()),
+      "after the key was let go": async () => (down(), await sleep(20), up(), text()),
+    };
+    for (const [when, order] of Object.entries(orders)) {
+      await order();
+      await sleep(20);
+      expect(sent.splice(0).join("") === "+", `a + whose text came ${when} was not sent once`);
+    }
+    // Words composed in Chinese, and the ？ that ends them, which comes after the words.
+    const composing = (data: string, isComposing: boolean) => area.dispatchEvent(new InputEvent("input", { data, inputType: isComposing ? "insertCompositionText" : "insertText", isComposing, composed: true, bubbles: true }));
+    for (const when of ["at once", "after xterm.js read the words", "after the key was let go"]) {
+      const start = area.value;
+      area.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+      area.value = `${start}shenme`;
+      composing("shenme", true);
+      down();
+      area.value = `${start}什么`;
+      composing("什么", true);
+      area.dispatchEvent(new CompositionEvent("compositionend", { data: "什么", bubbles: true }));
+      const mark = () => ((area.value += "？"), composing("？", false));
+      if (when === "at once") mark();
+      await sleep(20);
+      if (when.startsWith("after xterm")) mark();
+      await sleep(20);
+      up();
+      if (when.startsWith("after the key")) mark();
+      await sleep(20);
+      const got = sent.splice(0).join("");
+      expect(got === "什么？", `words ended by a ？ that came ${when} were sent as ${JSON.stringify(got)}`);
+    }
+    heard.dispose();
+    one(".close", pane.node).click();
+    await until("the map", () => $("shell").hidden && !panes.includes(pane));
+  }],
+  ["⌘-click opens a path or a web address in a pane's text, also under a program with the mouse", async () => {
+    $("new-shell").click();
+    await until("a shell", () => panes.at(-1)?.id != null);
+    const { term } = newest();
+    const folder = state.snapshot.sessions.find((session) => session.folder)?.folder;
+    const lines = () => Array.from({ length: term.buffer.active.length }, (_, row) => term.buffer.active.getLine(row)!.translateToString(true));
+    const row = (start: string) => lines().findIndex((line) => line.startsWith(start)) + 1;
+    const type = (data: string) => term.textarea!.dispatchEvent(new InputEvent("input", { data, inputType: "insertText", bubbles: true }));
+    // The program then asks for the mouse, as Claude Code's full screen does.
+    type(`cd '${folder}' && clear && echo 'made topics/os/kernel, see https://example.com/x. not topics/none' && printf '\\033[?1000h\\033[?1006h'\r`);
+    await until("the text", () => row("made ") > 0);
+    const provider = coreOf(term)._linkProviderService.linkProviders.at(-1)!;
+    const links = (await new Promise<ILink[] | undefined>((done) => provider.provideLinks(row("made "), done))) ?? [];
+    const texts = links.map((link) => link.text).join();
+    expect(texts === "https://example.com/x,topics/os/kernel", `the links found were ${texts}`);
+
+    const kernel = links.find((link) => link.text === "topics/os/kernel")!;
+    const screen = coreOf(term).screenElement;
+    const box = screen.getBoundingClientRect();
+    const cell = coreOf(term)._renderService!.dimensions!.css!.cell!;
+    const at = { clientX: box.left + (kernel.range.start.x + 0.5) * cell.width, clientY: box.top + (kernel.range.start.y - term.buffer.active.viewportY - 0.5) * cell.height, bubbles: true };
+    const sent: string[] = [];
+    const heard = term.onData((data) => sent.push(data));
+    screen.dispatchEvent(new MouseEvent("mousemove", at));
+    await until("the link under the pointer", () => coreOf(term).linkifier?.currentLink?.link.text === "topics/os/kernel");
+    screen.dispatchEvent(new MouseEvent("mousedown", { ...at, metaKey: !navigator.platform.startsWith("Win") && navigator.userAgent.includes("Mac"), ctrlKey: !navigator.userAgent.includes("Mac"), button: 0 }));
+    heard.dispose();
+    expect(!sent.join("").includes("\x1b[<"), "the program heard the click");
+
+    // The opener's stand-in notes what it was given, and the shell shows it.
+    type(`printf '\\033[?1000l\\033[?1006l' && clear && until [ -s '${folder}/opened' ]; do sleep 0.1; done && cat '${folder}/opened'\r`);
+    await until("the path opened", () => lines().some((line) => line.endsWith("/topics/os/kernel")));
+    one(".close", newest().node).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["a pane takes a Mac's editing keys, ⌘K clears it, ⌘T and ⌘D open where it works, and dropped files come as paths", async () => {
+    $("new-shell").click();
+    await until("a shell", () => panes.at(-1)?.id != null);
+    const first = newest();
+    const { term } = first;
+    term.focus();
+    const sent: string[] = [];
+    const heard = term.onData((data) => sent.push(data));
+    const keys: [KeyboardEventInit, string][] = [
+      [{ key: "ArrowLeft", metaKey: true }, "\x01"],
+      [{ key: "ArrowRight", metaKey: true }, "\x05"],
+      [{ key: "Backspace", metaKey: true }, "\x15"],
+      [{ key: "ArrowLeft", altKey: true }, "\x1bb"],
+      [{ key: "ArrowRight", altKey: true }, "\x1bf"],
+      [{ key: "Delete", altKey: true }, "\x1bd"],
+      [{ key: "Enter", shiftKey: true }, "\n"],
+    ];
+    for (const [init, text] of keys) {
+      if (!navigator.userAgent.includes("Mac") && !init.shiftKey) continue;
+      term.textarea!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+      const got = sent.splice(0).join("");
+      expect(got === text, `${JSON.stringify(init)} sent ${JSON.stringify(got)}`);
+    }
+    heard.dispose();
+
+    const folder = state.snapshot.sessions.find((session) => session.folder)?.folder;
+    term.textarea!.dispatchEvent(new InputEvent("input", { data: `seq 1 100; cd '${folder}/topics'\r`, inputType: "insertText", bubbles: true }));
+    await until("the numbers", () => term.buffer.active.length > term.rows + 50);
+    expect(!key("k", { metaKey: true }), "⌘K in the pane ran nothing");
+    expect(term.buffer.active.length === term.rows, `the pane kept ${term.buffer.active.length - term.rows} lines of scrollback`);
+    expect(document.activeElement !== $("list-search"), "⌘K in the pane searched instead");
+
+    key("t", { metaKey: true });
+    await until("a shell beside", () => panes.at(-1) !== first && newest().id != null);
+    const second = newest();
+    expect(second.folder!.endsWith("/topics"), `the new shell opened in ${second.folder}`);
+    key("d", { metaKey: true });
+    await until("a split", () => panes.at(-1) !== second && newest().id != null);
+    expect(newest().folder!.endsWith("/topics"), `the split opened in ${newest().folder}`);
+
+    // Files dropped from Finder come as their paths, escaped for a shell.
+    const box = one(".xterm-screen", second.node).getBoundingClientRect();
+    const dropped: string[] = [];
+    const listening = second.term.onData((data) => dropped.push(data));
+    expect(dropFiles(["/tmp/a b.txt", "/tmp/(c)"], box.left + 40, box.top + 40), "no pane took the dropped files");
+    listening.dispose();
+    expect(dropped.join("").includes("/tmp/a\\ b.txt /tmp/\\(c\\) "), `the drop typed ${JSON.stringify(dropped.join(""))}`);
+    for (const node of all(".close", $("open-list"))) node.click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["a pane answers what an agent asks of its terminal, and tells a program that asks of keys in full", async () => {
+    $("new-shell").click();
+    await until("a shell", () => panes.at(-1)?.id != null);
+    const { term } = newest();
+    term.focus();
+    const screen = () => Array.from({ length: term.buffer.active.length }, (_, row) => term.buffer.active.getLine(row)!.translateToString(true)).join("\n");
+    const type = (data: string) => term.textarea!.dispatchEvent(new InputEvent("input", { data, inputType: "insertText", bubbles: true }));
+    await until("the shell's prompt", () => screen().includes("$"));
+    // What each agent asks at start, and the letters and digits of each answer:
+    // which terminal this is, whether characters are measured whole, and
+    // which keys it is told of in full, having asked for some.
+    const asks = [
+      ["\\033[>q", "\\", "PNoemaDeck"],
+      ["\\033[?2027$p", "y", "20273"],
+      ["\\033[>5u\\033[?u\\033[<u", "u", "5"],
+    ];
+    for (const [ask, last, answer] of asks) {
+      // Read up to the answer's last character. The words are split so that only the answer spells them.
+      type(`printf '${ask}'; IFS= read -rs -t 5 -d '${last}' heard; echo "hea""rd-$(printf %s "$heard" | tr -cd 'A-Za-z0-9')"\r`);
+      await until(`an answer to ${ask}`, () => screen().includes("heard-"));
+      expect(screen().includes(`heard-${answer}`), `${ask} was answered ${JSON.stringify(screen().split("\n").find((line) => line.includes("heard-")))}`);
+      type("clear\r");
+      await until("a clear screen", () => !screen().includes("heard-"));
+    }
+
+    // An emoji takes two cells, as do several signs that draw as one.
+    const written = (text: string) => new Promise<void>((done) => term.write(text, done));
+    await until("the shell's prompt", () => screen().includes("$"));
+    for (const [name, emoji] of Object.entries({ wrench: "\u{1F527}", family: "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}", warning: "\u26A0\uFE0F" })) {
+      await written(`\r\x1b[2K${emoji}`);
+      expect(term.buffer.active.cursorX === 2, `the ${name} emoji took ${term.buffer.active.cursorX} cells`);
+    }
+    await written("\r\x1b[2K");
+
+    // A program that asked hears ⇧⏎, ⌥⏎ and ⎋ as themselves, and ⌘ keys stay the Mac's.
+    const sent: string[] = [];
+    const heard = term.onData((data) => sent.push(data));
+    const press = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      term.textarea!.dispatchEvent(event);
+      return [sent.splice(0).join(""), event.defaultPrevented];
+    };
+    const mac = navigator.userAgent.includes("Mac");
+    await written("\x1b[>5u");
+    const full: [KeyboardEventInit, string][] = [
+      [{ key: "Enter", code: "Enter", keyCode: 13, shiftKey: true }, "\x1b[13;2u"],
+      [{ key: "Escape", code: "Escape", keyCode: 27 }, "\x1b[27u"],
+      [{ key: "a", code: "KeyA", keyCode: 65 }, "a"],
+    ];
+    if (mac) full.push([{ key: "Enter", code: "Enter", keyCode: 13, altKey: true }, "\x1b[13;3u"]);
+    for (const [init, text] of full) {
+      const [got] = press(init);
+      expect(got === text, `told of keys in full, ${JSON.stringify(init)} sent ${JSON.stringify(got)}`);
+    }
+    if (mac) {
+      const [got, taken] = press({ key: "c", code: "KeyC", keyCode: 67, metaKey: true });
+      expect(got === "" && !taken, `⌘C was sent to the program as ${JSON.stringify(got)}, or kept from the menu`);
+    }
+    await written("\x1b[<u");
+    type("\x15"); // Clears what the keys above typed at the shell's prompt.
+    sent.splice(0);
+    const [plain] = press({ key: "Enter", code: "Enter", keyCode: 13, shiftKey: true });
+    expect(plain === "\n", `no longer told of keys in full, ⇧⏎ sent ${JSON.stringify(plain)}`);
+    heard.dispose();
+
+    for (const node of all(".close", $("open-list"))) node.click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["⌘F finds text in a pane, match by match, and ⎋ puts the bar away", async () => {
+    $("new-shell").click();
+    await until("a shell", () => panes.at(-1)?.id != null);
+    const pane = newest();
+    const { term } = pane;
+    term.focus();
+    // The command spells the word apart, so only its output holds it.
+    term.textarea!.dispatchEvent(new InputEvent("input", { data: "clear; w=need; echo ${w}le one; echo plain; echo ${w}le two; echo ${w}le three\r", inputType: "insertText", bubbles: true }));
+    const shown = (text: string) => Array.from({ length: term.buffer.active.length }, (_, row) => term.buffer.active.getLine(row)!.translateToString(true)).includes(text);
+    await until("the lines", () => shown("needle three"));
+    expect(!key("f", { metaKey: true }), "⌘F ran nothing");
+    const { input, count } = pane.find;
+    expect(!pane.find.node.hidden && document.activeElement === input, "the find bar did not open with the keys in it");
+    const look = (text: string) => {
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const press = (init: KeyboardEventInit) => input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+    look("needle");
+    await until("the first match", () => count.textContent === "1/3");
+    press({ key: "Enter" });
+    await until("the next match", () => count.textContent === "2/3");
+    press({ key: "Enter", shiftKey: true });
+    await until("the match before", () => count.textContent === "1/3");
+    look("Needle");
+    await until("no match for a capital", () => count.textContent === "No results");
+    press({ key: "Escape" });
+    expect(pane.find.node.hidden && document.activeElement === term.textarea, "⎋ did not put the bar away and give the keys back");
+    one(".close", pane.node).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["a program that draws its own screen scrolls as far as the wheel turns, and ⌘W and ⇧⌘T close and reopen", async () => {
+    expect(!key("t", { metaKey: true }), "⌘T opened no shell");
+    await until("a shell", () => panes.at(-1)?.id != null);
+    const pane = newest();
+    const write = (data: string) => new Promise<void>((done) => pane.term.write(data, done));
+    const sent: string[] = [];
+    const heard = pane.term.onData((data) => sent.push(data));
+    const screen = one(".xterm-screen", pane.node);
     // A turn of so many lines and a half, as a trackpad's is rarely whole.
-    const turn = (lines) => {
+    const turn = (lines: number) => {
       const box = screen.getBoundingClientRect();
       const deltaY = (lines + Math.sign(lines) / 2) * (box.height / pane.term.rows);
       screen.dispatchEvent(new WheelEvent("wheel", { deltaY, clientX: box.left + 30, clientY: box.top + 30, bubbles: true, cancelable: true }));
@@ -493,10 +789,18 @@ const steps = [
     expect(sent.join("") === "\x1b[A\x1b[A", `two lines up sent ${JSON.stringify(sent.join(""))}`);
     await write("\x1b[?1049l");
     heard.dispose();
-    pane.node.querySelector(".close").click();
+    // ⌘W closes the pane, and ⇧⌘T opens what it ran again.
+    expect(!key("w", { metaKey: true }), "⌘W closed nothing");
     await until("the map", () => $("shell").hidden && !panes.includes(pane));
+    key("t", { shiftKey: true, metaKey: true });
+    await until("the shell again", () => panes[0]?.shell && panes[0].id != null && panes[0].folder === pane.folder);
+    key("w", { metaKey: true });
+    await until("the map again", () => $("shell").hidden && !panes.length);
   }],
   ["a new session joins its domain at once", async () => {
+    expect(!key("n", { metaKey: true }) && !$("starter").hidden, "⌘N offered no new session");
+    key("Escape");
+    expect($("starter").hidden, "Escape left the new session open");
     $("start-here").click();
     await until("the folder box", () => !$("starter").hidden && $("starter-folder").value);
     const chosen = $("starter-domain").selectedOptions[0].textContent;
@@ -509,7 +813,7 @@ const steps = [
     expect(titles("domain-sessions").includes("Named start"), `sessions were ${titles("domain-sessions")}`);
   }],
   ["a new session that never got a prompt leaves its domain", async () => {
-    document.querySelector(".pane .close").click();
+    one(".pane .close").click();
     await until("the session to leave", () => count("Memory") === 2 && titles("domain-sessions").length === 2);
     expect((await snapshot()).missing.length === 0, "it was left as a missing session");
   }],
@@ -517,11 +821,11 @@ const steps = [
     const chosen = "01a20000-0000-7000-8000-00000000000a";
     $("start-here").click();
     await until("the folder box", () => !$("starter").hidden && $("starter-folder").value);
-    [...$("starter-agent").children].find((option) => option.textContent === "Codex").click();
+    [...$("starter-agent").children].find((option) => option.textContent === "Codex")!.click();
     $("starter-name").value = "Codex start";
     $("starter").requestSubmit();
     await until("Codex's first line", () => terminal().includes("fake codex"));
-    const pane = panes.at(-1);
+    const pane = newest();
     expect(pane.node.querySelector("header svg.agent.codex"), "the pane did not show Codex's sign");
     await until("the session in Memory", () => count("Memory") === 3);
     // The window coming back reads the sessions again, as a timer also does.
@@ -530,9 +834,9 @@ const steps = [
     const session = state.snapshot.sessions.find((item) => item.id === chosen);
     expect(session?.title === "Codex start", `the session was called ${session?.title}`);
     expect(state.snapshot.last_agent === "codex", "the agent chosen was not kept");
-    expect(leaf("Codex start")?.querySelector("svg.agent.codex"), "the list did not show Codex's sign");
+    expect(leaf("Codex start").querySelector("svg.agent.codex"), "the list did not show Codex's sign");
     // Stored by Codex, it stays in its domain when its pane closes.
-    pane.node.querySelector(".close").click();
+    one(".close", pane.node).click();
     await until("the pane to close", () => !panes.includes(pane));
     await sleep(300);
     expect(count("Memory") === 3, "the stored session left its domain");
@@ -541,31 +845,31 @@ const steps = [
     const chosen = "6b4c3a20-0000-4000-8000-00000000000a";
     $("start-here").click();
     await until("the folder box", () => !$("starter").hidden && $("starter-folder").value);
-    [...$("starter-agent").children].find((option) => option.textContent === "Antigravity").click();
+    [...$("starter-agent").children].find((option) => option.textContent === "Antigravity")!.click();
     $("starter-name").value = "Antigravity start";
     $("starter").requestSubmit();
     await until("agy's first line", () => terminal().includes("fake agy"));
-    const pane = panes.at(-1);
+    const pane = newest();
     expect(pane.node.querySelector("header svg.agent.antigravity"), "the pane did not show Antigravity's sign");
     window.dispatchEvent(new Event("focus"));
     await until("the ID agy chose", () => pane.key === `antigravity/${chosen}`);
     const session = state.snapshot.sessions.find((item) => item.id === chosen);
     expect(session?.title === "Antigravity start", `the session was called ${session?.title}`);
-    expect(leaf("Antigravity start")?.querySelector("svg.agent.antigravity"), "the list did not show Antigravity's sign");
-    pane.node.querySelector(".close").click();
+    expect(leaf("Antigravity start").querySelector("svg.agent.antigravity"), "the list did not show Antigravity's sign");
+    one(".close", pane.node).click();
     await until("the pane to close", () => !panes.includes(pane));
     await sleep(300);
     expect(count("Memory") === 4, "the stored session left its domain");
   }],
   ["typing a folder in the name box imports its tree of domains", async () => {
     // The fixture sessions ran in the folder that also holds the fixture tree.
-    const work = row("domain-sessions", "Beta").querySelector(".folder").textContent;
+    const work = one(".folder", row("domain-sessions", "Beta")!).textContent;
     doubleClickMap(0.5, 0.9);
     await enterName(`${work}/topics`);
     await until("the imported domains", () => domain("topics") && domain("kernel"));
     const { domains, links: linked } = await snapshot();
-    const id = (name) => domains.find((item) => item.name === name)?.id;
-    const holds = (parent, child) => linked.some(([a, b]) => a === id(parent) && b === id(child));
+    const id = (name: string) => domains.find((item) => item.name === name)?.id;
+    const holds = (parent: string, child: string) => linked.some(([a, b]) => a === id(parent) && b === id(child));
     expect(holds("topics", "os") && holds("os", "kernel") && holds("os", "linux"), "the tree lost its shape");
     expect(holds("topics", "memory") && !id(".hidden"), "a folder was missed or a hidden one added");
   }],
@@ -579,29 +883,29 @@ const steps = [
       for (const [x2, y2] of now.slice(at + 1)) expect(Math.hypot(x - x2, y - y2) > 100, "two domains landed too close");
     }
     expect(toast().startsWith("Arranged"), `the message was "${toast()}"`);
-    $("toast").querySelector("button").click();
+    one("button", $("toast")).click();
     await until("the old places", () => JSON.stringify(places()) === before);
   }],
   ["settings change the theme, mode and typeface, and the core keeps them", async () => {
     const root = document.documentElement;
-    const kept = () => state.snapshot.appearance;
-    const page = (name) => $("settings").querySelector(`section[data-page="${name}"]`);
+    const kept = () => state.snapshot.appearance!;
+    const page = (name: string) => one(`section[data-page="${name}"]`, $("settings"));
     $("show-settings").click();
     expect(!$("settings").hidden && !page("appearance").hidden, "the settings did not open at Appearance");
-    const card = (theme) => $("theme-choice").querySelector(`[data-theme="${theme}"]`);
+    const card = (theme: string) => one(`[data-theme="${theme}"]`, $("theme-choice"));
     card("galaxy").click();
     await until("the Galaxy theme", () => root.dataset.theme === "galaxy" && kept().theme === "galaxy");
     expect(root.dataset.mode === "dark" && $("mode-note").textContent, "Galaxy did not keep to its dark mode");
     card("noema").click();
-    $("mode-choice").querySelector('[data-mode="light"]').click();
+    one('[data-mode="light"]', $("mode-choice")).click();
     await until("Noema in light", () => root.dataset.theme === "noema" && root.dataset.mode === "light");
     await until("the light mode kept", () => kept().theme === "noema" && kept().mode === "light");
     const ground = getComputedStyle(document.body).backgroundColor;
     expect(ground === "rgb(244, 243, 239)", `the page's ground is ${ground}`);
     // Fonts are chosen from those installed, which macOS always has Menlo among.
-    $("settings-nav").querySelector('[data-page="terminal"]').click();
+    one('[data-page="terminal"]', $("settings-nav")).click();
     expect(page("appearance").hidden && !page("terminal").hidden, "the Terminal page did not show");
-    const option = async (name) => {
+    const option = async (name: string) => {
       $("terminal-font").click();
       return until(`${name} in the menu`, () => [...$("font-list").children].find((row) => row.textContent === name));
     };
@@ -610,18 +914,18 @@ const steps = [
     expect(getComputedStyle(root).getPropertyValue("--font-mono").includes("Menlo"), "terminals kept their typeface");
     expect($("terminal-font").textContent === "Menlo" && $("font-menu").hidden, "the menu did not show the choice");
     (await option("Theme default")).click();
-    $("mode-choice").querySelector('[data-mode="system"]').click();
+    one('[data-mode="system"]', $("mode-choice")).click();
     await until("the default look", () => kept().terminal_font === null && kept().mode === "system");
-    $("settings-nav").querySelector('[data-page="about"]').click();
+    one('[data-page="about"]', $("settings-nav")).click();
     // Only the desktop app knows its version.
     if (tauri) await until("the version on the About page", () => /^Version \d+\.\d+\.\d+$/.test($("version").textContent));
     $("close-settings").click();
   }],
   ["a shortcut moves to another key, the core keeps it, and the list's parts fold away", async () => {
-    $("show-settings").click();
-    $("settings-nav").querySelector('[data-page="shortcuts"]').click();
-    const cap = (label) =>
-      [...$("key-list").querySelectorAll("dt")].find((node) => node.textContent === label).nextElementSibling.querySelector(".keycap");
+    key("/", { code: "Slash", metaKey: true });
+    expect(!$("settings").hidden && $("settings-title").textContent === "Shortcuts", "⌘/ did not open the shortcuts");
+    const cap = (label: string) =>
+      one(".keycap", all("dt", $("key-list")).find((node) => node.textContent === label)!.nextElementSibling!);
     cap("Session list").click();
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", metaKey: true, bubbles: true, cancelable: true }));
     expect($("key-note").textContent.includes("already"), "a key in use was taken");
@@ -635,18 +939,18 @@ const steps = [
     expect(!document.body.classList.contains("listed"), "the new key did not hide the list");
     key("l", { metaKey: true });
     $("show-settings").click();
-    cap("Session list").parentElement.querySelector(".reset").click();
+    one(".reset", cap("Session list").parentElement!).click();
     await until("the key put back", () => !Object.keys(state.snapshot.shortcuts ?? {}).length);
     $("close-settings").click();
 
-    document.querySelector('[data-section="tree"]').click();
+    one('[data-section="tree"]').click();
     const shown = () => `hidden ${$("tree").hidden}, heading "${$("tree-head").className}", folded ${[...state.folded]}`;
     expect($("tree").hidden && $("tree-head").classList.contains("folded"), `the domains did not fold: ${shown()}`);
-    document.querySelector('[data-section="tree"]').click();
+    one('[data-section="tree"]').click();
     expect(!$("tree").hidden, "the domains did not unfold");
   }],
   ["⌘= and ⌘− zoom the window a step at a time, ⌘0 puts it back, and ⇧⌘0 shows every domain", async () => {
-    const zoom = (name, code) => key(name, { code, metaKey: true });
+    const zoom = (name: string, code: string) => key(name, { code, metaKey: true });
     if (tauri) {
       const width = innerWidth;
       zoom("=", "Equal");
@@ -665,9 +969,9 @@ const steps = [
     expect(!key("0", { metaKey: true, shiftKey: true }), "⇧⌘0 ran nothing");
   }],
   ["an agent that keeps its theme is offered a reopen, and comes back in place in the new one", async () => {
-    const mode = async (name) => {
-      $("mode-choice").querySelector(`[data-mode="${name}"]`).click();
-      await until(`the ${name} mode`, () => state.snapshot.appearance.mode === name);
+    const mode = async (name: string) => {
+      one(`[data-mode="${name}"]`, $("mode-choice")).click();
+      await until(`the ${name} mode`, () => state.snapshot.appearance!.mode === name);
     };
     await mode("light");
     leaf("Alpha").click();
@@ -679,17 +983,17 @@ const steps = [
     // Until it is reopened, its dark text is kept readable on the dark ground, and its pane offers the reopening too.
     expect(first.term.options.minimumContrastRatio === 4.5, "the agent's light colours were left unreadable");
     expect(!first.again.hidden && first.again.title === "Reopen in dark colours", "the pane did not offer to reopen");
-    $("toast").querySelector("button").click();
+    one("button", $("toast")).click();
     await until("Alpha again", () => !panes.includes(first) && terminal().includes("fake agent --resume"));
     expect(!terminal().includes("theme"), "the agent kept the light theme");
     expect(onScreen() === 1 && panes.length === 1, `${panes.length} panes were open`);
     expect(panes[0].term.options.minimumContrastRatio === 1 && panes[0].again.hidden, "the reopened agent was still treated as out of step");
     await mode("system");
-    panes[0].node.querySelector(".close").click();
+    one(".close", panes[0].node).click();
     await until("the map", () => $("shell").hidden);
   }],
   ["a session is renamed by a double click on its row, in the agent's own records", async () => {
-    const title = leaf("Beta").querySelector(".title");
+    const title = one(".title", leaf("Beta")!);
     for (const detail of [1, 2]) title.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
     title.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     const input = title.querySelector("input");
@@ -704,10 +1008,10 @@ const steps = [
   }],
   ["Settings › Usage shows each agent's plan limits, as the agent reports them", async () => {
     $("show-settings").click();
-    $("settings-nav").querySelector('[data-page="usage"]').click();
-    $("usage-tabs").querySelector('[data-tab="overview"]').click();
-    const plan = (name) =>
-      [...$("usage-plans").children].find((card) => card.querySelector("h4").textContent === name)?.textContent ?? "";
+    one('[data-page="usage"]', $("settings-nav")).click();
+    one('[data-tab="overview"]', $("usage-tabs")).click();
+    const plan = (name: string) =>
+      [...$("usage-plans").children].find((card) => one("h4", card).textContent === name)?.textContent ?? "";
     await until("every agent's answer", () => plan("Antigravity").includes("Weekly · Gemini") && !$("limits-again").disabled);
     expect(plan("Claude Code").includes("5-hour") && plan("Claude Code").includes("8% used"), `Claude Code's plan read "${plan("Claude Code")}"`);
     expect(plan("Codex").includes("Weekly") && plan("Codex").includes("25% used"), `Codex's plan read "${plan("Codex")}"`);
@@ -715,14 +1019,14 @@ const steps = [
     $("close-settings").click();
   }],
   ["Settings › Usage adds up every agent's tokens, by agent and by session", async () => {
-    const stat = (label) =>
-      [...$("usage-stats").querySelectorAll("dt")].find((node) => node.textContent === label)?.previousElementSibling.textContent;
-    const pick = (agent) => {
+    const stat = (label: string) =>
+      all("dt", $("usage-stats")).find((node) => node.textContent === label)?.previousElementSibling!.textContent;
+    const pick = (agent: string) => {
       $("usage-agent").value = agent;
       $("usage-agent").dispatchEvent(new Event("change"));
     };
     $("show-settings").click();
-    $("usage-tabs").querySelector('[data-tab="analytics"]').click();
+    one('[data-tab="analytics"]', $("usage-tabs")).click();
     await until("the tokens", () => stat("Tokens") === "7.0K");
     expect(stat("Replies") === "3", `the replies came to ${stat("Replies")}`);
     expect($("usage-chart").querySelectorAll(".fill").length === 3, "a day's bar did not stack all three agents");
@@ -737,26 +1041,26 @@ const steps = [
   }],
   ["the profile keeps a name, shows it at the foot of the list, and adds up every day", async () => {
     $("show-profile").click();
-    expect(!$("settings").querySelector('section[data-page="profile"]').hidden, "the profile did not open");
+    expect(!one('section[data-page="profile"]', $("settings")).hidden, "the profile did not open");
     $("profile-name").value = " Ada Lovelace ";
     $("profile-name").dispatchEvent(new Event("change"));
     await until("the name kept", () => state.snapshot.profile?.name === "Ada Lovelace");
     const foot = `${$("footer-avatar").textContent} ${$("footer-name").textContent}`;
     expect(foot === "AL Ada Lovelace", `the foot of the list read "${foot}"`);
-    const figure = (label) =>
-      [...$("profile-stats").querySelectorAll("dt")].find((node) => node.textContent === label)?.previousElementSibling.textContent;
+    const figure = (label: string) =>
+      all("dt", $("profile-stats")).find((node) => node.textContent === label)?.previousElementSibling!.textContent;
     await until("the lifetime figure", () => figure("Lifetime tokens") === "7.0K");
     expect(figure("Current streak") === "1 day", `the streak was ${figure("Current streak")}`);
     expect($("usage-activity").querySelectorAll(".day:not(.shade-0)").length === 1, "the year did not shade today");
     // A picture chosen is drawn, which the window's content policy must allow.
     const canvas = Object.assign(document.createElement("canvas"), { width: 40, height: 30 });
-    canvas.getContext("2d").fillRect(0, 0, 40, 30);
+    canvas.getContext("2d")!.fillRect(0, 0, 40, 30);
     const chosen = new DataTransfer();
-    chosen.items.add(new File([await new Promise((done) => canvas.toBlob(done, "image/png"))], "me.png", { type: "image/png" }));
+    chosen.items.add(new File([(await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png")))!], "me.png", { type: "image/png" }));
     $("avatar-file").files = chosen.files;
     $("avatar-file").dispatchEvent(new Event("change"));
     await until("the picture kept", () => state.snapshot.profile?.avatar?.startsWith("data:image/jpeg;base64,"));
-    const drawn = (id) => $(id).querySelector("img")?.naturalWidth;
+    const drawn = (id: string) => $(id).querySelector("img")?.naturalWidth;
     await until("the picture drawn", () => drawn("avatar-choice") === 256 && drawn("footer-avatar") === 256);
     expect(!$("avatar-remove").hidden, "there was no way to remove the picture");
     $("avatar-remove").click();
@@ -765,7 +1069,7 @@ const steps = [
   }],
 ];
 
-export async function run(hold) {
+export async function run(hold: boolean) {
   // A made-up pointer cannot be captured, and a glide would move the map
   // while the next step aims at it.
   Element.prototype.setPointerCapture = () => {};
@@ -774,8 +1078,11 @@ export async function run(hold) {
   Object.assign(timing, { quiet: 600, linger: 400, settle: 800 });
 
   // The window opens on someone's desk. Their own pointer, wheel and keys are
-  // kept out of the page, so a stray move cannot disturb a step.
-  for (const type of ["pointerdown", "pointermove", "pointerup", "dblclick", "wheel", "keydown"]) {
+  // kept out of the page, so a stray move cannot disturb a step: a terminal
+  // follows the mouse itself, apart from the pointer, and a tooltip takes the
+  // title of whatever the pointer rests on.
+  const theirs = ["pointerover", "pointerout", "pointerenter", "pointerleave", "pointerdown", "pointermove", "pointerup", "mousedown", "mousemove", "mouseup", "mouseover", "mouseout", "mouseenter", "mouseleave", "click", "dblclick", "wheel", "keydown"];
+  for (const type of theirs) {
     window.addEventListener(type, (event) => event.isTrusted && event.stopImmediatePropagation(), true);
   }
 
@@ -786,24 +1093,44 @@ export async function run(hold) {
   setWidth("list");
   setWidth("panel");
 
-  const results = [];
+  // Out of sight, a window gets slow timers and its monitor reads nothing, so
+  // steps would time out one after another. Each step waits a little for the
+  // window to show, the run stops if it does not, and the report says how
+  // much of the run was out of sight.
+  const inSight = () => until("the window", () => !document.hidden, 10000).then(() => true, () => false);
+  const began = performance.now();
+  let unseen = 0;
+  let hiddenAt = document.hidden ? began : null;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) hiddenAt = performance.now();
+    else if (hiddenAt !== null) [unseen, hiddenAt] = [unseen + performance.now() - hiddenAt, null];
+  });
+
+  const results: string[] = [];
   // An error nobody caught fails the run, whichever step it happened under.
-  const uncaught = [];
+  const uncaught: string[] = [];
   window.addEventListener("error", (event) => uncaught.push(event.message));
   window.addEventListener("unhandledrejection", (event) => uncaught.push(String(event.reason)));
-  for (const [name, step] of steps) {
+  for (const [at, [name, step]] of steps.entries()) {
+    if (!(await inSight())) {
+      results.push(`FAIL  ${name}: the window was out of sight, so the run stopped with ${steps.length - at} steps not run. Keep it in front and run again`);
+      break;
+    }
     try {
       await step(hold);
       results.push(`ok    ${name}`);
     } catch (error) {
       // A refusal shows as a message on the page, which usually says why a step failed.
       const said = toast() ? `, and the page said "${toast()}"` : "";
-      results.push(`FAIL  ${name}: ${error.message}${said}`);
+      results.push(`FAIL  ${name}: ${(error as Error).message}${said}`);
     }
   }
   results.push(...uncaught.map((message) => `FAIL  uncaught error: ${message}`));
   const failed = results.filter((line) => line.startsWith("FAIL")).length;
-  results.push(failed ? `${failed} of ${steps.length} steps failed` : `all ${steps.length} steps passed`);
+  if (hiddenAt !== null) unseen += performance.now() - hiddenAt;
+  const seconds = (ms: number) => Math.round(ms / 1000);
+  const took = `${seconds(performance.now() - began)} s${unseen > 1000 ? `, ${seconds(unseen)} s of it out of sight` : ""}`;
+  results.push(failed ? `${failed} of ${steps.length} steps failed in ${took}` : `all ${steps.length} steps passed in ${took}`);
   const outcome = { report: results.join("\n"), failed: failed > 0 };
   if (tauri) await tauri.core.invoke("selftest_done", outcome);
   else await fetch("/selftest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(outcome) });

@@ -20,6 +20,14 @@ jobs:
           rustup show
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      # The Tauri CLI wants the built interface there before it starts cargo.
+      - name: Check the interface's types and build it
+        run: scripts/ui.sh
       - name: Check the tag names this version
         run: test "${GITHUB_REF_NAME#v}" = "$(jq -r .version crates/noema-deck/tauri.conf.json)"
       - name: Build the app and its disk image

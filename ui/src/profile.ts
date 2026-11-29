@@ -2,18 +2,20 @@
 // and on the Profile page, as Claude's and Codex's desktop apps show the
 // person signed in. Deck has no accounts; the core keeps both on this machine.
 
-const $ = (id) => document.getElementById(id);
+import { $ } from "./dom";
+import type { Profile } from "./types";
+
 const SIDE = 256; // The picture is kept this many pixels square.
 
-let save = async () => {}; // Hands a profile to the core.
-let profile = { name: null, avatar: null };
+let save: (profile: Profile) => unknown = () => {}; // Hands a profile to the core.
+let profile: Profile = { name: null, avatar: null };
 
 /** Wires the page up: `keep` hands a changed profile to the core. */
-export function setupProfile(keep) {
+export function setupProfile(keep: typeof save) {
   save = keep;
   $("avatar-choice").addEventListener("click", () => $("avatar-file").click());
   $("avatar-file").addEventListener("change", async () => {
-    const [file] = $("avatar-file").files;
+    const [file] = $("avatar-file").files!;
     $("avatar-file").value = "";
     if (file) change({ avatar: await picture(file) });
   });
@@ -23,7 +25,7 @@ export function setupProfile(keep) {
 }
 
 /** Shows the profile the core keeps. */
-export function showProfile(kept) {
+export function showProfile(kept?: Profile) {
   profile = { name: kept?.name ?? null, avatar: kept?.avatar ?? null };
   avatar($("footer-avatar"));
   avatar($("avatar-choice"));
@@ -32,13 +34,13 @@ export function showProfile(kept) {
   $("avatar-remove").hidden = !profile.avatar;
 }
 
-function change(part) {
+function change(part: Partial<Profile>) {
   showProfile({ ...profile, ...part });
   save(profile);
 }
 
 /** Fills `box` with the picture, else the name's initials, else a head. */
-function avatar(box) {
+function avatar(box: HTMLElement) {
   if (profile.avatar) {
     box.replaceChildren(Object.assign(document.createElement("img"), { src: profile.avatar, alt: "" }));
     return;
@@ -55,11 +57,11 @@ function avatar(box) {
 }
 
 /** The middle square of an image, made small, as a `data:` URL the core accepts. */
-async function picture(file) {
+async function picture(file: Blob) {
   const image = await createImageBitmap(file);
   const side = Math.min(image.width, image.height);
   const canvas = Object.assign(document.createElement("canvas"), { width: SIDE, height: SIDE });
-  const context = canvas.getContext("2d");
+  const context = canvas.getContext("2d")!;
   // A JPEG has no transparency, so a clear background turns white, not black.
   context.fillStyle = "#fff";
   context.fillRect(0, 0, SIDE, SIDE);

@@ -84,7 +84,7 @@ pub enum Command {
         #[arg(long, default_value_t = 4270)]
         port: u16,
         /// Folder holding the interface files.
-        #[arg(long, default_value = "ui", value_name = "DIR")]
+        #[arg(long, default_value = "ui/dist", value_name = "DIR")]
         ui: PathBuf,
     },
 }

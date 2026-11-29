@@ -33,10 +33,13 @@ pub enum Request {
         #[serde(default)]
         light: bool,
     },
-    /// Run the user's own shell in a folder, in a new pane. Answered with the
-    /// pane's ID.
+    /// Run the user's own shell in a folder, in a new pane, or where the pane
+    /// `beside` works now, as a terminal's new tab starts where the last one
+    /// is. Answered with the pane's ID and the folder.
     Shell {
         folder: String,
+        #[serde(default)]
+        beside: Option<PaneId>,
         rows: u16,
         cols: u16,
     },
@@ -57,6 +60,19 @@ pub enum Request {
     Close {
         pane: PaneId,
     },
+    /// Find which of `paths`, as the pane's text writes them, name a file or a
+    /// folder, from where its process works. Answered with each one's full
+    /// path, or null.
+    Locate {
+        pane: PaneId,
+        paths: Vec<String>,
+    },
+    /// Open a link from the pane's text with the system's own handler: a web
+    /// address, or a file or folder as `locate` finds it.
+    Follow {
+        pane: PaneId,
+        link: String,
+    },
 }
 
 /// The answer to a [`Request`], holding only what that request asks for.
@@ -70,4 +86,8 @@ pub struct Reply {
     pub data: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exited: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<Option<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }

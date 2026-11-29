@@ -2,14 +2,17 @@
 //! interface works inside Deck as it does in any terminal.
 
 mod environment;
+mod link;
 mod output;
 mod request;
 
 use std::{
     collections::HashMap,
     env,
+    ffi::OsStr,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
+    process::Command,
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
@@ -70,6 +73,8 @@ struct Pane {
     output: Arc<Output>,
     /// The process the pane runs, when the system names it.
     process: Option<u32>,
+    /// Where the process was started.
+    folder: PathBuf,
 }
 
 impl Panes {
@@ -82,12 +87,18 @@ impl Panes {
         rows: u16,
         cols: u16,
     ) -> Result<PaneId> {
+        let command = command(launch, environment);
+        // Missing, the program would be reported with every folder searched.
+        ensure!(
+            launch.program.contains('/') || on_path(&launch.program, command.get_env("PATH")),
+            "`{}` is not installed, or not on the login shell's PATH",
+            launch.program
+        );
         let pair = native_pty_system().openpty(size(rows, cols)).map_err(|error| anyhow!(error))?;
-        let child = pair
-            .slave
-            .spawn_command(command(launch, environment))
-            .map_err(|error| anyhow!(error))
-            .with_context(|| format!("Run `{}` in {}", launch.program, launch.folder.display()))?;
+        let child =
+            pair.slave.spawn_command(command).map_err(|error| anyhow!(error)).with_context(
+                || format!("Run `{}` in {}", launch.program, launch.folder.display()),
+            )?;
         drop(pair.slave);
 
         let output = Arc::new(Output::default());
@@ -98,6 +109,7 @@ impl Panes {
             killer: child.clone_killer(),
             output: Arc::clone(&output),
             process: child.process_id(),
+            folder: launch.folder.clone(),
             master: pair.master,
         };
         let reader = pane.master.try_clone_reader().map_err(|error| anyhow!(error))?;
@@ -140,6 +152,27 @@ impl Panes {
         let open = self.open.lock();
         let running = open.iter().filter(|(_, pane)| !pane.output.ended());
         running.filter_map(|(id, pane)| Some((*id, pane.process?))).collect()
+    }
+
+    /// Which of `paths`, as the pane's text writes them, name a file or a
+    /// folder, each as its full path.
+    pub fn locate(&self, pane: PaneId, paths: &[String]) -> Result<Vec<Option<PathBuf>>> {
+        ensure!(paths.len() <= 200, "Too many paths to look for");
+        let base = self.folder(pane)?;
+        Ok(paths.iter().map(|path| link::locate(path, &base)).collect())
+    }
+
+    /// Opens a link from the pane's text: a web address, or a file or folder.
+    pub fn follow(&self, pane: PaneId, link: &str) -> Result<()> {
+        link::open(link, &self.folder(pane)?)
+    }
+
+    /// Where the pane's process works now, from which its text names paths: a
+    /// shell's changes as it changes folder. Where it started, if the system
+    /// does not say.
+    pub fn folder(&self, pane: PaneId) -> Result<PathBuf> {
+        let (process, started) = self.with(pane, |pane| Ok((pane.process, pane.folder.clone())))?;
+        Ok(process.and_then(working_folder).unwrap_or(started))
     }
 
     fn with<T>(&self, pane: PaneId, act: impl FnOnce(&mut Pane) -> Result<T>) -> Result<T> {
@@ -198,6 +231,11 @@ fn command(launch: &Launch, environment: Option<&[(String, String)]>) -> Command
     command.env("COLORTERM", "truecolor");
     command.env("TERM_PROGRAM", "NoemaDeck");
     command.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
+    // Programs that cannot tell whether a terminal shows links, as Claude
+    // Code and Antigravity cannot tell of Deck, print them only when told so.
+    if command.get_env("FORCE_HYPERLINK").is_none() {
+        command.env("FORCE_HYPERLINK", "1");
+    }
     // A desktop app starts without a locale, and a shell without one counts
     // each byte of an accented letter or an icon as a character. A terminal
     // sets one when the profile does not.
@@ -206,6 +244,25 @@ fn command(launch: &Launch, environment: Option<&[(String, String)]>) -> Command
         command.env("LANG", "en_US.UTF-8");
     }
     command
+}
+
+/// Whether a file named `program` is in one of the folders of `path`.
+fn on_path(program: &str, path: Option<&OsStr>) -> bool {
+    path.is_some_and(|path| env::split_paths(path).any(|folder| folder.join(program).is_file()))
+}
+
+/// The folder `process` works in.
+fn working_folder(process: u32) -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return std::fs::read_link(format!("/proc/{process}/cwd")).ok();
+    }
+    let pid = process.to_string();
+    let found = Command::new("/usr/sbin/lsof")
+        .args(["-a", "-p", &pid, "-d", "cwd", "-Fn"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8(found.stdout).ok()?;
+    text.lines().find_map(|line| line.strip_prefix('n')).map(PathBuf::from)
 }
 
 /// Copies what the process writes into `output`, and ends the output when the
@@ -329,6 +386,24 @@ mod tests {
         let pane = panes.open(&shell(script), Some(&environment), 24, 80)?;
 
         assert!(read_all(&panes, pane)?.contains("set-nohome-xterm-256color"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_program_is_named_without_every_folder_searched() -> Result<()> {
+        let launch = Launch {
+            folder: env::temp_dir(),
+            program: "deck-no-such-program".into(),
+            args: Vec::new(),
+        };
+        let environment = [("PATH".to_owned(), "/usr/bin:/bin".to_owned())];
+        let opened = Panes::default().open(&launch, Some(&environment), 24, 80);
+        let error = opened.err().context("a missing program opened")?;
+        assert_eq!(
+            error.to_string(),
+            "`deck-no-such-program` is not installed, or not on the login shell's PATH"
+        );
+        assert!(on_path("sh", Some(OsStr::new("/usr/bin:/bin"))));
         Ok(())
     }
 

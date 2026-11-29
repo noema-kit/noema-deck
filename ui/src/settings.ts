@@ -1,32 +1,36 @@
 // Settings: a page for each part, in the manner of Claude's desktop app. The
 // look (theme, colour mode, typefaces) shows each change at once, and the core
-// keeps it; the other pages show who uses Deck (`profile.js`), the shortcuts,
-// the agents' usage (`usage.js` draws it and the profile's figures) and what
+// keeps it; the other pages show who uses Deck (`profile.ts`), the shortcuts,
+// the agents' usage (`usage.ts` draws it and the profile's figures) and what
 // this copy of Deck is.
 
-import { ACTIONS, display, keyOf, pressed, setMoved } from "./keys.js";
-import { apply, look, modeOf, themes, watch } from "./theme.js";
-import { showPage as drawPage } from "./usage.js";
+import { $, targetOf } from "./dom";
+import { ACTIONS, display, keyOf, pressed, setMoved } from "./keys";
+import { apply, look, modeOf, type Theme, themes, watch } from "./theme";
+import type { Appearance, Font, Mode, Shortcuts } from "./types";
+import { showPage as drawPage } from "./usage";
 
-const $ = (id) => document.getElementById(id);
 // What each font menu offers and where its choice is kept: every installed
 // family for the interface, and those whose letters share one width for terminals.
 const MENUS = {
   "interface-font": { name: "interface_font", fits: () => true },
-  "terminal-font": { name: "terminal_font", fits: (font) => font.mono },
-};
+  "terminal-font": { name: "terminal_font", fits: (font: Font) => font.mono },
+} as const;
+type MenuId = keyof typeof MENUS;
+/** A font menu's choice: an installed font, or the theme's own. */
+type Choice = Pick<Font, "family" | "icons"> | { family: null; icons?: false };
 
-let keep = () => {}; // Hands an appearance to the core.
-let keepKeys = async () => {}; // Hands the moved shortcuts to the core.
-let recording = null; // The shortcut waiting for its new key.
-let listFonts = async () => []; // Asks the core for the installed fonts.
-let fonts = null; // The installed fonts, once asked for.
-let menu = null; // The font menu open now: `{ id, items, at }`.
+let keep: (appearance: Appearance) => unknown = () => {}; // Hands an appearance to the core.
+let keepKeys: (shortcuts: Shortcuts) => Promise<unknown> = async () => {}; // Hands the moved shortcuts to the core.
+let recording: string | null = null; // The shortcut waiting for its new key.
+let listFonts: () => Promise<Font[]> = async () => []; // Asks the core for the installed fonts.
+let fonts: Font[] | null = null; // The installed fonts, once asked for.
+let menu: { id: MenuId; items: Choice[]; at: number } | null = null; // The font menu open now.
 let page = "appearance"; // The page shown, kept while the window stays open.
 
 /** Changes part of the appearance, shows it and keeps it. */
-function choose(change) {
-  const appearance = { ...look.wanted, ...change };
+function choose(change: Partial<Appearance>) {
+  const appearance = { ...look.wanted!, ...change };
   apply(appearance);
   keep(appearance);
 }
@@ -35,11 +39,11 @@ function choose(change) {
 // and a list of every option drawn in its own face, searchable, with a check
 // by the one chosen.
 
-async function openMenu(id) {
+async function openMenu(id: MenuId) {
   fonts ??= await listFonts().catch(() => []);
   const { name, fits } = MENUS[id];
-  const chosen = look.wanted[name];
-  const items = [{ family: null }, ...fonts.filter(fits)];
+  const chosen = look.wanted![name];
+  const items: Choice[] = [{ family: null }, ...fonts.filter(fits)];
   menu = { id, items, at: Math.max(0, items.findIndex((item) => item.family === chosen)) };
   const box = $(id).getBoundingClientRect();
   // Below the button, as tall as the window leaves room for, or above it when there is more room there.
@@ -68,18 +72,19 @@ function closeMenu() {
 /** The menu's items that match the search. */
 const shown = () => {
   const query = $("font-search").value.trim().toLowerCase();
-  return menu.items.filter((item) => !query || (item.family ?? "theme default").toLowerCase().includes(query));
+  return menu!.items.filter((item) => !query || (item.family ?? "theme default").toLowerCase().includes(query));
 };
 
 function drawMenu() {
-  const chosen = look.wanted[MENUS[menu.id].name];
+  if (!menu) return;
+  const chosen = look.wanted![MENUS[menu.id].name];
   const items = shown();
   menu.at = Math.min(menu.at, Math.max(0, items.length - 1));
   $("font-list").replaceChildren(
     ...items.map((item, at) => {
       const row = document.createElement("li");
       row.role = "option";
-      row.className = at === menu.at ? "active" : "";
+      row.className = at === menu!.at ? "active" : "";
       row.ariaSelected = String(item.family === chosen);
       const label = Object.assign(document.createElement("span"), { textContent: item.family ?? "Theme default" });
       if (item.family) label.style.fontFamily = `"${item.family}"`;
@@ -93,12 +98,13 @@ function drawMenu() {
   $("font-list").children[menu.at]?.scrollIntoView({ block: "nearest" });
 }
 
-function pick(item) {
-  choose({ [MENUS[menu.id].name]: item.family });
+function pick(item: Choice) {
+  choose({ [MENUS[menu!.id].name]: item.family });
   closeMenu();
 }
 
-function menuKeys(event) {
+function menuKeys(event: KeyboardEvent) {
+  if (!menu) return;
   const items = shown();
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     menu.at = Math.max(0, Math.min(items.length - 1, menu.at + (event.key === "ArrowDown" ? 1 : -1)));
@@ -115,7 +121,7 @@ function menuKeys(event) {
 }
 
 /** A small picture of a theme: its map, a plate and its accent. */
-function card(theme) {
+function card(theme: Theme) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "theme-card";
@@ -135,12 +141,12 @@ function card(theme) {
 /** Shows the sheet as the look now stands. */
 function fill() {
   const { appearance, theme, terminal } = look;
-  if (!appearance || $("settings").hidden) return;
+  if (!appearance || !theme || !terminal || $("settings").hidden) return;
   if (!$("theme-choice").children.length) $("theme-choice").append(...[...themes.values()].map(card));
   for (const button of $("theme-choice").children) {
-    const shown = themes.get(button.dataset.theme);
+    const shown = themes.get(button.dataset.theme!)!;
     const [canvas, plate, node, accent] = shown.swatch[modeOf(shown, appearance.mode)];
-    button.firstChild.style.cssText = `--a:${canvas};--b:${plate};--c:${node};--d:${accent}`;
+    (button.firstChild as HTMLElement).style.cssText = `--a:${canvas};--b:${plate};--c:${node};--d:${accent}`;
     button.classList.toggle("on", shown === theme);
   }
   // A theme with one mode shows that mode as the one in use. The choice is
@@ -157,8 +163,8 @@ function fill() {
   for (const [id, value] of [
     ["terminal-size", appearance.terminal_size],
     ["line-height", appearance.line_height],
-  ]) {
-    if (document.activeElement !== $(id)) $(id).value = value;
+  ] as const) {
+    if (document.activeElement !== $(id)) $(id).value = String(value);
   }
   const preview = $("font-preview");
   Object.assign(preview.style, {
@@ -168,15 +174,16 @@ function fill() {
     background: terminal.theme.background,
     color: terminal.theme.foreground,
   });
-  for (const span of preview.querySelectorAll("[data-ansi]")) span.style.color = terminal.theme[span.dataset.ansi];
+  const colours = terminal.theme as Record<string, string>;
+  for (const span of preview.querySelectorAll<HTMLElement>("[data-ansi]")) span.style.color = colours[span.dataset.ansi!];
 }
 
 // Shortcuts: each on a key that a click lets the person move. The next key
 // pressed with Command or Control takes its place, and Escape leaves it.
 
 /** The moved shortcuts, with `id` on `key`. A shortcut put back on its own key is no longer moved. */
-function movedWith(id, key) {
-  const moved = {};
+function movedWith(id: string, key: string) {
+  const moved: Shortcuts = {};
   for (const action of ACTIONS) {
     const now = action.id === id ? key : keyOf(action.id);
     if (now !== action.key) moved[action.id] = now;
@@ -184,7 +191,7 @@ function movedWith(id, key) {
   return moved;
 }
 
-async function moveKey(id, key) {
+async function moveKey(id: string, key: string) {
   const moved = movedWith(id, key);
   setMoved(moved);
   drawKeys();
@@ -226,7 +233,7 @@ function drawKeys(note = "") {
   $("key-note").textContent = note;
 }
 
-function recordKey(event) {
+function recordKey(event: KeyboardEvent) {
   if (!recording) return;
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -244,17 +251,17 @@ function recordKey(event) {
 }
 
 /** Shows one page of the settings. */
-function showPage(name) {
+function showPage(name: string) {
   page = name;
   closeMenu();
   recording = null;
   if (name === "shortcuts") drawKeys();
-  for (const section of $("settings").querySelectorAll("section[data-page]")) section.hidden = section.dataset.page !== name;
+  for (const section of $("settings").querySelectorAll<HTMLElement>("section[data-page]")) section.hidden = section.dataset.page !== name;
   if (name === "usage" || name === "profile") drawPage(name);
   for (const button of $("settings-nav").querySelectorAll("button")) {
     const on = button.dataset.page === name;
     button.classList.toggle("on", on);
-    if (on) $("settings-title").textContent = button.textContent.trim();
+    if (on) $("settings-title").textContent = button.textContent!.trim();
   }
 }
 
@@ -263,7 +270,7 @@ export function openSettings(name = page) {
   $("settings").hidden = false;
   showPage(name);
   fill();
-  $("settings-nav").querySelector("button.on")?.focus();
+  $("settings-nav").querySelector<HTMLElement>("button.on")?.focus();
 }
 
 export function closeSettings() {
@@ -273,13 +280,13 @@ export function closeSettings() {
 }
 
 /** Wires the settings up: `appearance` and `shortcuts` hand a change to the core, and `fonts` lists the installed fonts. */
-export function setupSettings({ appearance, shortcuts, fonts: installed }) {
+export function setupSettings({ appearance, shortcuts, fonts: installed }: { appearance: typeof keep; shortcuts: typeof keepKeys; fonts: typeof listFonts }) {
   [keep, keepKeys, listFonts] = [appearance, shortcuts, installed];
   // Before every other key handler, so the key being recorded runs nothing.
   window.addEventListener("keydown", recordKey, true);
   watch(fill);
   for (const button of $("settings-nav").querySelectorAll("button")) {
-    button.addEventListener("click", () => showPage(button.dataset.page));
+    button.addEventListener("click", () => showPage(button.dataset.page!));
   }
   // The desktop app knows its version. A browser on `serve` leaves it out.
   window.__TAURI__?.app
@@ -288,31 +295,31 @@ export function setupSettings({ appearance, shortcuts, fonts: installed }) {
     .catch(() => {});
   $("close-settings").addEventListener("click", closeSettings);
   $("settings").addEventListener("pointerdown", (event) => {
-    if (menu && !event.target.closest("#font-menu, .font-choice")) closeMenu();
+    if (menu && !targetOf(event).closest("#font-menu, .font-choice")) closeMenu();
     if (event.target === $("settings")) closeSettings();
   });
-  for (const id of Object.keys(MENUS)) {
+  for (const id of Object.keys(MENUS) as MenuId[]) {
     $(id).addEventListener("click", () => (menu?.id === id ? closeMenu() : openMenu(id)));
   }
   $("font-search").addEventListener("input", () => {
-    menu.at = 0;
+    menu!.at = 0;
     drawMenu();
   });
   $("font-menu").addEventListener("keydown", menuKeys);
   // Scrolling the sheet would leave the menu behind its button.
-  $("settings-sheet").addEventListener("scroll", (event) => event.target.closest?.("#font-menu") || closeMenu(), true);
+  $("settings-sheet").addEventListener("scroll", (event) => targetOf(event).closest?.("#font-menu") || closeMenu(), true);
   $("settings-sheet").addEventListener("submit", (event) => event.preventDefault());
   for (const button of $("mode-choice").children) {
-    button.addEventListener("click", () => choose({ mode: button.dataset.mode }));
+    button.addEventListener("click", () => choose({ mode: button.dataset.mode as Mode }));
   }
   for (const [id, name, [least, most]] of [
     ["terminal-size", "terminal_size", [9, 24]],
     ["line-height", "line_height", [1, 2]],
-  ]) {
+  ] as const) {
     $(id).addEventListener("change", () => {
       const value = Number($(id).value);
       if (Number.isFinite(value) && value >= least && value <= most) choose({ [name]: value });
-      else $(id).value = look.appearance[name];
+      else $(id).value = String(look.appearance![name]);
     });
   }
 }

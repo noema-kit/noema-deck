@@ -139,9 +139,14 @@ impl Deck {
                 recorded?;
                 (reply.pane, reply.session) = (Some(pane), Some(key));
             }
-            pane::Request::Shell { folder, rows, cols } => {
-                let launch = pane::shell(&folder::from_label(&folder))?;
-                reply.pane = Some(self.panes.open(&launch, login_environment(), rows, cols)?);
+            pane::Request::Shell { folder, beside, rows, cols } => {
+                let working = beside.and_then(|pane| self.panes.folder(pane).ok());
+                let launch = pane::shell(&working.unwrap_or_else(|| folder::from_label(&folder)))?;
+                // A login shell makes its environment from its profile, as in
+                // a terminal app. Given what the profile already made, it
+                // would search every folder of `PATH` twice, in another order.
+                reply.pane = Some(self.panes.open(&launch, None, rows, cols)?);
+                reply.folder = Some(folder::label(&launch.folder));
             }
             pane::Request::Read { pane } => {
                 let (data, exited) = self.panes.read(pane, READ_WAIT)?;
@@ -153,6 +158,13 @@ impl Deck {
                 self.panes.close(pane);
                 self.map.lock().settle(pane)?;
             }
+            pane::Request::Locate { pane, paths } => {
+                let found = self.panes.locate(pane, &paths)?;
+                let found =
+                    found.into_iter().map(|path| path.map(|path| path.display().to_string()));
+                reply.paths = Some(found.collect());
+            }
+            pane::Request::Follow { pane, link } => self.panes.follow(pane, &link)?,
         }
         Ok(reply)
     }

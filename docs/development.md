@@ -2,7 +2,7 @@
 
 ## Run
 
-Requires Rust 1.95, which `rust-toolchain.toml` selects, and Claude Code, Codex or Antigravity sessions on this machine.
+Requires Rust 1.95, which `rust-toolchain.toml` selects, Node.js 22.17 or later for the interface, and Claude Code, Codex or Antigravity sessions on this machine.
 
 ```sh
 cargo run -p noema-deck         # the desktop window
@@ -12,6 +12,8 @@ cargo run -- monitor            # what the machine is doing, once
 ```
 
 Plain `cargo` commands leave the window out, because it pulls in a web view. Name it with `-p noema-deck`, or use `--workspace`. The first build takes a few minutes, because development builds optimise the core and every dependency.
+
+The interface in `ui/` is TypeScript, which `scripts/ui.sh` checks and builds into `ui/dist`, fetching its packages on first use. Building the window runs it whenever the interface changed, since the app holds `ui/dist` inside itself. `serve` reads `ui/dist` as it runs, so run `scripts/ui.sh` after a change, or leave `npx vite build --watch` running in `ui/`, which rebuilds without checking types. Run `scripts/ui.sh` after deleting `ui/dist` too: nothing else tells the window's build that it is gone.
 
 | Variable | Effect |
 | --- | --- |
@@ -32,9 +34,11 @@ cargo test --workspace
 scripts/selftest.sh
 ```
 
-The self-test drives the map, the session list, terminal panes, the monitor, a new session, an import, Settings with its Profile and Usage pages, and shortcuts from inside the page. It uses a fixture store, fixture sessions with a reply's tokens each, and stand-ins for Claude Code, Codex and Antigravity, so it changes nothing of yours, and reads only what this machine is doing, for the monitor. It shortens Deck's waits on panes (`timing` in `ui/app.js`), and each step that tests one waits it out, so a run takes about fifteen seconds. The steps build on one another, so they run as a whole.
+`scripts/selftest.sh` builds the interface first, and that build fails on a type error. `npm run check` in `ui/` checks the types alone.
 
-By default the local server gives the page to a headless Chrome, so no window opens and nothing takes your focus; `CHROME` names another Chromium browser. `scripts/selftest.sh window` runs it in the real desktop window instead, which also proves what only the window does: its commands, its version and zooming. Run that before a release.
+The self-test drives the map, the session list, terminal panes, the monitor, a new session, an import, Settings with its Profile and Usage pages, and shortcuts from inside the page. It uses a fixture store, fixture sessions with a reply's tokens each, and stand-ins for Claude Code, Codex, Antigravity and the program that opens links, so it changes nothing of yours, and reads only what this machine is doing, for the monitor. It shortens Deck's waits on panes (`timing` in `ui/src/app.ts`), and each step that tests one waits it out, so a run takes about fifteen seconds. The steps build on one another, so they run as a whole.
+
+By default the local server gives the page to a headless Chrome, so no window opens and nothing takes your focus; `CHROME` names another Chromium browser. `scripts/selftest.sh window` runs it in the real desktop window instead, which also proves what only the window does: its commands, its version and zooming. Run that before a release, with the window in front and your hands off it: out of sight a page's timers run slow, so the run stops and says so. The last line of the report gives the time a run took.
 
 ## Screenshots
 
@@ -66,5 +70,6 @@ cd crates/noema-deck && npx @tauri-apps/cli@2.12.6 build --bundles app,dmg
 
 | Files | Note |
 | --- | --- |
-| `ui/vendor/xterm*` | xterm.js with its fit and WebGL add-ons. [Source and licence](../ui/vendor/xterm.SOURCE.md) |
+| `ui/dist`, `ui/node_modules` | The built interface and its packages. Neither is committed. |
+| `ui/package.json` | Pins xterm.js and its fit, WebGL, search and grapheme add-ons to exact versions of the 6.1 line, which is published only as pre-releases so far. Deck needs it: it is the first to tell a program of keys in full, which every agent asks for, and to keep a character an input method types with ⇧, and the grapheme add-on of the 6.0 line gives some emoji one cell. Move to 6.1.0 once it is released. `ui/src/xterm.ts` names the parts Deck reaches that xterm.js does not publish, so run the self-test after changing a version. The app carries their MIT licences in `licenses/`. |
 | `crates/noema-deck/icons/*.png`, `icon.icns` | Rendered from `icon.svg`, the Noema Kit mark, by `scripts/icons.sh`, which needs `rsvg-convert`. `ui/icon.svg` is the same mark with the margin cut away. |

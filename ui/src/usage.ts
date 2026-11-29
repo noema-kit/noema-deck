@@ -8,38 +8,62 @@
 // The core adds every reply up by day, model and session; this file picks a
 // span and an agent, and draws the sums.
 
-const $ = (id) => document.getElementById(id);
+import { $, el, type Part } from "./dom";
+import type { Agent, DayUse, Limit, Plan, Report, Session, SessionUse, Tokens } from "./types";
+
 const SVG = "http://www.w3.org/2000/svg";
 /** The agents in the order their bars stack, bottom first. Each keeps its colour whatever is shown. */
-const ORDER = ["claude", "codex", "antigravity"];
+const ORDER: Agent[] = ["claude", "codex", "antigravity"];
 /** The spans to choose from. A year is drawn a week to a bar. */
-const SPANS = [
+const SPANS: [days: number, label: string][] = [
   [7, "7d"],
   [30, "30d"],
   [90, "90d"],
   [365, "1y"],
 ];
 /** The agents that answer `/usage` when asked. Codex reports its limits as it works. */
-const ASKED = ["claude", "antigravity"];
+const ASKED: Agent[] = ["claude", "antigravity"];
 const ROWS = [5, 15]; // Rows of the top list, folded and unfolded.
 const DAY = 86400000;
 /** What the pages draw before the first figures arrive: nothing used, shown as waiting. */
-const NOTHING = { days: [], sessions: [] };
+const NOTHING: Report = { days: [], sessions: [] };
 
-let lent; // What `app.js` lends: requests, the agents and their marks, and the sessions it lists.
-let report = null; // The tokens, as the core last added them up.
+/** What `app.ts` lends: requests, the agents and their marks, and the sessions it lists. */
+interface Lent {
+  usage(): Promise<Report>;
+  limits(request: { ask: boolean; agent?: Agent }): Promise<Plan[]>;
+  agents: Record<Agent, string>;
+  agentMark(agent: Agent): Node;
+  session(key: string): Session | undefined;
+  open(session: Session): void;
+}
+
+/** A day's use by a model, or by a session. */
+type Source = Tokens & { agent: Agent; day: string; id?: string; model?: string };
+
+/** What a session or a model used in the span, and when last. */
+interface Sum extends Tokens {
+  key: string;
+  agent: Agent;
+  id?: string;
+  model: string;
+  last: string;
+}
+
+let lent: Lent;
+let report: Report | null = null; // The tokens, as the core last added them up.
 let drawn = ""; // The figures on the pages, as text.
-let reading = null; // The token request on its way, so two are never sent at once.
-let plans = null; // Each agent's plan limits, as last reported.
-const asking = new Set(); // The agents being asked for their limits now.
-const chosen = { tab: "overview", days: 30, agent: null, top: "sessions", more: false };
+let reading: Promise<unknown> | null = null; // The token request on its way, so two are never sent at once.
+let plans: Plan[] | null = null; // Each agent's plan limits, as last reported.
+const asking = new Set<Agent>(); // The agents being asked for their limits now.
+const chosen = { tab: "overview", days: 30, agent: null as Agent | null, top: "sessions", more: false };
 
-/** Takes what the pages need from `app.js`, and fills their controls. */
-export function setupUsage(given) {
+/** Takes what the pages need from `app.ts`, and fills their controls. */
+export function setupUsage(given: Lent) {
   lent = given;
   const days = Number(kept("days"));
   if (SPANS.some(([span]) => span === days)) chosen.days = days;
-  for (const tab of $("usage-tabs").children) tab.addEventListener("click", () => showTab(tab.dataset.tab));
+  for (const tab of $("usage-tabs").children) tab.addEventListener("click", () => showTab(tab.dataset.tab!));
   segmented($("usage-span"), SPANS, () => chosen.days, (days) => {
     chosen.days = days;
     keep("days", days);
@@ -50,7 +74,7 @@ export function setupUsage(given) {
   const agents = [["", "All agents"], ...Object.entries(lent.agents)];
   $("usage-agent").replaceChildren(...agents.map(([agent, name]) => el("option", { value: agent }, name)));
   $("usage-agent").addEventListener("change", () => {
-    chosen.agent = $("usage-agent").value || null;
+    chosen.agent = ($("usage-agent").value || null) as Agent | null;
     draw();
   });
   $("usage-more").addEventListener("click", () => {
@@ -65,20 +89,20 @@ export function setupUsage(given) {
 
 /** Brings the page Settings is showing up to date: `usage` or `profile`. It
  * shows at once what is known, and fills in the rest as it comes. */
-export function showPage(page) {
+export function showPage(page: string) {
   draw();
   refreshUsage();
   if (page === "usage" && chosen.tab === "overview") checkLimits();
 }
 
-function showTab(tab) {
+function showTab(tab: string) {
   chosen.tab = tab;
   for (const button of $("usage-tabs").children) {
     const on = button.dataset.tab === tab;
     button.classList.toggle("on", on);
     button.setAttribute("aria-selected", String(on));
   }
-  for (const panel of $("usage-tabs").parentElement.querySelectorAll("[role=tabpanel]")) panel.hidden = panel.dataset.tab !== tab;
+  for (const panel of $("usage-tabs").parentElement!.querySelectorAll<HTMLElement>("[role=tabpanel]")) panel.hidden = panel.dataset.tab !== tab;
   if (tab === "overview" && !$("usage-tabs").closest("[hidden]")) checkLimits();
   draw();
 }
@@ -129,7 +153,7 @@ async function checkLimits() {
 }
 
 /** Fills a segmented control with `options`, `[value, label]`, the current one on. */
-function segmented(box, options, current, pick) {
+function segmented<V extends string | number>(box: Part, options: [V, string][], current: () => V, pick: (value: V) => void) {
   const fill = () => {
     for (const button of box.children) {
       const on = button.dataset.value === String(current());
@@ -152,20 +176,20 @@ function segmented(box, options, current, pick) {
 
 // Sums
 
-const total = (tokens) => tokens.input + tokens.cached + tokens.written + tokens.output;
-const empty = () => ({ input: 0, cached: 0, written: 0, output: 0, replies: 0 });
+const total = (tokens: Tokens) => tokens.input + tokens.cached + tokens.written + tokens.output;
+const empty = (): Tokens => ({ input: 0, cached: 0, written: 0, output: 0, replies: 0 });
 
-function add(sum, tokens) {
-  for (const name of ["input", "cached", "written", "output", "replies"]) sum[name] += tokens[name];
+function add<Sum extends Tokens>(sum: Sum, tokens: Tokens) {
+  for (const name of ["input", "cached", "written", "output", "replies"] as const) sum[name] += tokens[name];
   return sum;
 }
 
 /** The local date of `date`, as the core writes days: `2026-11-28`. */
-const dayOf = (date) =>
+const dayOf = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
 /** The last `count` days, today last. */
-function lastDays(count) {
+function lastDays(count: number) {
   const date = new Date();
   date.setHours(12, 0, 0, 0);
   date.setDate(date.getDate() - count + 1);
@@ -176,8 +200,8 @@ function lastDays(count) {
   });
 }
 
-const wanted = (row, first) => row.day >= first && (!chosen.agent || row.agent === chosen.agent);
-const shown = (id) => !$(id).closest("[hidden]");
+const wanted = (row: DayUse | SessionUse, first: string) => row.day >= first && (!chosen.agent || row.agent === chosen.agent);
+const shown = (id: string) => !$(id).closest("[hidden]");
 
 // Drawing
 
@@ -218,9 +242,10 @@ function drawPlans() {
   }));
 }
 
-function limitRow(limit) {
-  const meter = el("div", { className: "meter" }, el("span"));
-  meter.firstChild.style.width = `${Math.min(100, Math.max(0, limit.used))}%`;
+function limitRow(limit: Limit) {
+  const bar = el("span");
+  const meter = el("div", { className: "meter" }, bar);
+  bar.style.width = `${Math.min(100, Math.max(0, limit.used))}%`;
   meter.classList.toggle("high", limit.used >= 90);
   meter.setAttribute("role", "meter");
   meter.setAttribute("aria-valuenow", String(limit.used));
@@ -234,11 +259,11 @@ function limitRow(limit) {
 }
 
 /** One strip of figures, as Codex's profile shows them, or a dash for each until they arrive. */
-function strip(id, figures) {
+function strip(id: string, figures: [value: string, label: string][]) {
   $(id).replaceChildren(...figures.map(([value, label]) => el("div", {}, el("dd", {}, report ? value : "–"), el("dt", {}, label))));
 }
 
-function stats(sum) {
+function stats(sum: Tokens) {
   const read = sum.input + sum.cached + sum.written;
   strip("usage-stats", [
     [short(total(sum)), "Tokens"],
@@ -249,13 +274,13 @@ function stats(sum) {
 }
 
 /** Tokens by day, or by week across a year, stacked by agent, with each agent's share below. */
-function chart(days, rows, all) {
+function chart(days: string[], rows: DayUse[], all: number) {
   const box = $("usage-chart");
   const week = days.length > 90 ? 7 : 1;
   // The buckets end today; the first may hold fewer days.
-  const buckets = [];
+  const buckets: string[][] = [];
   for (let end = days.length; end > 0; end -= week) buckets.unshift(days.slice(Math.max(0, end - week), end));
-  const start = new Map(buckets.flatMap((bucket, at) => bucket.map((day) => [day, at])));
+  const start = new Map(buckets.flatMap((bucket, at) => bucket.map((day): [string, number] => [day, at])));
   const sums = buckets.map(() => Object.fromEntries(ORDER.map((agent) => [agent, 0])));
   const shares = Object.fromEntries(ORDER.map((agent) => [agent, 0]));
   for (const row of rows) {
@@ -275,7 +300,7 @@ function chart(days, rows, all) {
   // Three or so lines across, at round numbers. With nothing used there is only the baseline.
   const every = nice(most / 3);
   const ceiling = every * Math.max(1, Math.ceil(most / every));
-  const scale = (value) => ((height - bottom - top) * value) / ceiling;
+  const scale = (value: number) => ((height - bottom - top) * value) / ceiling;
   const band = (width - left - right) / buckets.length;
   const bar = Math.max(2, Math.min(22, band * 0.62));
 
@@ -306,8 +331,8 @@ function chart(days, rows, all) {
       svg.append(node("text", { x: left + band * at + band / 2, y: height - 5, class: "tick", "text-anchor": "middle" }, dateLabel(bucket[0])));
     }
     hover(column, () => [
-      week > 1 ? `${dateLabel(bucket[0])} – ${dateLabel(bucket.at(-1))}` : dateLabel(bucket[0], true),
-      ...used.map((agent) => [agent, sums[at][agent]]),
+      week > 1 ? `${dateLabel(bucket[0])} – ${dateLabel(bucket.at(-1)!)}` : dateLabel(bucket[0], true),
+      ...used.map((agent): [Agent, number] => [agent, sums[at][agent]]),
     ]);
     svg.append(column);
   });
@@ -315,20 +340,20 @@ function chart(days, rows, all) {
 }
 
 /** A bar's segment, its top corners rounded by `round`. */
-function segment(x, y, width, height, round) {
+function segment(x: number, y: number, width: number, height: number, round: number) {
   const r = Math.max(0, round);
   return `M${x} ${y + height}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + width - r}Q${x + width} ${y} ${x + width} ${y + r}V${y + height}Z`;
 }
 
 /** The sessions, or the models, that used the most tokens. A session the agents list opens on a click. */
-function top(first, rows, all) {
+function top(first: string, rows: DayUse[], all: number) {
   const models = chosen.top === "models";
-  const sums = new Map();
-  const sources = models ? rows : (report ?? NOTHING).sessions.filter((row) => wanted(row, first));
+  const sums = new Map<string, Sum>();
+  const sources: Source[] = models ? rows : (report ?? NOTHING).sessions.filter((row) => wanted(row, first));
   for (const row of sources) {
     const key = models ? `${row.agent}\n${row.model}` : `${row.agent}/${row.id}`;
     if (!sums.has(key)) sums.set(key, { key, agent: row.agent, id: row.id, model: row.model || "Unknown", last: row.day, ...empty() });
-    const sum = add(sums.get(key), row);
+    const sum = add(sums.get(key)!, row);
     if (row.day > sum.last) sum.last = row.day;
   }
   const sorted = [...sums.values()].sort((a, b) => total(b) - total(a));
@@ -336,7 +361,7 @@ function top(first, rows, all) {
   $("usage-more").hidden = sorted.length <= ROWS[0];
   $("usage-more").textContent = chosen.more ? "Show less" : "Show more";
   const [name, detail] = models ? ["Model", "Replies"] : ["Session", "Last used"];
-  $("usage-top").tHead.replaceChildren(el(
+  $("usage-top").tHead!.replaceChildren(el(
     "tr",
     {},
     el("th", {}, name),
@@ -351,26 +376,29 @@ function top(first, rows, all) {
   }
   $("usage-top").tBodies[0].replaceChildren(...listed.map((sum) => {
     const session = models ? null : lent.session(sum.key);
-    const title = models ? sum.model : session?.title ?? `Unlisted ${sum.id.slice(0, 8)}`;
+    const title = models ? sum.model : session?.title ?? `Unlisted ${sum.id!.slice(0, 8)}`;
     const hint = models || session ? title : "A run the agent does not offer to resume, such as a sub-agent's";
-    const label = el("span", { className: "named" }, lent.agentMark(sum.agent), el("span", { title: hint }, title));
+    let name = el("span", { className: "named" }, lent.agentMark(sum.agent), el("span", { title: hint }, title));
+    if (session) {
+      name = el("button", { type: "button", title: "Open the session" }, name);
+      name.addEventListener("click", () => lent.open(session));
+    }
     const row = el(
       "tr",
       {},
-      el("td", {}, session ? el("button", { type: "button", title: "Open the session" }, label) : label),
+      el("td", {}, name),
       el("td", { className: "number fine" }, models ? sum.replies.toLocaleString() : dateLabel(sum.last)),
       el("td", { className: "number" }, short(total(sum))),
       el("td", { className: "number fine" }, percent(total(sum) / all)),
     );
     row.classList.toggle("unlisted", !models && !session);
-    row.querySelector("button")?.addEventListener("click", () => lent.open(session));
     return row;
   }));
 }
 
 /** Tokens used on each day anything was, by every agent. */
 function byDay() {
-  const sums = new Map();
+  const sums = new Map<string, number>();
   for (const row of (report ?? NOTHING).days) sums.set(row.day, (sums.get(row.day) ?? 0) + total(row));
   return sums;
 }
@@ -378,8 +406,9 @@ function byDay() {
 /** The Profile page's figures: everything the agents' records hold, and streaks of days in use. */
 function profile() {
   const sums = byDay();
-  const days = [...sums.keys()].filter((day) => sums.get(day) > 0).sort();
-  let [longest, run, before] = [0, 0, null];
+  const days = [...sums.keys()].filter((day) => sums.get(day)! > 0).sort();
+  let [longest, run] = [0, 0];
+  let before: string | null = null;
   for (const day of days) {
     run = before && next(before) === day ? run + 1 : 1;
     longest = Math.max(longest, run);
@@ -389,7 +418,7 @@ function profile() {
   const [today, yesterday] = lastDays(2).reverse();
   let current = 0;
   for (let day = sums.get(today) ? today : yesterday; sums.get(day); day = previous(day)) current += 1;
-  const count = (number, word) => `${number} ${word}${number === 1 ? "" : "s"}`;
+  const count = (number: number, word: string) => `${number} ${word}${number === 1 ? "" : "s"}`;
   strip("profile-stats", [
     [short([...sums.values()].reduce((all, value) => all + value, 0)), "Lifetime tokens"],
     [short(Math.max(0, ...sums.values())), "Peak day"],
@@ -399,13 +428,13 @@ function profile() {
   ]);
 }
 
-const shifted = (day, by) => {
+const shifted = (day: string, by: number) => {
   const date = new Date(`${day}T12:00:00`);
   date.setDate(date.getDate() + by);
   return dayOf(date);
 };
-const next = (day) => shifted(day, 1);
-const previous = (day) => shifted(day, -1);
+const next = (day: string) => shifted(day, 1);
+const previous = (day: string) => shifted(day, -1);
 
 /** A year of days, a column to a week, shaded by the tokens used. */
 function activity() {
@@ -420,7 +449,7 @@ function activity() {
   const used = [...sums.values()].filter((value) => value > 0).sort((a, b) => a - b);
   // Four shades, split at the quartiles of the days anything was used.
   const cuts = [0.25, 0.5, 0.75].map((share) => used[Math.floor(share * (used.length - 1))] ?? 0);
-  const shade = (value) => (value <= 0 ? 0 : 1 + cuts.filter((cut) => value > cut).length);
+  const shade = (value: number) => (value <= 0 ? 0 : 1 + cuts.filter((cut) => value > cut).length);
 
   const width = box.clientWidth || 500;
   const left = 26;
@@ -456,7 +485,7 @@ function activity() {
 // The hover note
 
 /** Shows a note by the pointer over `target`: a heading, then each `[agent, tokens]`. */
-function hover(target, lines) {
+function hover(target: SVGElement, lines: () => [heading: string, ...rows: [agent: Agent | "", tokens: number][]]) {
   target.addEventListener("pointerenter", (event) => {
     const [heading, ...rows] = lines();
     $("usage-tip").replaceChildren(el("b", {}, heading), ...rows.map(([agent, value]) =>
@@ -468,7 +497,7 @@ function hover(target, lines) {
   target.addEventListener("pointerleave", () => ($("usage-tip").hidden = true));
 }
 
-function place(event) {
+function place(event: PointerEvent) {
   const note = $("usage-tip");
   note.style.left = `${Math.min(event.clientX + 14, innerWidth - note.offsetWidth - 8)}px`;
   note.style.top = `${Math.min(event.clientY + 14, innerHeight - note.offsetHeight - 8)}px`;
@@ -477,30 +506,30 @@ function place(event) {
 // Words and numbers
 
 /** A count in at most four figures, such as 12.3M. */
-function short(count) {
-  for (const [unit, name] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]]) {
+function short(count: number) {
+  for (const [unit, name] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]] as const) {
     if (count >= unit) return `${(count / unit).toFixed(count >= unit * 100 ? 0 : 1)}${name}`;
   }
   return String(Math.round(count));
 }
 
-const percent = (share) => (share >= 0.001 || !share ? `${((share || 0) * 100).toFixed(1)}%` : "<0.1%");
+const percent = (share: number) => (share >= 0.001 || !share ? `${((share || 0) * 100).toFixed(1)}%` : "<0.1%");
 
 /** The least of 1, 2, 2.5 or 5 times a power of ten that is at least `value`. */
-function nice(value) {
+function nice(value: number) {
   if (value <= 0) return 1;
   const power = 10 ** Math.floor(Math.log10(value));
-  return [1, 2, 2.5, 5, 10].map((step) => step * power).find((step) => step >= value);
+  return [1, 2, 2.5, 5, 10].map((step) => step * power).find((step) => step >= value)!;
 }
 
-function dateLabel(day, long = false) {
+function dateLabel(day: string, long = false) {
   const date = new Date(`${day}T12:00:00`);
-  const options = long ? { weekday: "short", month: "short", day: "numeric" } : { month: "short", day: "numeric" };
+  const options: Intl.DateTimeFormatOptions = long ? { weekday: "short", month: "short", day: "numeric" } : { month: "short", day: "numeric" };
   return date.toLocaleDateString(undefined, options);
 }
 
 /** When a moment in Unix seconds comes, such as "in 3 days". */
-function until(seconds) {
+function until(seconds: number) {
   const hours = (seconds * 1000 - Date.now()) / 3600000;
   if (hours < 1) return "within the hour";
   if (hours < 48) return `in ${Math.round(hours)} hours`;
@@ -508,7 +537,7 @@ function until(seconds) {
 }
 
 /** How long ago a moment in Unix seconds was, such as "2 hours ago". */
-function since(seconds) {
+function since(seconds: number) {
   const minutes = (Date.now() - seconds * 1000) / 60000;
   if (minutes < 2) return "just now";
   if (minutes < 120) return `${Math.round(minutes)} minutes ago`;
@@ -518,28 +547,22 @@ function since(seconds) {
 
 // Elements
 
-function el(tag, props = {}, ...children) {
-  const made = Object.assign(document.createElement(tag), props);
-  made.append(...children.filter((child) => child !== "" && child !== null && child !== undefined));
-  return made;
-}
-
-function node(tag, attributes = {}, text) {
+function node(tag: string, attributes: Record<string, string | number> = {}, text?: string) {
   const made = document.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(attributes)) made.setAttribute(name, value);
+  for (const [name, value] of Object.entries(attributes)) made.setAttribute(name, String(value));
   if (text !== undefined) made.textContent = text;
   return made;
 }
 
-function keep(name, value) {
+function keep(name: string, value: string | number) {
   try {
-    localStorage.setItem(`noema-deck-usage-${name}`, value);
+    localStorage.setItem(`noema-deck-usage-${name}`, String(value));
   } catch {
     // The choice holds for this run only.
   }
 }
 
-function kept(name) {
+function kept(name: string) {
   try {
     return localStorage.getItem(`noema-deck-usage-${name}`);
   } catch {

@@ -2,12 +2,14 @@
 // repaints a frame and builds no elements, and nothing is painted while the map
 // is still. This file owns the view, its motion and where things are; a theme's
 // painter decides how domains, links and the backdrop look (see
-// `docs/themes.md`). It knows nothing of sessions or requests: `app.js` hands it
+// `docs/themes.md`). It knows nothing of sessions or requests: `app.ts` hands it
 // domains with their links and asks it where things are.
+
+import type { Domain, DomainId } from "./types";
 
 const TAU = Math.PI * 2;
 const SAVED = "noema-deck-view"; // Where the pan and zoom are kept between runs.
-const ZOOM = [0.2, 3]; // The smallest and largest scale the map takes.
+const ZOOM = [0.2, 3] as const; // The smallest and largest scale the map takes.
 const GLIDE = 460; // Milliseconds a glide to a new view takes.
 const RING = 320; // Milliseconds the focus ring takes to close on its domain.
 
@@ -15,19 +17,89 @@ const RING = 320; // Milliseconds the focus ring takes to close on its domain.
 // Colours are six-digit, so a painter can add an alpha to them.
 const INKS = ["canvas", "ink", "accent", "link", "node", "faded", "live", "name", "top", "count"];
 
-export const clamp = (value, least, most) => Math.min(most, Math.max(least, value));
+/** A pan and zoom: a world point (x, y) is drawn at x * k + view.x. */
+export interface View {
+  x: number;
+  y: number;
+  k: number;
+}
+
+/** One domain as drawn. A painter's `shape` sets `core`; the rest is worked out for each frame. */
+export interface Body {
+  domain: Domain;
+  top: boolean; // A root domain.
+  count: number;
+  warmth: number; // 1 for today's work, falling to 0 over three months.
+  live: boolean; // A session runs there now.
+  core?: number; // Its radius at zoom 1.
+  x: number;
+  y: number;
+  size: number;
+  seen: boolean;
+  dim: boolean;
+  wide?: number; // The width of its name.
+  clear: number;
+  named: boolean;
+}
+
+export interface Link<B extends Body = Body> {
+  from: B;
+  to: B;
+  second: boolean; // A subdomain's link to a further parent.
+}
+
+/** One frame, as a painter is handed it. */
+export interface Scene<B extends Body = Body> {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  ratio: number;
+  view: View;
+  ink: Record<string, string>; // The theme's map tokens.
+  bodies: B[];
+  links: Link<B>[];
+  focus: DomainId | null;
+  hover: DomainId | null;
+  now: number;
+  redraw(): void;
+}
+
+/** How a theme draws the map (see `docs/themes.md`). `B` is the body with what the painter keeps on it. */
+export interface Painter<B extends Body = Body> {
+  reach?: number;
+  below?: { top: number; name: number };
+  dims?: boolean;
+  shape(body: B): void;
+  resize?(ratio: number): void;
+  backdrop(scene: Scene<B>): void;
+  links(scene: Scene<B>): void;
+  domains(scene: Scene<B>): void;
+  ring?(ctx: CanvasRenderingContext2D, body: B, radius: number, scene: Scene<B>): void;
+}
+
+/** The speed a pan moves at, and when it last moved. */
+interface Pan {
+  at: number;
+  vx: number;
+  vy: number;
+}
+
+/** What `mark` changes. */
+type Marks = Partial<Pick<MapView, "focus" | "hover" | "drop" | "rubber">>;
+
+export const clamp = (value: number, least: number, most: number) => Math.min(most, Math.max(least, value));
 /** A six-digit colour at `alpha`, spelled the way a canvas takes it. */
-export const fade = (colour, alpha) => colour + Math.round(clamp(alpha, 0, 1) * 255).toString(16).padStart(2, "0");
+export const fade = (colour: string, alpha: number) => colour + Math.round(clamp(alpha, 0, 1) * 255).toString(16).padStart(2, "0");
 
 /** 1 for a domain worked on today, falling to 0 over three months of quiet. */
-function heat(updated) {
+function heat(updated: number | null) {
   if (!updated) return 0;
   const days = Math.max(0, Date.now() / 1000 - updated) / 86400;
   return Math.max(0, 1 - Math.log1p(days) / Math.log1p(90));
 }
 
 /** The plain focus ring, closing in on its domain as `ease` goes from 0 to 1. */
-function ring(ctx, body, radius, scene) {
+function ring(ctx: CanvasRenderingContext2D, body: Body, radius: number, scene: Scene) {
   ctx.strokeStyle = scene.ink.accent;
   ctx.beginPath();
   ctx.arc(body.x, body.y, radius, 0, TAU);
@@ -35,39 +107,39 @@ function ring(ctx, body, radius, scene) {
 }
 
 export class MapView {
-  view = { x: 0, y: 0, k: 1 }; // A world point (x, y) is drawn at x * k + view.x.
+  view: View = { x: 0, y: 0, k: 1 };
   fresh = true; // Whether no earlier run left a view behind.
   still = matchMedia("(prefers-reduced-motion: reduce)").matches; // Whether every move is a jump.
-  focus = null; // ID of the focused domain.
-  hover = null; // ID of the domain under the pointer.
-  drop = null; // ID of the domain a drag would land on.
-  rubber = null; // A link being drawn: `{ from: domain ID, x, y }`, ending at a screen point.
+  focus: DomainId | null = null; // ID of the focused domain.
+  hover: DomainId | null = null; // ID of the domain under the pointer.
+  drop: DomainId | null = null; // ID of the domain a drag would land on.
+  rubber: { from: DomainId; x: number; y: number } | null = null; // A link being drawn, ending at a screen point.
 
-  #canvas;
-  #ctx;
-  #painter = null;
-  #ink = {};
+  #canvas: HTMLCanvasElement;
+  #ctx: CanvasRenderingContext2D;
+  #painter: Painter | null = null;
+  #ink: Record<string, string> = {};
   #ratio = 0;
   #width = 0;
   #height = 0;
-  #domains = [];
-  #domainLinks = [];
-  #bodies = new Map();
-  #links = [];
-  #live = new Set();
+  #domains: Domain[] = [];
+  #domainLinks: [DomainId, DomainId][] = [];
+  #bodies = new Map<DomainId, Body>();
+  #links: Link[] = [];
+  #live = new Set<DomainId>();
   #frame = 0;
   #last = 0;
-  #glide = null;
-  #zoom = null;
-  #fling = null;
-  #pan = null;
+  #glide: { from: View; to: View; start: number } | null = null;
+  #zoom: { k: number; x: number; y: number; wx: number; wy: number } | null = null;
+  #fling: Pan | null = null;
+  #pan: Pan | null = null;
   #ringAt = 0;
   #shown = "";
   #saving = 0;
 
-  constructor(canvas) {
+  constructor(canvas: HTMLCanvasElement) {
     this.#canvas = canvas;
-    this.#ctx = canvas.getContext("2d", { alpha: false });
+    this.#ctx = canvas.getContext("2d", { alpha: false })!;
     new ResizeObserver(() => this.#resize()).observe(canvas);
     this.#resize();
     this.#watchRatio();
@@ -80,7 +152,7 @@ export class MapView {
    * Takes a theme's painter and reads the map's colours and typefaces from the
    * page's tokens, as they stand once the theme's style sheet has loaded.
    */
-  paintWith(painter) {
+  paintWith(painter: Painter) {
     this.#painter = painter;
     const style = getComputedStyle(document.documentElement);
     for (const name of INKS) this.#ink[name] = style.getPropertyValue(`--map-${name}`).trim();
@@ -100,35 +172,36 @@ export class MapView {
    * Takes the domains and links to draw. A domain's place is read each time it
    * is painted, so a domain being dragged follows the pointer.
    */
-  chart(domains, links) {
+  chart(domains: Domain[], links: [DomainId, DomainId][]) {
     [this.#domains, this.#domainLinks] = [domains, links];
     const hanging = new Set(links.map(([, child]) => child));
-    const bodies = domains.map((domain) => ({
+    const bodies = domains.map((domain): Body => ({
       domain,
       top: !hanging.has(domain.id),
       count: domain.sessions.length,
       warmth: heat(domain.updated),
       live: this.#live.has(domain.id),
+      x: 0, y: 0, size: 0, seen: false, dim: false, clear: 0, named: false, // Worked out as it is painted.
     }));
     // Kept in the order their names are drawn, so that where two names would
     // overlap, the root domain's or the fuller domain's is the one shown.
-    bodies.sort((a, b) => b.top - a.top || b.count - a.count);
+    bodies.sort((a, b) => Number(b.top) - Number(a.top) || b.count - a.count);
     this.#bodies = new Map(bodies.map((body) => [body.domain.id, body]));
     for (const body of bodies) this.#painter?.shape(body);
 
     // A link to a subdomain that already has a parent is its second link.
-    const parented = new Set();
-    this.#links = links.map(([parent, child]) => {
+    const parented = new Set<DomainId>();
+    this.#links = links.flatMap(([parent, child]) => {
       const [from, to] = [this.#bodies.get(parent), this.#bodies.get(child)];
       const second = parented.has(child);
       parented.add(child);
-      return { from, to, second };
-    }).filter(({ from, to }) => from && to);
+      return from && to ? [{ from, to, second }] : [];
+    });
     this.redraw();
   }
 
   /** Marks the domains holding a session that is running now. */
-  light(ids) {
+  light(ids: Iterable<DomainId>) {
     const live = new Set(ids);
     if (live.size === this.#live.size && [...live].every((id) => this.#live.has(id))) return;
     this.#live = live;
@@ -137,8 +210,8 @@ export class MapView {
   }
 
   /** Changes what is marked on the map: `focus`, `hover`, `drop` or `rubber`. */
-  mark(marks) {
-    if (Object.entries(marks).every(([name, value]) => this[name] === value)) return;
+  mark(marks: Marks) {
+    if (Object.entries(marks).every(([name, value]) => this[name as keyof Marks] === value)) return;
     if ("focus" in marks && marks.focus !== this.focus) this.#ringAt = performance.now();
     Object.assign(this, marks);
     this.redraw();
@@ -158,17 +231,18 @@ export class MapView {
 
   // The view
 
-  toWorld(x, y) {
+  toWorld(x: number, y: number): [number, number] {
     return [(x - this.view.x) / this.view.k, (y - this.view.y) / this.view.k];
   }
 
-  toScreen(x, y) {
+  toScreen(x: number, y: number): [number, number] {
     return [x * this.view.k + this.view.x, y * this.view.k + this.view.y];
   }
 
   /** ID of the domain at a screen point, or null. */
-  domainAt(x, y) {
-    let [found, nearest] = [null, Infinity];
+  domainAt(x: number, y: number) {
+    let found: DomainId | null = null;
+    let nearest = Infinity;
     for (const body of this.#bodies.values()) {
       this.#locate(body);
       const away = Math.hypot(x - body.x, y - body.y);
@@ -182,12 +256,13 @@ export class MapView {
     this.#glide = this.#zoom = this.#fling = this.#pan = null;
   }
 
-  panBy(dx, dy) {
+  panBy(dx: number, dy: number) {
     this.view.x += dx;
     this.view.y += dy;
     // The speed of the last few moves, which the map coasts on at when let go.
-    const [now, last] = [performance.now(), this.#pan ?? { vx: 0, vy: 0 }];
-    const lapse = Math.max(1, now - (last.at ?? now - 16));
+    const now = performance.now();
+    const last = this.#pan ?? { at: now - 16, vx: 0, vy: 0 };
+    const lapse = Math.max(1, now - last.at);
     this.#pan = { at: now, vx: 0.6 * (dx / lapse) + 0.4 * last.vx, vy: 0.6 * (dy / lapse) + 0.4 * last.vy };
     this.redraw();
   }
@@ -202,7 +277,7 @@ export class MapView {
   }
 
   /** Zooms by `factor`, keeping the world point under the screen point (x, y) where it is. */
-  zoomAt(x, y, factor) {
+  zoomAt(x: number, y: number, factor: number) {
     this.#glide = this.#fling = null;
     const [wx, wy] = this.toWorld(x, y);
     this.#zoom = { k: clamp((this.#zoom?.k ?? this.view.k) * factor, ...ZOOM), x, y, wx, wy };
@@ -210,7 +285,7 @@ export class MapView {
   }
 
   /** Moves to another view. */
-  glideTo(view) {
+  glideTo(view: View) {
     this.hold();
     if (this.still) this.view = view;
     else this.#glide = { from: { ...this.view }, to: view, start: performance.now() };
@@ -218,13 +293,13 @@ export class MapView {
   }
 
   /** Glides until the world point (x, y) sits at the screen point (sx, sy). */
-  bring(x, y, sx, sy) {
+  bring(x: number, y: number, sx: number, sy: number) {
     const k = this.view.k;
     this.glideTo({ x: sx - x * k, y: sy - y * k, k });
   }
 
   /** Shows every domain at once, between `left` and `right` on screen. */
-  fit(left, right) {
+  fit(left: number, right: number) {
     const domains = [...this.#bodies.values()].map((body) => body.domain);
     if (!domains.length) return;
     const [xs, ys] = [domains.map((domain) => domain.x), domains.map((domain) => domain.y)];
@@ -241,7 +316,7 @@ export class MapView {
   #restore() {
     this.view = { x: this.#width / 2, y: this.#height / 2, k: 1 };
     try {
-      const { x, y, k } = JSON.parse(localStorage.getItem(SAVED));
+      const { x, y, k } = JSON.parse(localStorage.getItem(SAVED)!);
       if (![x, y, k].every(Number.isFinite) || k < ZOOM[0] || k > ZOOM[1]) return;
       [this.view, this.fresh] = [{ x, y, k }, false];
     } catch {
@@ -272,7 +347,7 @@ export class MapView {
   // Motion
 
   /** Advances whatever is moving. True while anything still is. */
-  #move(now) {
+  #move(now: number) {
     const lapse = this.#last ? Math.min(40, now - this.#last) : 16;
     this.#last = now;
     const view = this.view;
@@ -307,12 +382,12 @@ export class MapView {
   // Painting
 
   /** Works out where a domain falls on screen and how large it is drawn. */
-  #locate(body) {
+  #locate(body: Body) {
     [body.x, body.y] = this.toScreen(body.domain.x, body.domain.y);
     body.size = (body.core ?? 3) * this.view.k ** 0.6; // Domains swell more slowly than the gaps between them.
   }
 
-  #paint(now) {
+  #paint(now: number) {
     const [ctx, width, height, painter] = [this.#ctx, this.#width, this.#height, this.#painter];
     ctx.setTransform(this.#ratio, 0, 0, this.#ratio, 0, 0);
     if (!painter) return;
@@ -324,7 +399,7 @@ export class MapView {
       if (to.domain.id === this.hover) near.add(from.domain.id);
     }
     const reach = painter.reach ?? 1;
-    const bodies = [];
+    const bodies: Body[] = [];
     for (const body of this.#bodies.values()) {
       this.#locate(body);
       const far = body.size * reach + 4;
@@ -332,7 +407,7 @@ export class MapView {
       body.dim = near.size > 0 && !near.has(body.domain.id);
       if (body.seen) bodies.push(body);
     }
-    const scene = {
+    const scene: Scene = {
       ctx,
       width,
       height,
@@ -349,8 +424,8 @@ export class MapView {
     painter.backdrop(scene);
     painter.links(scene);
     painter.domains(scene);
-    this.#paintMarks(scene, now);
-    this.#paintNames(scene);
+    this.#paintMarks(scene, painter, now);
+    this.#paintNames(scene, painter);
 
     const shown = JSON.stringify(this.view);
     if (shown === this.#shown) return;
@@ -359,14 +434,14 @@ export class MapView {
     this.#saving = setTimeout(() => localStorage.setItem(SAVED, shown), 400);
   }
 
-  #paintMarks(scene, now) {
+  #paintMarks(scene: Scene, painter: Painter, now: number) {
     const { ctx, ink } = scene;
-    const [focus, drop, rubber] = [this.#bodies.get(this.focus), this.#bodies.get(this.drop), this.rubber];
+    const [focus, drop, rubber] = [this.#bodies.get(this.focus!), this.#bodies.get(this.drop!), this.rubber];
     ctx.lineWidth = 1;
     if (focus?.seen) {
       const ease = this.still ? 1 : 1 - (1 - clamp((now - this.#ringAt) / RING, 0, 1)) ** 3;
       ctx.globalAlpha = ease;
-      (this.#painter.ring ?? ring)(ctx, focus, focus.size + 8 + (1 - ease) * 18, scene);
+      (painter.ring ?? ring)(ctx, focus, focus.size + 8 + (1 - ease) * 18, scene);
       ctx.globalAlpha = 1;
     }
     ctx.setLineDash([3, 4]);
@@ -376,8 +451,8 @@ export class MapView {
       ctx.arc(drop.x, drop.y, drop.size + 10, 0, TAU);
       ctx.stroke();
     }
-    const from = this.#bodies.get(rubber?.from);
-    if (from) {
+    const from = rubber && this.#bodies.get(rubber.from);
+    if (rubber && from) {
       ctx.strokeStyle = ink.accent;
       ctx.beginPath();
       ctx.moveTo(from.x, from.y);
@@ -387,16 +462,16 @@ export class MapView {
     ctx.setLineDash([]);
   }
 
-  #paintNames({ ctx, ink, bodies }) {
+  #paintNames({ ctx, ink, bodies }: Scene, painter: Painter) {
     // Names keep one size on screen. Where two would overlap only the first is
     // drawn, and those of subdomains fade out as the map shrinks. A domain that
     // is focused or pointed at always shows its name.
     const faint = clamp((this.view.k - 0.24) / 0.16, 0, 1);
-    const below = this.#painter.below ?? { top: 18, name: 15 };
-    const dims = this.#painter.dims;
-    const marked = (body) => body.domain.id === this.focus || body.domain.id === this.hover;
-    const shade = (body) => (dims && body.dim ? 0.3 : 1);
-    const taken = []; // Boxes of the names drawn so far.
+    const below = painter.below ?? { top: 18, name: 15 };
+    const dims = painter.dims;
+    const marked = (body: Body) => body.domain.id === this.focus || body.domain.id === this.hover;
+    const shade = (body: Body) => (dims && body.dim ? 0.3 : 1);
+    const taken: number[][] = []; // Boxes of the names drawn so far.
     let set = ""; // The typeface the canvas was last given.
 
     ctx.textAlign = "center";
@@ -409,7 +484,7 @@ export class MapView {
       body.clear = body.domain.id === this.focus ? 6 : 0;
       const [x, y] = [body.x, body.y + body.size + body.clear + (body.top ? below.top : below.name)];
       const box = [x - body.wide / 2 - 5, y - 15, x + body.wide / 2 + 5, y + 6];
-      const overlaps = (other) => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1];
+      const overlaps = (other: number[]) => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1];
       body.named = alpha >= 0.02 && (marked(body) || !taken.some(overlaps));
       if (!body.named) continue;
       taken.push(box);
@@ -424,7 +499,7 @@ export class MapView {
     for (const body of bodies) {
       if (!body.named || !body.count) continue;
       ctx.globalAlpha = (marked(body) || body.top ? 0.95 : 0.85 * faint) * shade(body);
-      ctx.fillText(body.count, body.x + body.size + body.clear + 5, body.y - body.size - body.clear - 4);
+      ctx.fillText(String(body.count), body.x + body.size + body.clear + 5, body.y - body.size - body.clear - 4);
     }
     ctx.globalAlpha = 1;
   }

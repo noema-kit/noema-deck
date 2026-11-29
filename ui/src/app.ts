@@ -1,19 +1,102 @@
 // Interface for Noema Deck. The core owns every rule; this file sends requests,
 // hands each snapshot to the map and fills the lists around it.
 
-import { MapView } from "./map.js";
-import { actionFor, label as labelKeys, setMoved } from "./keys.js";
-import { restyleMonitor, setupMonitor, showMonitor } from "./monitor.js";
-import { setupProfile, showProfile } from "./profile.js";
-import { closeSettings, openSettings, setupSettings } from "./settings.js";
-import { KNOWN, Status, waits } from "./status.js";
-import { setupUsage } from "./usage.js";
-import { apply, loadThemes, look, watch } from "./theme.js";
-import "./tip.js";
+import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { type IBuffer, type ILink, Terminal } from "@xterm/xterm";
+import { $, type Child, el, targetOf } from "./dom";
+import { MapView } from "./map";
+import { actionFor, label as labelKeys, mac, setMoved } from "./keys";
+import { restyleMonitor, setupMonitor, showMonitor } from "./monitor";
+import { setupProfile, showProfile } from "./profile";
+import { closeSettings, openSettings, setupSettings } from "./settings";
+import { KNOWN, Status, waits } from "./status";
+import { setupUsage } from "./usage";
+import { apply, look, watch } from "./theme";
+import "./tip";
+import type { Agent, Direction, Domain, DomainId, Hit, MissingSession, PaneId, PaneReply, Session, SessionKey, Snapshot } from "./types";
+import { type CompositionHelper, coreOf } from "./xterm";
+
+/** An open pane: a terminal that runs an agent on a session, or a shell. */
+export interface Pane {
+  serial: number; // Its own number, which names it in the layout.
+  id: PaneId | null; // The core's number for it, once its process runs.
+  key: string | null; // Its session, or null for a shell and for a session not yet started.
+  agent: Agent | undefined;
+  folder: string | null | undefined;
+  shell?: boolean;
+  name?: string; // What a shell was renamed to.
+  node: HTMLElement;
+  title: HTMLElement;
+  sub: HTMLElement;
+  gap: HTMLElement;
+  locate: HTMLElement;
+  again: HTMLElement;
+  hide: HTMLElement;
+  dots: HTMLElement[]; // Its marks in the lists, which show how it is doing.
+  term: Terminal;
+  fit: FitAddon;
+  search: SearchAddon;
+  find: { node: HTMLElement; input: HTMLInputElement; count: HTMLElement; colours?: string };
+  watch: ResizeObserver;
+  status: Status;
+  sent: Promise<unknown>; // The last keystroke on its way.
+  wheel: number; // What is left of a line the wheel turned.
+  born: number; // When its process started.
+  heard: number; // When it last printed.
+  ended: boolean;
+  unseen?: boolean; // Whether it printed out of sight.
+  fresh?: boolean; // Whether it finished out of sight.
+  hears?: boolean; // Whether its program asked to hear of light and dark.
+  light?: boolean; // Whether it started in light mode.
+  located?: Map<string, { path: string | null; at: number }>; // What the paths in its text name.
+}
+
+/** What a row shows of a session, or of a shell, which has only a title and a folder. */
+type Listed = Session | { title: string; folder: string | null | undefined; domains: DomainId[]; agent?: undefined; id?: undefined; updated?: undefined };
+
+/** A row of a list that `fillRows` keeps: what it shows, and how it is brought up to date. */
+type Row = HTMLElement & { shows?: string; mark?: () => void };
+type Wanted = [shows: string, make: () => Row];
+
+/** A tiling: one part, or a split of tilings side by side ("row") or one above another ("column"). */
+type Tiling<Part> = Part | { dir: Direction; items: Tiling<Part>[]; sizes: number[] };
+/** How the panes on screen tile. A split turns into a pane in place, and back, so each says what the other holds. */
+type Leaf = { pane: Pane; dir?: undefined; items?: undefined; sizes?: undefined };
+type Split = { pane?: undefined; dir: Direction; items: Tile[]; sizes: number[] };
+type Tile = Leaf | Split;
+
+/** Where a pane goes on screen: in the active one's place, beside or below it, or beside another. */
+type Spot = Direction | "replace" | { how?: Direction | "replace"; before?: boolean; target?: Pane | null };
+type Rect = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
+
+/** What is carried: a session, a pane, or `assignOnly` a session that only a domain takes. */
+interface Carried {
+  pane?: Pane;
+  session?: Session;
+  assignOnly?: boolean;
+}
+
+/** Where a carry would land: on a domain, or in the terminal, over an area or by a pane. */
+interface Drop {
+  domain?: DomainId;
+  row?: HTMLElement;
+  rect?: Rect;
+  target?: Pane;
+  how?: Direction | "replace";
+  before?: boolean;
+}
+
+/** The snapshot on the page. Until the core first answers, it holds only empty lists. */
+type Drawn = Partial<Snapshot> & Pick<Snapshot, "domains" | "links" | "sessions" | "missing" | "waiting" | "panes">;
+type View = "map" | "shell" | "monitor";
 
 const tauri = window.__TAURI__;
 // The narrowest, usual and widest a part beside the map can be dragged.
 const WIDTHS = { list: [200, 264, 520], panel: [260, 320, 560] };
+type Side = keyof typeof WIDTHS;
 const MAP_ROOM = 240; // The least width the list and the panel leave the map.
 // The sizes the window can be zoomed to, as multiples of its actual size.
 const ZOOMS = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
@@ -26,7 +109,6 @@ export const timing = {
 const REREAD = 10000; // Milliseconds between readings of the agents' sessions while some are open.
 const CLICK = 220; // Milliseconds a click on a session waits, in case it is the first of a double click.
 const SHOWN = 8; // Sessions a domain in the list shows before it offers the rest.
-const $ = (id) => document.getElementById(id);
 // Icons are drawn here, sixteen units square, so a button needs no word.
 const ICONS = {
   close: "M4 4l8 8M12 4l-8 8",
@@ -37,6 +119,7 @@ const ICONS = {
   locate: "M8 14s4-3.6 4-7a4 4 0 0 0-8 0c0 3.4 4 7 4 7zM8 8.4a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8z",
   add: "M8 3.5v9M3.5 8h9",
   fold: "M4.5 6.2l3.5 3.6 3.5-3.6",
+  previous: "M4.5 9.8L8 6.2l3.5 3.6",
   unfoldAll: "M5 6l3-3 3 3M5 10l3 3 3-3",
   folder: "M2 4.6c0-.6.4-1.1 1-1.1h3.2l1.5 1.6H13c.6 0 1 .4 1 1v6.3c0 .6-.4 1.1-1 1.1H3c-.6 0-1-.5-1-1.1z",
   folderOpen: "M2 12.4V4.6c0-.6.4-1.1 1-1.1h3.2l1.5 1.6H12c.6 0 1 .4 1 1v1.1M2 12.4l1.6-4.7c.1-.4.5-.7 1-.7h9.1c.5 0 .8.5.7 1l-1.3 4.4H2z",
@@ -45,12 +128,12 @@ const ICONS = {
 };
 
 /** The agents a session can run in, by the name the core uses. */
-const AGENTS = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+const AGENTS: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 
 // Each agent's logo on a 24-unit square, from Simple Icons (CC0). Antigravity's
 // is in colour, so the page holds it once as `#logo-antigravity`. The marks
 // belong to Anthropic, OpenAI and Google.
-const LOGOS = {
+const LOGOS: Partial<Record<Agent, string>> = {
   claude: "m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z",
   codex: "M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z",
 };
@@ -60,8 +143,8 @@ const LOGOS = {
  * first a button for every agent when `all` names it. `pick` gets the agent
  * clicked, or null for every agent.
  */
-function agentChoice(box, chosen, pick, all) {
-  const choices = [...(all ? [[null, all]] : []), ...Object.entries(AGENTS)];
+function agentChoice(box: HTMLElement, chosen: Agent | null, pick: (agent: Agent | null) => void, all?: string) {
+  const choices: [Agent | null, string][] = [...(all ? [[null, all] as [null, string]] : []), ...(Object.entries(AGENTS) as [Agent, string][])];
   box.replaceChildren(...choices.map(([agent, name]) => {
     const option = el("button", { type: "button" }, ...(agent ? [agentMark(agent)] : []), name);
     option.classList.toggle("on", agent === chosen);
@@ -75,48 +158,55 @@ function agentChoice(box, chosen, pick, all) {
 }
 
 /** The logo of the agent a session runs in, or a terminal window for a shell. */
-function agentMark(agent) {
-  const artwork = document.getElementById(`logo-${agent}`);
-  if (!artwork && !LOGOS[agent]) {
+function agentMark(agent?: Agent) {
+  const artwork = agent && document.getElementById(`logo-${agent}`);
+  const logo = agent && LOGOS[agent];
+  if (!agent || (!artwork && !logo)) {
     const mark = icon("shell");
     mark.classList.add("agent", "shell");
     return mark;
   }
-  const svg = (name) => document.createElementNS("http://www.w3.org/2000/svg", name);
   const mark = svg("svg");
   mark.setAttribute("viewBox", "0 0 24 24");
-  mark.append(artwork ? svg("use") : svg("path"));
-  mark.firstChild.setAttribute(artwork ? "href" : "d", artwork ? `#${artwork.id}` : LOGOS[agent]);
+  const shape = svg(artwork ? "use" : "path");
+  if (artwork) shape.setAttribute("href", `#${artwork.id}`);
+  else if (logo) shape.setAttribute("d", logo);
+  mark.append(shape);
   mark.classList.add("agent", "logo", agent);
   return mark;
 }
 
-function icon(name) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.append(document.createElementNS("http://www.w3.org/2000/svg", "path"));
-  svg.firstChild.setAttribute("d", ICONS[name]);
-  return svg;
+const svg = (name: string) => document.createElementNS("http://www.w3.org/2000/svg", name);
+
+function icon(name: keyof typeof ICONS) {
+  const drawn = svg("svg");
+  drawn.setAttribute("viewBox", "0 0 16 16");
+  const path = svg("path");
+  path.setAttribute("d", ICONS[name]);
+  drawn.append(path);
+  return drawn;
 }
 
 export const map = new MapView($("map"));
 
+const NOTHING: Drawn = { domains: [], links: [], sessions: [], missing: [], waiting: [], panes: { open: [], layout: null } };
+
 export const state = {
-  snapshot: { domains: [], links: [], sessions: [], missing: [], waiting: [], panes: { open: [], layout: null } },
-  view: "map", // "map", "shell" or "monitor".
+  snapshot: NOTHING,
+  view: "map" as View,
   listed: true, // Whether the session list is showing.
   widths: { list: WIDTHS.list[1], panel: WIDTHS.panel[1] },
   zoom: 1, // How large the window is drawn, one of `ZOOMS`.
-  focus: null, // ID of the focused domain.
+  focus: null as DomainId | null, // ID of the focused domain.
   nested: false, // Whether the panel includes sessions of subdomains.
   query: "",
-  picked: new Set(), // Keys of the sessions ticked in the history picker.
-  pickAgent: null, // The agent whose sessions the history picker shows, or null for every agent.
+  picked: new Set<string>(), // Keys of the sessions ticked in the history picker.
+  pickAgent: null as Agent | null, // The agent whose sessions the history picker shows, or null for every agent.
   // Domains unfolded in the list, each by its path from a root domain, such as
   // "3/7", since a domain with two parents appears under both.
-  unfolded: new Set(),
-  more: new Set(), // Paths whose domain shows every one of its sessions.
-  folded: new Set(), // Parts of the list folded away: "open", "tree".
+  unfolded: new Set<string>(),
+  more: new Set<string>(), // Paths whose domain shows every one of its sessions.
+  folded: new Set<string>(), // Parts of the list folded away: "open", "tree".
 };
 
 let drawn = ""; // The snapshot on screen, as the text it arrived in.
@@ -129,10 +219,10 @@ let drawn = ""; // The snapshot on screen, as the text it arrived in.
  * each plan is used, "search" for the sessions in which a phrase was said,
  * "monitor" for what the machine is doing, "fonts" for the installed typefaces.
  */
-export async function send(route, request) {
+export async function send<Reply = unknown>(route: string, request: unknown): Promise<Reply> {
   if (tauri) {
     try {
-      return await tauri.core.invoke(route, { request });
+      return await tauri.core.invoke<Reply>(route, { request });
     } catch (error) {
       throw new Error(String(error));
     }
@@ -147,27 +237,27 @@ export async function send(route, request) {
   return body;
 }
 
-let mapping = Promise.resolve(); // The map request last sent, which the next one waits for.
+let mapping: Promise<unknown> = Promise.resolve(); // The map request last sent, which the next one waits for.
 
 /**
  * Sends a map request once the one before it is answered. Sent at once, a
  * later change could reach the core first and be undone by an earlier one,
  * and an older snapshot could be drawn over a newer one.
  */
-function call(command, args) {
-  const reply = mapping.then(() => send("map", args ? { command, args } : { command }));
+function call(command: string, args?: object) {
+  const reply = mapping.then(() => send<Snapshot>("map", args ? { command, args } : { command }));
   mapping = reply.catch(() => {});
   return reply;
 }
-const paneCall = (command, args) => send("pane", { command, args });
+const paneCall = (command: string, args: object) => send<PaneReply>("pane", { command, args });
 
 /** Sends a request and draws the answer. Resolves to false when it is refused. */
-async function run(command, args) {
-  let snapshot;
+async function run(command: string, args?: object) {
+  let snapshot: Snapshot;
   try {
     snapshot = await call(command, args);
   } catch (error) {
-    toast(error.message);
+    toast((error as Error).message);
     return false;
   }
   // A new session whose agent has chosen its ID goes by that ID from now on.
@@ -189,31 +279,32 @@ async function run(command, args) {
 
 // Helpers
 
-const keyOf = (session) => `${session.agent}/${session.id}`;
-const refOf = (session) => ({ agent: session.agent, id: session.id });
-const domainById = (id) => state.snapshot.domains.find((domain) => domain.id === id);
-const sessionByKey = (key) => state.snapshot.sessions.find((session) => keyOf(session) === key);
+const keyOf = (session: Partial<SessionKey>) => `${session.agent}/${session.id}`;
+const refOf = (session: SessionKey): SessionKey => ({ agent: session.agent, id: session.id });
+const domainById = (id: DomainId | null) => state.snapshot.domains.find((domain) => domain.id === id);
+const sessionByKey = (key?: string | null) => state.snapshot.sessions.find((session) => keyOf(session) === key);
 
 /** The sessions in which a phrase was said, as the core last answered: the phrase, to a session's key, to where it was said. */
-const said = new Map();
+const said = new Map<string, Map<string, Hit>>();
 const SEEK = 200; // Milliseconds a search waits for typing to pause before it asks.
-const phraseOf = (query) => query.trim().toLowerCase();
+let seeking = 0; // The search that waits for typing to pause.
+const phraseOf = (query: string) => query.trim().toLowerCase();
 /** Where a search's phrase was said in a session, if it was. */
-const hitOf = (session, query) => said.get(phraseOf(query))?.get(keyOf(session));
+const hitOf = (session: Partial<SessionKey>, query: string) => said.get(phraseOf(query))?.get(keyOf(session));
 /** Whether a search keeps a session: by its title, folder or agent, or by what was said in it. */
-const matches = (session, query) =>
-  `${session.title}\n${session.folder ?? ""}\n${AGENTS[session.agent]}`.toLowerCase().includes(phraseOf(query)) || Boolean(hitOf(session, query));
+const matches = (session: Listed, query: string) =>
+  `${session.title}\n${session.folder ?? ""}\n${AGENTS[session.agent!]}`.toLowerCase().includes(phraseOf(query)) || Boolean(hitOf(session, query));
 
 /**
  * Asks in which sessions a search's phrase was said, once typing pauses, and
  * draws again when the answer comes. Titles match at once, without waiting.
  */
-function seek(query, draw) {
+function seek(query: string, draw: () => void) {
   const phrase = phraseOf(query);
-  clearTimeout(seek.timer);
+  clearTimeout(seeking);
   if (phrase.length < 2 || said.has(phrase)) return;
-  seek.timer = setTimeout(async () => {
-    const hits = await send("search", { text: phrase }).catch(() => []);
+  seeking = setTimeout(async () => {
+    const hits = await send<Hit[]>("search", { text: phrase }).catch((): Hit[] => []);
     said.set(phrase, new Map(hits.map((hit) => [keyOf(hit), hit])));
     draw();
   }, SEEK);
@@ -230,7 +321,7 @@ function beginSearch() {
 }
 
 /** The place a phrase was said, with the phrase marked. `lead` bounds the characters shown before it, so it stays in sight in a narrow row. */
-function saidLine(hit, lead = Infinity) {
+function saidLine(hit: Hit, lead = Infinity) {
   const before = [...hit.before];
   const cut = before.length > lead ? `…${before.slice(-lead).join("").trimStart()}` : hit.before;
   const line = el("span", { className: "said" }, cut, el("mark", { textContent: hit.found }), hit.after);
@@ -238,18 +329,12 @@ function saidLine(hit, lead = Infinity) {
   return line;
 }
 
-function ago(seconds) {
+function ago(seconds: number) {
   const elapsed = Date.now() / 1000 - seconds;
   if (elapsed < 3600) return `${Math.max(1, Math.round(elapsed / 60))}m`;
   if (elapsed < 86400) return `${Math.round(elapsed / 3600)}h`;
   if (elapsed < 30 * 86400) return `${Math.round(elapsed / 86400)}d`;
   return new Date(seconds * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-function el(tag, props = {}, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children.filter(Boolean));
-  return node;
 }
 
 /**
@@ -260,22 +345,22 @@ function el(tag, props = {}, ...children) {
  * while it stays in the list. Made again, the rows above the reader would take
  * a guessed height, and the list would slide under them at every refresh.
  */
-function fillRows(list, wanted) {
-  const there = new Map([...list.children].map((row) => [row.shows, row]));
+function fillRows(list: HTMLElement, wanted: Wanted[]) {
+  const there = new Map(([...list.children] as Row[]).map((row) => [row.shows, row]));
   const rows = wanted.map(([shows, make]) => there.get(shows) ?? Object.assign(make(), { shows }));
   // The rows no longer wanted go first, so the ones kept need not move around them: a row moved is forgotten as one made anew is.
   const kept = new Set(rows);
-  for (const row of [...list.children]) if (!kept.has(row)) row.remove();
+  for (const row of [...list.children] as Row[]) if (!kept.has(row)) row.remove();
   rows.forEach((row, at) => list.children[at] !== row && list.insertBefore(row, list.children[at] ?? null));
   // What passes without the session changing, such as its age, is written again on the rows kept.
   for (const row of rows) row.mark?.();
 }
 
 /** What a session's row shows, as text: the session, the names of its domains, and `more`. */
-const shownOf = (session, ...more) => JSON.stringify([session, session.domains.map((id) => domainById(id)?.name), ...more]);
+const shownOf = (session: Session | MissingSession, ...more: unknown[]) => JSON.stringify([session, session.domains.map((id) => domainById(id)?.name), ...more]);
 
 /** A button showing `content`, a word or an icon, that says `label` when asked. */
-function button(className, content, label, act) {
+function button(className: string, content: Node | string, label: string, act: () => unknown) {
   const node = el("button", { className, type: "button", title: label }, content);
   node.setAttribute("aria-label", label);
   node.addEventListener("click", (event) => {
@@ -286,7 +371,9 @@ function button(className, content, label, act) {
 }
 
 /** Shows a message: a refusal, or with `action` a calm note offering one step, such as undoing. */
-function toast(message, action) {
+let toasted = 0; // The message on screen, until it is put away.
+
+function toast(message: string, action?: { label: string; act: () => unknown }) {
   const [text, offer] = $("toast").children;
   text.textContent = message;
   offer.hidden = !action;
@@ -299,8 +386,8 @@ function toast(message, action) {
     };
   }
   $("toast").hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => ($("toast").hidden = true), action ? 8000 : 5000);
+  clearTimeout(toasted);
+  toasted = setTimeout(() => ($("toast").hidden = true), action ? 8000 : 5000);
 }
 
 
@@ -310,9 +397,9 @@ const freeLeft = () => (state.listed ? state.widths.list : 0);
 const freeRight = () => innerWidth - ($("panel").hidden ? 0 : state.widths.panel);
 const fit = () => map.fit(freeLeft(), freeRight());
 /** ID of the domain drawn under a screen point, unless something covers the map there. */
-const domainUnder = (x, y) => (document.elementFromPoint(x, y) === $("map") ? map.domainAt(x, y) : null);
+const domainUnder = (x: number, y: number) => (document.elementFromPoint(x, y) === $("map") ? map.domainAt(x, y) : null);
 
-export function show(view) {
+export function show(view: View) {
   state.view = view;
   const shell = view === "shell";
   $("shell").hidden = !shell;
@@ -321,20 +408,20 @@ export function show(view) {
   document.body.classList.toggle("on-map", view === "map");
   showMonitor(view === "monitor");
   renderPanel();
-  if (!shell) document.activeElement?.blur();
+  if (!shell) (document.activeElement as HTMLElement | null)?.blur();
   arrange();
 }
 
 /** Keeps a choice about the layout for the next run. The layout still works when it cannot be kept. */
-function keep(name, value) {
+function keep(name: string, value: string | number) {
   try {
-    localStorage.setItem(`noema-deck-${name}`, value);
+    localStorage.setItem(`noema-deck-${name}`, String(value));
   } catch {
     // Nothing to do.
   }
 }
 
-function kept(name) {
+function kept(name: string) {
   try {
     return localStorage.getItem(`noema-deck-${name}`);
   } catch {
@@ -342,7 +429,7 @@ function kept(name) {
   }
 }
 
-export function showList(listed) {
+export function showList(listed: boolean) {
   state.listed = listed;
   document.body.classList.toggle("listed", listed);
   $("toggle-list").classList.toggle("on", listed);
@@ -355,7 +442,7 @@ export function showList(listed) {
  * otherwise hang over its edge; the window's buttons take less of the page as
  * it is zoomed.
  */
-function leastOf(part) {
+function leastOf(part: Side) {
   if (part !== "list") return WIDTHS[part][0];
   const chrome = $("chrome");
   const room = parseFloat(getComputedStyle(chrome).getPropertyValue("--chrome"));
@@ -363,7 +450,7 @@ function leastOf(part) {
 }
 
 /** Sets the width of the session list or the domain panel, or puts it back to the usual one. */
-export function setWidth(part, width) {
+export function setWidth(part: Side, width?: number) {
   const [least, usual, most] = WIDTHS[part];
   state.widths[part] = Math.round(Math.min(most, Math.max(least, width || usual)));
   keep(`${part}-width`, state.widths[part]);
@@ -378,7 +465,7 @@ export function setWidth(part, width) {
  */
 function fitWidths() {
   const spare = innerWidth - MAP_ROOM - state.widths.list - state.widths.panel;
-  for (const part of ["panel", "list"]) {
+  for (const part of ["panel", "list"] as const) {
     const width = Math.max(leastOf(part), state.widths[part] + Math.min(0, spare / 2));
     document.body.style.setProperty(`--${part}`, `${Math.round(width)}px`);
   }
@@ -387,7 +474,7 @@ function fitWidths() {
 addEventListener("resize", fitWidths);
 
 /** Follows the pointer from a press on `handle` until it lets go, calling `move` with each event. */
-function dragging(handle, move) {
+function dragging(handle: HTMLElement, move: (event: PointerEvent) => void) {
   handle.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -410,7 +497,7 @@ dragging($("panel-edge"), (event) => setWidth("panel", innerWidth - event.client
 $("list-edge").addEventListener("dblclick", () => setWidth("list"));
 $("panel-edge").addEventListener("dblclick", () => setWidth("panel"));
 
-function focus(id) {
+function focus(id: DomainId | null) {
   Object.assign(state, { focus: id, nested: false });
   map.mark({ focus: id });
   renderPanel();
@@ -439,16 +526,16 @@ function render() {
 }
 
 /** What a pane is called: its session's title, or the name given to its shell. */
-function paneName(pane) {
+function paneName(pane: Pane): string {
   return sessionByKey(pane.key)?.title ?? pane.name ?? (pane.shell ? "Shell" : "New session");
 }
 
 /** The name a pane or a session goes by, and how a new one is given to it. */
-function renamer(pane, session) {
+function renamer(pane?: Pane | null, session?: Session | null) {
   session ??= pane && sessionByKey(pane.key);
-  if (session) return (title) => run("rename_session", { session: refOf(session), title });
+  if (session) return (title: string) => run("rename_session", { session: refOf(session), title });
   if (!pane?.shell) return null;
-  return (title) => {
+  return (title: string) => {
     pane.name = title;
     pane.title.textContent = title;
     renderList();
@@ -457,34 +544,34 @@ function renamer(pane, session) {
 }
 
 /** Acts on a click after a moment, unless a second click makes it a double click. */
-function clicks(node, once, twice) {
+function clicks(node: HTMLElement, once: () => void, twice: () => void) {
   let timer = 0;
   node.addEventListener("click", (event) => {
-    if (event.target.closest("button, input") || Date.now() - carried < 300) return;
+    if (targetOf(event).closest("button, input") || Date.now() - carried < 300) return;
     clearTimeout(timer);
     if (event.detail < 2) timer = setTimeout(once, CLICK);
   });
   node.addEventListener("dblclick", (event) => {
-    if (event.target.closest("button, input")) return;
+    if (targetOf(event).closest("button, input")) return;
     clearTimeout(timer);
     twice();
   });
 }
 
 /** Whether a name is being typed in `part`, which drawing it again would throw away. */
-const typingIn = (part) => Boolean($(part).querySelector("input.rename"));
+const typingIn = (part: string) => Boolean($(part).querySelector("input.rename"));
 
 /** Turns a title into a box for a new name, given to `apply`. Enter or leaving the box keeps it, Escape puts the old one back. */
-function rename(node, apply) {
+function rename(node: HTMLElement, apply: ((title: string) => unknown) | null) {
   if (!apply || node.querySelector("input")) return;
-  const old = node.textContent;
+  const old = node.textContent!;
   const input = el("input", { className: "rename", value: old, spellcheck: false });
   input.setAttribute("aria-label", "New name");
   node.replaceChildren(input);
   input.focus();
   input.select();
   let done = false;
-  const finish = (keep) => {
+  const finish = (keep: boolean) => {
     if (done) return;
     done = true;
     const title = input.value.trim();
@@ -505,7 +592,7 @@ function rename(node, apply) {
 }
 
 /** The chips naming the domains a session is assigned to, leaving one out. */
-function chips(session, except) {
+function chips(session: Session, except?: DomainId) {
   const names = session.domains.filter((id) => id !== except).map((id) => domainById(id)?.name);
   if (!names.length) return null;
   return el("div", { className: "chips" }, ...names.map((name) => el("span", { className: "chip plain", textContent: name })));
@@ -515,9 +602,9 @@ function chips(session, except) {
 // its subdomains and then its own sessions, most recent first.
 
 /** One row of the list, `depth` steps in. */
-function node(className, depth, ...children) {
+function node(className: string, depth: number, ...children: Child[]) {
   const row = el("li", { className: `node ${className}`, tabIndex: 0 }, ...children);
-  row.style.setProperty("--depth", depth);
+  row.style.setProperty("--depth", String(depth));
   return row;
 }
 
@@ -526,7 +613,7 @@ function node(className, depth, ...children) {
  * and a folder. `pane` is where it is open, if it is. Its one tool closes the
  * pane in the open list, and leaves `domain` in the tree.
  */
-function sessionNode(session, pane, depth, domain) {
+function sessionNode(session: Listed, pane: Pane | undefined, depth: number, domain?: DomainId) {
   // The agent's sign, with a running session's state in its corner.
   const dot = el("span", { className: "dot idle" });
   pane?.dots.push(dot);
@@ -538,14 +625,16 @@ function sessionNode(session, pane, depth, domain) {
   // In the tree, an empty place where a domain's arrow would be keeps it in line with its sibling domains.
   const slot = domain === undefined ? null : el("span", { className: "mark" });
   const row = node("leaf", depth, slot, kind, title, meta, tools);
-  const source = AGENTS[session.agent] ?? "Shell";
+  const source = AGENTS[session.agent!] ?? "Shell";
   row.title = [session.title, `${source} · ${session.folder ?? "No folder"}`, apply && "Double-click to rename"].filter(Boolean).join("\n");
-  if (domain === undefined) tools.append(button("close", icon("close"), "Stop and close", () => closePane(pane)));
-  else tools.append(button("close", icon("close"), "Remove from this domain", () => run("unassign", { domain, session: refOf(session) })));
-  row.classList.toggle("current", Boolean(pane) && state.view === "shell" && shown.includes(pane));
-  const open = () => (pane ? showPane(pane) : openSession(session));
+  // A row of the open list always has its pane, and a row of the tree a session its agent lists.
+  const listed = session as Session;
+  if (domain === undefined) tools.append(button("close", icon("close"), "Stop and close", () => stopPane(pane!)));
+  else tools.append(button("close", icon("close"), "Remove from this domain", () => run("unassign", { domain, session: refOf(listed) })));
+  row.classList.toggle("current", Boolean(pane) && state.view === "shell" && shown.includes(pane!));
+  const open = () => (pane ? showPane(pane) : openSession(listed));
   clicks(row, open, () => rename(title, apply));
-  carriable(row, () => (pane ? { pane, session: sessionByKey(pane.key) } : { session }));
+  carriable(row, () => (pane ? { pane, session: sessionByKey(pane.key) } : { session: listed }));
   row.addEventListener("keydown", (event) => event.target === row && event.key === "Enter" && open());
   return row;
 }
@@ -553,15 +642,15 @@ function sessionNode(session, pane, depth, domain) {
 /** How the domains nest, and each one's own sessions, most recent first. */
 function treeOf() {
   const { domains, links, sessions } = state.snapshot;
-  const byName = (a, b) => a.name.localeCompare(b.name);
-  const kids = new Map(domains.map((domain) => [domain.id, []]));
-  const below = new Set();
+  const byName = (a: Domain, b: Domain) => a.name.localeCompare(b.name);
+  const kids = new Map<DomainId, Domain[]>(domains.map((domain) => [domain.id, []]));
+  const below = new Set<DomainId>();
   for (const [parent, child] of links) {
-    kids.get(parent)?.push(domainById(child));
+    kids.get(parent)?.push(domainById(child)!);
     below.add(child);
   }
   for (const list of kids.values()) list.sort(byName);
-  const own = new Map(domains.map((domain) => [domain.id, []]));
+  const own = new Map<DomainId, Session[]>(domains.map((domain) => [domain.id, []]));
   for (const session of sessions) for (const id of session.domains) own.get(id)?.push(session);
   for (const list of own.values()) list.sort((a, b) => b.updated - a.updated);
   return { roots: domains.filter((domain) => !below.has(domain.id)).sort(byName), kids, own };
@@ -569,19 +658,19 @@ function treeOf() {
 
 /** The path of every domain that holds something to unfold. */
 function foldable({ roots, kids, own } = treeOf()) {
-  const paths = [];
-  const walk = (domain, path) => {
-    if (kids.get(domain.id).length || own.get(domain.id).length) paths.push(path);
-    for (const child of kids.get(domain.id)) walk(child, `${path}/${child.id}`);
+  const paths: string[] = [];
+  const walk = (domain: Domain, path: string) => {
+    if (kids.get(domain.id)!.length || own.get(domain.id)!.length) paths.push(path);
+    for (const child of kids.get(domain.id)!) walk(child, `${path}/${child.id}`);
   };
   for (const root of roots) walk(root, `${root.id}`);
   return paths;
 }
 
-const revealing = new Set(); // Paths of the domains just unfolded, whose rows slide out once.
+const revealing = new Set<string>(); // Paths of the domains just unfolded, whose rows slide out once.
 
 /** Unfolds or folds the domains at `paths`, and keeps the choice for the next run. */
-function unfold(paths, open) {
+function unfold(paths: string[], open: boolean) {
   for (const path of paths) open ? state.unfolded.add(path) : state.unfolded.delete(path);
   keep("tree", JSON.stringify([...state.unfolded]));
   if (open) for (const path of paths) revealing.add(path);
@@ -589,15 +678,16 @@ function unfold(paths, open) {
 }
 
 /** The rows for a domain and, while it is unfolded, for what it holds. A search unfolds every domain and keeps what matches. */
-function domainRows(tree, domain, depth, path) {
-  const { kids, own } = tree;
+function domainRows(tree: ReturnType<typeof treeOf>, domain: Domain, depth: number, path: string): HTMLElement[] {
+  const kids = tree.kids.get(domain.id)!;
+  const own = tree.own.get(domain.id)!;
   const searching = Boolean(state.query.trim());
-  const inner = kids.get(domain.id).flatMap((child) => domainRows(tree, child, depth + 1, `${path}/${child.id}`));
-  const sessions = own.get(domain.id).filter((session) => matches(session, state.query));
+  const inner = kids.flatMap((child) => domainRows(tree, child, depth + 1, `${path}/${child.id}`));
+  const sessions = own.filter((session) => matches(session, state.query));
   const named = domain.name.toLowerCase().includes(state.query.trim().toLowerCase());
   if (searching && !named && !inner.length && !sessions.length) return [];
 
-  const holds = kids.get(domain.id).length + own.get(domain.id).length > 0;
+  const holds = kids.length + own.length > 0;
   const open = searching || state.unfolded.has(path);
   const mark = el("span", { className: "mark" }, holds ? icon("fold") : null);
   const kind = el("span", { className: "kind" }, icon(open && holds ? "folderOpen" : "folder"));
@@ -620,13 +710,13 @@ function domainRows(tree, domain, depth, path) {
   row.title = `${domain.name}\nDouble-click to rename`;
   row.classList.toggle("current", state.view === "map" && state.focus === domain.id);
   const toggle = () => holds && !searching && unfold([path], !open);
-  row.addEventListener("click", (event) => event.detail < 2 && !event.target.closest("button, input") && toggle());
+  row.addEventListener("click", (event) => event.detail < 2 && !targetOf(event).closest("button, input") && toggle());
   row.addEventListener("dblclick", (event) => {
-    if (event.target.closest("button, input")) return;
+    if (targetOf(event).closest("button, input")) return;
     // The first click folded or unfolded the domain and drew the tree again,
     // so the fold goes back and the name is typed in the row now drawn.
     if (holds && !searching) unfold([path], !state.unfolded.has(path));
-    const now = $("tree").querySelector(`[data-path="${path}"] .title`) ?? title;
+    const now = $("tree").querySelector<HTMLElement>(`[data-path="${path}"] .title`) ?? title;
     rename(now, (name) => run("rename_domain", { domain: domain.id, name }));
   });
   row.addEventListener("keydown", (event) => {
@@ -666,26 +756,26 @@ function renderList() {
   const { domains } = state.snapshot;
   for (const pane of panes) pane.dots = [];
   const open = panes.flatMap((pane) => {
-    const session = sessionByKey(pane.key) ?? { title: paneName(pane), folder: pane.folder, domains: [] };
+    const session: Listed = sessionByKey(pane.key) ?? { title: paneName(pane), folder: pane.folder, domains: [] };
     return matches(session, state.query) ? [sessionNode(session, pane, 0)] : [];
   });
   const tree = treeOf();
   const rows = tree.roots.flatMap((root) => domainRows(tree, root, 0, `${root.id}`));
 
   // Drawing the tree again replaces the row the keyboard was on, so the keyboard moves to the row drawn in its place.
-  const held = document.activeElement?.closest?.("#tree .node")?.dataset.path;
+  const held = document.activeElement?.closest?.<HTMLElement>("#tree .node")?.dataset.path;
   $("open-list").replaceChildren(...open);
   $("tree").replaceChildren(...rows);
   revealing.clear();
-  if (held) $("tree").querySelector(`[data-path="${held}"]`)?.focus();
+  if (held) $("tree").querySelector<HTMLElement>(`[data-path="${held}"]`)?.focus();
   // A folded part keeps its heading, with how much it holds.
-  for (const [section, list, count] of [["open", "open-list", open.length], ["tree", "tree", domains.length]]) {
+  for (const [section, list, count] of [["open", "open-list", open.length], ["tree", "tree", domains.length]] as const) {
     const folded = state.folded.has(section);
-    const head = document.querySelector(`[data-section="${section}"]`);
+    const head = document.querySelector(`[data-section="${section}"]`)!;
     $(list).hidden = folded;
     head.setAttribute("aria-expanded", String(!folded));
-    head.parentElement.classList.toggle("folded", folded);
-    head.querySelector("small").textContent = folded && count ? String(count) : "";
+    head.parentElement!.classList.toggle("folded", folded);
+    head.querySelector("small")!.textContent = folded && count ? String(count) : "";
   }
   $("open-head").hidden = !open.length;
   $("tree-head").hidden = !rows.length && !!state.query.trim();
@@ -704,9 +794,9 @@ function renderList() {
   tick();
 }
 
-for (const head of document.querySelectorAll("#list h3 .fold")) {
+for (const head of document.querySelectorAll<HTMLElement>("#list h3 .fold")) {
   head.addEventListener("click", () => {
-    const section = head.dataset.section;
+    const section = head.dataset.section!;
     if (!state.folded.delete(section)) state.folded.add(section);
     keep("sections", JSON.stringify([...state.folded]));
     renderList();
@@ -729,7 +819,7 @@ $("add-root").addEventListener("click", () => {
 });
 
 /** Whether a pane is where the person can see it. */
-const seen = (pane) => state.view === "shell" && shown.includes(pane) && document.hasFocus();
+const seen = (pane: Pane) => state.view === "shell" && shown.includes(pane) && document.hasFocus();
 
 /**
  * How an open pane is doing. A program that reports its state is taken at
@@ -738,7 +828,7 @@ const seen = (pane) => state.view === "shell" && shown.includes(pane) && documen
  * knows only its output: active while it prints, and ready when it fell
  * quiet after output nobody saw.
  */
-function moodOf(pane, now) {
+function moodOf(pane: Pane, now: number) {
   if (pane.ended) return "ended";
   const said = pane.status.now?.state;
   if (said === "blocked") return "blocked";
@@ -750,14 +840,14 @@ function moodOf(pane, now) {
 function tick() {
   const now = Date.now();
   const moods = new Set();
-  const live = []; // Domains holding a session at work just now.
+  const live: DomainId[] = []; // Domains holding a session at work just now.
   for (const pane of panes) {
     if (seen(pane)) pane.unseen = pane.fresh = false;
     const mood = moodOf(pane, now);
     moods.add(mood);
     for (const dot of pane.dots ?? []) {
       dot.className = `dot ${mood}`;
-      dot.parentElement.title = mood === "blocked" ? waits(pane.status.now) : "";
+      dot.parentElement!.title = mood === "blocked" ? waits(pane.status.now!) : "";
     }
     if (mood === "active") live.push(...(sessionByKey(pane.key)?.domains ?? []));
   }
@@ -786,24 +876,24 @@ $("new-shell").addEventListener("click", () => openShell());
 
 // The domain panel
 
-function sessionRow(session, domain) {
+function sessionRow(session: Session, domain: DomainId) {
   const title = el("div", { className: "title", textContent: session.title, title: `${session.title}\nDouble-click to rename` });
   const tools = el("div", { className: "tools" }, button("open", "Open", "Open in a terminal", () => openSession(session)));
   if (session.domains.includes(domain)) tools.append(removeButton(domain, session));
   const folder = el("div", { className: "folder", title: `${AGENTS[session.agent]} · ${session.folder ?? "No folder"}` }, agentMark(session.agent), session.folder ?? "No folder");
   const when = el("div", { className: "when", textContent: ago(session.updated) });
-  const row = el("li", { className: "session" }, title, tools, folder, when, chips(session, domain));
-  row.addEventListener("dblclick", (event) => !event.target.closest("button, input") && rename(title, renamer(null, session)));
+  const row: Row = el("li", { className: "session" }, title, tools, folder, when, chips(session, domain));
+  row.addEventListener("dblclick", (event) => !targetOf(event).closest("button, input") && rename(title, renamer(null, session)));
   carriable(row, () => ({ session, assignOnly: true }));
   row.mark = () => (when.textContent = ago(session.updated));
   return row;
 }
 
-function removeButton(domain, session) {
+function removeButton(domain: DomainId, session: SessionKey) {
   return button("remove", "×", "Remove from this domain", () => run("unassign", { domain, session: refOf(session) }));
 }
 
-function linkRow(label, domains, unlink) {
+function linkRow(label: string, domains: Domain[], unlink: (id: DomainId) => unknown) {
   const chips = domains.map((domain) => {
     const go = button("go", domain.name, `Go to ${domain.name}`, () => focus(domain.id));
     const drop = button("drop", "×", `Unlink ${domain.name}`, () => unlink(domain.id));
@@ -823,8 +913,8 @@ function renderPanel() {
   $("delete-domain").textContent = "Delete";
   $("nested").checked = state.nested;
 
-  const parents = links.filter(([, child]) => child === domain.id).map(([id]) => domainById(id));
-  const children = links.filter(([id]) => id === domain.id).map(([, id]) => domainById(id));
+  const parents = links.filter(([, child]) => child === domain.id).map(([id]) => domainById(id)!);
+  const children = links.filter(([id]) => id === domain.id).map(([, id]) => domainById(id)!);
   const rows = [];
   if (parents.length) {
     rows.push(linkRow("Parents", parents, (id) => run("unlink", { parent: id, child: domain.id })));
@@ -835,21 +925,21 @@ function renderPanel() {
   $("domain-links").replaceChildren(...rows);
 
   const all = new Set(domain.sessions.map(keyOf));
-  const here = (session) => session.domains.includes(domain.id);
-  const shown = state.nested ? (session) => all.has(keyOf(session)) : here;
+  const here = (session: Session | MissingSession) => session.domains.includes(domain.id);
+  const shown = state.nested ? (session: Session | MissingSession) => all.has(keyOf(session)) : here;
   const count = sessions.filter(here).length + missing.filter(here).length;
   $("domain-meta").textContent =
     domain.sessions.length === count
       ? `${count} ${count === 1 ? "session" : "sessions"}`
       : `${count} here, ${domain.sessions.length} with subdomains`;
-  const gone = (session) => {
+  const gone = (session: MissingSession) => {
     const text = `Missing session ${session.id.slice(0, 8)}`;
     const tools = here(session) && el("div", { className: "tools" }, removeButton(domain.id, session));
     return el("li", { className: "session missing" }, el("div", { className: "title", textContent: text }), tools);
   };
   fillRows($("domain-sessions"), [
-    ...sessions.filter(shown).map((session) => [shownOf(session, domain.id), () => sessionRow(session, domain.id)]),
-    ...missing.filter(shown).map((session) => [shownOf(session, domain.id, "missing"), () => gone(session)]),
+    ...sessions.filter(shown).map((session): Wanted => [shownOf(session, domain.id), () => sessionRow(session, domain.id)]),
+    ...missing.filter(shown).map((session): Wanted => [shownOf(session, domain.id, "missing"), () => gone(session)]),
   ]);
 }
 
@@ -890,21 +980,23 @@ $("nested").addEventListener("change", () => {
 
 // Starting a session: choose an agent, a domain and a folder
 
-function openStarter(anchor, domain) {
-  if (!$("starter").hidden && openStarter.anchor === anchor) return closeStarter();
+const starting = { anchor: null as HTMLElement | null, agent: "claude" as Agent }; // What the starter opened from, and the agent chosen in it.
+
+function openStarter(anchor: HTMLElement, domain?: DomainId | null) {
+  if (!$("starter").hidden && starting.anchor === anchor) return closeStarter();
   const { domains, sessions, last_folder: last } = state.snapshot;
   if (!domains.length) return toast("Add a domain first: double-click the map.");
-  openStarter.anchor = anchor;
+  starting.anchor = anchor;
   const byName = [...domains].sort((a, b) => a.name.localeCompare(b.name));
-  $("starter-domain").replaceChildren(...byName.map(({ id, name }) => el("option", { value: id, textContent: name })));
+  $("starter-domain").replaceChildren(...byName.map(({ id, name }) => el("option", { value: String(id), textContent: name })));
   const current = sessionByKey(active?.key)?.domains[0];
-  $("starter-domain").value = domain ?? state.focus ?? current ?? byName[0].id;
-  const folders = [...new Set(sessions.map((session) => session.folder).filter(Boolean))];
+  $("starter-domain").value = String(domain ?? state.focus ?? current ?? byName[0].id);
+  const folders = [...new Set(sessions.map((session) => session.folder).filter(Boolean))] as string[];
   $("folders").replaceChildren(...folders.map((value) => el("option", { value })));
   $("starter-folder").value = last ?? folders[0] ?? "~";
   $("starter-name").value = "";
-  openStarter.agent = state.snapshot.last_agent ?? "claude";
-  agentChoice($("starter-agent"), openStarter.agent, (agent) => (openStarter.agent = agent));
+  starting.agent = state.snapshot.last_agent ?? "claude";
+  agentChoice($("starter-agent"), starting.agent, (agent) => (starting.agent = agent!));
 
   const box = anchor.getBoundingClientRect();
   $("starter").hidden = false;
@@ -923,11 +1015,11 @@ $("starter").addEventListener("submit", (event) => {
   const folder = $("starter-folder").value.trim();
   if (!folder) return toast("Enter a folder for the session.");
   closeStarter();
-  startSession(Number($("starter-domain").value), folder, $("starter-name").value.trim() || null, openStarter.agent);
+  startSession(Number($("starter-domain").value), folder, $("starter-name").value.trim() || null, starting.agent);
 });
 
 document.addEventListener("pointerdown", (event) => {
-  if (!event.target.closest("#starter") && !openStarter.anchor?.contains(event.target)) closeStarter();
+  if (!targetOf(event).closest("#starter") && !starting.anchor?.contains(targetOf(event))) closeStarter();
 });
 
 $("show-settings").addEventListener("click", () => openSettings());
@@ -959,8 +1051,8 @@ function renderPicker() {
   const rows = state.snapshot.sessions
     .filter((session) => !session.domains.includes(domain.id) && (!state.pickAgent || session.agent === state.pickAgent))
     .filter((session) => matches(session, $("picker-search").value))
-    .map((session) => [session, hitOf(session, $("picker-search").value)])
-    .map(([session, hit]) => [shownOf(session, hit), () => {
+    .map((session): [Session, Hit | undefined] => [session, hitOf(session, $("picker-search").value)])
+    .map(([session, hit]): Wanted => [shownOf(session, hit), () => {
       const key = keyOf(session);
       const title = el("div", { className: "title", textContent: session.title, title: session.title });
       const when = el("div", { className: "when", textContent: ago(session.updated) });
@@ -1005,21 +1097,21 @@ $("picker").addEventListener("pointerdown", (event) => event.target === $("picke
 
 $("picker").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const sessions = [...state.picked].map(sessionByKey).filter(Boolean).map(refOf);
+  const sessions = [...state.picked].map((key) => sessionByKey(key)).filter((session) => session !== undefined).map(refOf);
   if (await run("assign", { domain: state.focus, sessions })) closePicker();
 });
 
 // Naming a new domain
 
 /** Adds one domain, or a folder's tree of domains when the text is a folder's path. */
-async function addDomain(text, where) {
+async function addDomain(text: string, where: object) {
   if (!text.startsWith("/") && !text.startsWith("~")) return run("add_domain", { name: text, ...where });
   if (await run("import", { folder: text, ...where })) fit();
 }
 
-let whenNamed = null; // What the name box does with the name it is given.
+let whenNamed: ((name: string) => unknown) | null = null; // What the name box does with the name it is given.
 
-function openNamer(x, y, onName) {
+function openNamer(x: number, y: number, onName: (name: string) => unknown) {
   whenNamed = onName;
   $("namer").style.left = `${Math.min(x, innerWidth - 312)}px`;
   $("namer").style.top = `${Math.min(y, innerHeight - 48)}px`;
@@ -1038,21 +1130,23 @@ $("namer").addEventListener("submit", (event) => {
   const [name, onName] = [$("namer-input").value.trim(), whenNamed];
   if (!name) return toast("Enter a name for the domain.");
   closeNamer();
-  onName(name);
+  onName!(name);
 });
 $("namer-input").addEventListener("blur", closeNamer);
 
 // The map: pan, zoom, move, focus and link
 
-let drag = null;
+/** A press on the map: a pan, or with a domain under it, moving the domain or drawing a link from it. */
+type Drag = ({ kind: "pan" } | { kind: "move" | "link"; domain: Domain; origin: { x: number; y: number } }) & { from: number[]; x: number; y: number; moved: boolean };
+let drag: Drag | null = null;
 
 $("map").addEventListener("pointerdown", (event) => {
   if (event.button !== 0) return;
   map.hold();
   const [x, y] = [event.clientX, event.clientY];
   const domain = domainById(map.domainAt(x, y));
-  const kind = !domain ? "pan" : event.shiftKey ? "link" : "move";
-  drag = { kind, domain, origin: domain && { x: domain.x, y: domain.y }, from: [x, y], x, y, moved: false };
+  const press = { from: [x, y], x, y, moved: false };
+  drag = domain ? { ...press, kind: event.shiftKey ? "link" : "move", domain, origin: { x: domain.x, y: domain.y } } : { ...press, kind: "pan" };
   $("map").setPointerCapture(event.pointerId);
 });
 
@@ -1085,7 +1179,7 @@ $("map").addEventListener("pointerup", async (event) => {
   if (!done) return;
   $("map").classList.remove("dragging");
   map.mark({ rubber: null, drop: null });
-  if (!done.moved) return focus(done.domain?.id ?? null);
+  if (!done.moved) return focus(done.kind === "pan" ? null : done.domain.id);
   if (done.kind === "pan") {
     map.release();
   } else if (done.kind === "move") {
@@ -1135,20 +1229,20 @@ async function arrangeMap() {
 }
 
 /** Shows every domain in its new place, and lets each drift there from where it was. */
-function glide(from) {
+function glide(from: number[][]) {
   fit();
   if (map.still) return;
   const domains = state.snapshot.domains;
-  const start = new Map(from.map(([id, x, y]) => [id, [x, y]]));
-  const end = new Map(domains.map(({ id, x, y }) => [id, [x, y]]));
+  const start = new Map(from.map(([id, x, y]): [DomainId, number[]] => [id, [x, y]]));
+  const end = new Map(domains.map(({ id, x, y }): [DomainId, number[]] => [id, [x, y]]));
   const began = performance.now();
-  const step = (now) => {
+  const step = (now: number) => {
     // A newer snapshot has taken over the drawing.
     if (state.snapshot.domains !== domains) return;
     const t = Math.min(1, (now - began) / 550);
     const eased = 1 - (1 - t) ** 3;
     for (const domain of domains) {
-      const [[x0, y0], [x1, y1]] = [start.get(domain.id) ?? end.get(domain.id), end.get(domain.id)];
+      const [[x0, y0], [x1, y1]] = [start.get(domain.id) ?? end.get(domain.id)!, end.get(domain.id)!];
       [domain.x, domain.y] = [x0 + (x1 - x0) * eased, y0 + (y1 - y0) * eased];
     }
     map.redraw();
@@ -1163,27 +1257,27 @@ $("fit-map").addEventListener("click", () => fit());
 // Carrying a session or a pane: onto a domain to assign it, or into the
 // terminal, where the spot it is dropped on says where it opens
 
-let carry = null;
+let carry: { what: Carried; x: number; y: number; moved: boolean; drop: Drop | null } | null = null;
 let carried = 0; // When the last carry ended, so the click that ends it opens nothing.
 const EDGE = 0.28; // The share of a pane, from each edge, where a drop splits it.
 
 /** Lets `node` be carried. `what` says what it carries: `{ session }`, `{ pane }`, and `assignOnly` for a domain's own list. */
-function carriable(node, what) {
+function carriable(node: HTMLElement, what: () => Carried) {
   node.addEventListener("pointerdown", (event) => {
     // The empty part of a header along the top drags the window instead. As
     // in Tauri, only the element pressed itself counts, not those around it.
-    if (event.button !== 0 || event.target.closest("button, input") || event.target.hasAttribute("data-tauri-drag-region")) return;
+    if (event.button !== 0 || targetOf(event).closest("button, input") || targetOf(event).hasAttribute("data-tauri-drag-region")) return;
     carry = { what: what(), x: event.clientX, y: event.clientY, moved: false, drop: null };
   });
 }
 
-const inside = (box, x, y) => x >= box.left && x < box.right && y >= box.top && y < box.bottom;
+const inside = (box: Rect, x: number, y: number) => x >= box.left && x < box.right && y >= box.top && y < box.bottom;
 
 /** Where a carry would land at a screen point, or null where it cannot. */
-function dropAt(x, y) {
-  const { pane, session, assignOnly } = carry.what;
+function dropAt(x: number, y: number): Drop | null {
+  const { pane, session, assignOnly } = carry!.what;
   // A domain in the list takes a session in either view.
-  const row = session && document.elementFromPoint(x, y)?.closest("#tree .node.domain");
+  const row = session && document.elementFromPoint(x, y)?.closest<HTMLElement>("#tree .node.domain");
   if (row) return { domain: Number(row.dataset.domain), row };
   // The monitor takes nothing dropped on it.
   if (state.view === "monitor") return null;
@@ -1202,7 +1296,7 @@ function dropAt(x, y) {
   const [across, down] = [(x - rect.left) / rect.width, (y - rect.top) / rect.height];
   const nearest = Object.entries({ left: across, right: 1 - across, top: down, bottom: 1 - down }).sort((p, q) => p[1] - q[1])[0];
   if (nearest[1] > EDGE) return { target, how: "replace", rect };
-  const side = nearest[0];
+  const side = nearest[0] as "left" | "right" | "top" | "bottom";
   const how = side === "left" || side === "right" ? "row" : "column";
   const before = side === "left" || side === "top";
   const half = {
@@ -1215,7 +1309,7 @@ function dropAt(x, y) {
 }
 
 /** Outlines where a carry would land. */
-function outline(drop) {
+function outline(drop: Drop | null) {
   const box = $("drop");
   const appearing = box.hidden;
   box.hidden = !drop?.rect;
@@ -1235,7 +1329,7 @@ document.addEventListener("pointermove", (event) => {
     if (Math.hypot(event.clientX - carry.x, event.clientY - carry.y) < 5) return;
     carry.moved = true;
     const { pane, session } = carry.what;
-    $("ghost").textContent = pane ? paneName(pane) : session.title;
+    $("ghost").textContent = pane ? paneName(pane) : session!.title;
     $("ghost").hidden = false;
     document.body.classList.add("carrying");
   }
@@ -1255,28 +1349,26 @@ document.addEventListener("pointerup", () => {
   outline(null);
   const { drop, what } = done;
   if (!drop) return;
-  if (drop.domain !== undefined) return run("assign", { domain: drop.domain, sessions: [refOf(what.session)] });
-  const spot = drop.target ? { how: drop.how, before: drop.before, target: drop.target } : "replace";
-  const pane = what.pane ?? panes.find((item) => item.key === keyOf(what.session));
+  if (drop.domain !== undefined) return run("assign", { domain: drop.domain, sessions: [refOf(what.session!)] });
+  const spot: Spot = drop.target ? { how: drop.how, before: drop.before, target: drop.target } : "replace";
+  const pane = what.pane ?? panes.find((item) => item.key === keyOf(what.session!));
   if (pane) showPane(pane, spot);
-  else openSession(what.session, spot);
+  else openSession(what.session!, spot);
 });
 
 // Terminals: each runs the agent's own interface for one session, or a shell
 
-export const panes = []; // Every open pane, in the order opened.
-const shown = []; // The panes on screen, in reading order. Kept to match the layout.
-let active = null; // The pane that last had the keyboard.
-// How the panes on screen tile: `{ pane }`, or `{ dir, items, sizes }` with
-// `dir` "row" for side by side or "column" for one above another.
-let layout = null;
+export const panes: Pane[] = []; // Every open pane, in the order opened.
+const shown: Pane[] = []; // The panes on screen, in reading order. Kept to match the layout.
+let active: Pane | null = null; // The pane that last had the keyboard.
+let layout: Tile | null = null; // How the panes on screen tile.
 let built = ""; // The layout now on the page, as text, so an unchanged one is not built again.
 let serials = 0; // Each pane's own number, which names it in that text.
 
-const leaves = (node) => (!node ? [] : node.pane ? [node.pane] : node.items.flatMap(leaves));
+const leaves = (node: Tile | null): Pane[] => (!node ? [] : node.pane ? [node.pane] : node.items.flatMap(leaves));
 
 /** The leaf holding `pane`, with the split it sits in and its place there. */
-function leafOf(pane, node = layout, parent = null, index = 0) {
+function leafOf(pane: Pane | null, node: Tile | null = layout, parent: Split | null = null, index = 0): { leaf: Leaf; parent: Split | null; index: number } | null {
   if (!node) return null;
   if (node.pane) return node.pane === pane ? { leaf: node, parent, index } : null;
   for (const [at, item] of node.items.entries()) {
@@ -1290,7 +1382,7 @@ function leafOf(pane, node = layout, parent = null, index = 0) {
  * Puts `pane` on screen: in place of `target`, by default the active pane, or
  * beside it ("row") or below it ("column"), or `before` it, to the left or above.
  */
-function place(pane, how = "replace", before = false, target = active) {
+function place(pane: Pane, how: Direction | "replace" = "replace", before = false, target: Pane | null = active) {
   if (leafOf(pane)) return;
   const spot = leafOf(target) ?? (layout && leafOf(leaves(layout)[0]));
   if (!spot) {
@@ -1307,13 +1399,13 @@ function place(pane, how = "replace", before = false, target = active) {
   } else {
     // The leaf becomes a split of its own pane and the new one.
     const old = { pane: leaf.pane };
-    delete leaf.pane;
+    delete (leaf as Tile).pane;
     Object.assign(leaf, { dir: how, items: before ? [{ pane }, old] : [old, { pane }], sizes: [1, 1] });
   }
 }
 
 /** Takes `pane` off screen. A split left with one part becomes that part. */
-function unplace(pane) {
+function unplace(pane: Pane) {
   const found = leafOf(pane);
   if (!found) return;
   const { parent, index } = found;
@@ -1325,13 +1417,13 @@ function unplace(pane) {
   parent.sizes.splice(index, 1);
   if (parent.items.length === 1) {
     const [only] = parent.items;
-    for (const name of Object.keys(parent)) delete parent[name];
+    for (const name of Object.keys(parent)) delete (parent as Record<string, unknown>)[name];
     Object.assign(parent, only);
   }
 }
 
 /** Builds the page for a part of the layout. */
-function build(node) {
+function build(node: Tile): HTMLElement {
   if (node.pane) return node.pane.node;
   const box = el("div", { className: `split ${node.dir}` });
   node.items.forEach((item, at) => {
@@ -1344,19 +1436,19 @@ function build(node) {
 }
 
 /** The edge between two parts of a split, which drags to share the room between them. */
-function divider(node, at) {
+function divider(node: Split, at: number) {
   const handle = el("div", { className: "divider", title: "Drag to resize" });
   handle.setAttribute("role", "separator");
-  const share = (fraction) => {
+  const beside = () => [handle.previousElementSibling, handle.nextElementSibling] as HTMLElement[];
+  const share = (fraction: number) => {
     const total = node.sizes[at] + node.sizes[at + 1];
     node.sizes[at] = total * fraction;
     node.sizes[at + 1] = total * (1 - fraction);
-    handle.previousElementSibling.style.flex = `${node.sizes[at]} 1 0`;
-    handle.nextElementSibling.style.flex = `${node.sizes[at + 1]} 1 0`;
+    beside().forEach((part, side) => (part.style.flex = `${node.sizes[at + side]} 1 0`));
     rememberSoon();
   };
   dragging(handle, (event) => {
-    const [before, after] = [handle.previousElementSibling, handle.nextElementSibling].map((part) => part.getBoundingClientRect());
+    const [before, after] = beside().map((part) => part.getBoundingClientRect());
     const row = node.dir === "row";
     const [start, end] = row ? [before.left, after.right] : [before.top, after.bottom];
     const fraction = ((row ? event.clientX : event.clientY) - start) / (end - start);
@@ -1367,7 +1459,7 @@ function divider(node, at) {
 }
 
 /** The layout as text naming each pane, which says whether the page must be built again. */
-const shape = (node) => (!node ? "" : node.pane ? `${node.pane.serial}` : `${node.dir}(${node.items.map(shape).join(",")})`);
+const shape = (node: Tile | null): string => (!node ? "" : node.pane ? `${node.pane.serial}` : `${node.dir}(${node.items.map(shape).join(",")})`);
 
 /** Puts the terminals on screen as the layout tiles them, and keeps the rest running out of sight. */
 function arrange() {
@@ -1420,13 +1512,14 @@ function arrange() {
  * leaving it out when that is null. A split left with one part becomes that
  * part. `leaf` answers undefined for a split, which is then copied part by part.
  */
-function retile(node, leaf) {
+function retile<Old, New>(node: Tiling<Old> | null | undefined, leaf: (node: Tiling<Old>) => New | null | undefined): Tiling<New> | null {
   if (node === null || node === undefined) return null;
   const own = leaf(node);
   if (own !== undefined) return own;
-  const parts = node.items.map((item, at) => [retile(item, leaf), node.sizes[at]]).filter(([item]) => item !== null);
+  const split = node as Exclude<Tiling<Old>, Old>;
+  const parts = split.items.map((item, at) => [retile(item, leaf), split.sizes[at]] as const).filter((part): part is [Tiling<New>, number] => part[0] !== null);
   if (parts.length < 2) return parts[0]?.[0] ?? null;
-  return { dir: node.dir, items: parts.map(([item]) => item), sizes: parts.map(([, size]) => size) };
+  return { dir: split.dir, items: parts.map(([item]) => item), sizes: parts.map(([, size]) => size) };
 }
 
 let reopened = false; // Until the last run's panes are open again, the panes now open say nothing about them.
@@ -1440,8 +1533,8 @@ function remember() {
     const session = sessionByKey(pane.key);
     return session ? { kind: "session", session: refOf(session) } : { kind: "shell", folder: pane.folder, name: pane.name ?? null };
   });
-  const save = (pane) => (kept.includes(pane) ? kept.indexOf(pane) : null);
-  const panesNow = { open, layout: retile(layout, (node) => node.pane && save(node.pane)) };
+  const save = (pane: Pane) => (kept.includes(pane) ? kept.indexOf(pane) : null);
+  const panesNow = { open, layout: retile<Leaf, number>(layout, (node: Tile) => node.pane && save(node.pane)) };
   const text = JSON.stringify(panesNow);
   if (text === remembered) return;
   remembered = text;
@@ -1449,9 +1542,11 @@ function remember() {
 }
 
 /** Remembers once a drag has settled, and not on every step of it. */
+let remembering = 0; // The remembering that waits for a drag to settle.
+
 function rememberSoon() {
-  clearTimeout(rememberSoon.timer);
-  rememberSoon.timer = setTimeout(remember, 300);
+  clearTimeout(remembering);
+  remembering = setTimeout(remember, 300);
 }
 
 /** Opens the panes that were open when Deck last stopped, tiled as they were, behind the map. */
@@ -1459,19 +1554,22 @@ async function reopen() {
   const { open, layout: saved } = state.snapshot.panes;
   remembered = JSON.stringify(state.snapshot.panes);
   const opened = open.map((item) => {
-    const session = item.kind === "session" ? sessionByKey(keyOf(item.session)) : null;
-    if (item.kind === "session" && !session) return null;
-    const pane = addPane(session ? session.title : (item.name ?? "Shell"), session ? session.folder : item.folder, session ? keyOf(session) : null);
-    Object.assign(pane, { shell: !session, name: session ? undefined : (item.name ?? undefined) });
-    return { pane, command: session ? "open" : "shell", args: session ? { session: refOf(session) } : { folder: item.folder } };
+    if (item.kind === "shell") {
+      const pane = Object.assign(addPane(item.name ?? "Shell", item.folder, null), { shell: true, name: item.name ?? undefined });
+      return { pane, command: "shell", args: { folder: item.folder } };
+    }
+    const session = sessionByKey(keyOf(item.session));
+    if (!session) return null;
+    const pane = addPane(session.title, session.folder, keyOf(session));
+    return { pane, command: "open", args: { session: refOf(session) } };
   });
   // Turns the saved layout back into panes, leaving out any that could not open.
-  const restore = (node) => (typeof node === "number" && opened[node] ? { pane: opened[node].pane } : null);
+  const restore = (node: number) => (opened[node] ? { pane: opened[node].pane } : null);
   layout = retile(saved, (node) => (typeof node === "number" ? restore(node) : undefined));
   active = leaves(layout)[0] ?? null;
   reopened = true;
   arrange();
-  for (const { pane, command, args } of opened.filter(Boolean)) {
+  for (const { pane, command, args } of opened.filter((item) => item !== null)) {
     launch(pane, command, args).then((reply) => reply && follow(pane));
   }
 }
@@ -1489,8 +1587,8 @@ export function screenText(at = 0) {
  * "row" or "column" beside or below the active pane, or `{ how, before,
  * target }`, which moves a pane already on screen.
  */
-function showPane(pane, spot = "replace") {
-  const { how, before = false, target = active } = typeof spot === "string" ? { how: spot } : spot;
+function showPane(pane: Pane, spot: Spot = "replace") {
+  const { how, before = false, target = active }: Exclude<Spot, string> = typeof spot === "string" ? { how: spot } : spot;
   if (typeof spot !== "string" && target !== pane) unplace(pane);
   place(pane, how, before, target);
   active = pane;
@@ -1498,7 +1596,7 @@ function showPane(pane, spot = "replace") {
   tick();
 }
 
-async function openSession(session, spot = "replace") {
+async function openSession(session: Session, spot: Spot = "replace") {
   const open = panes.find((pane) => pane.key === keyOf(session));
   if (open) return showPane(open, spot);
   const pane = addPane(session.title, session.folder, keyOf(session));
@@ -1506,35 +1604,83 @@ async function openSession(session, spot = "replace") {
   if (await launch(pane, "open", { session: refOf(session) })) follow(pane);
 }
 
-/** Splits `from`, or the active pane, with a shell in its folder: to the right ("row") or below ("column"). */
-function split(dir, from = active) {
-  if (from && shown.includes(from)) active = from;
-  openShell(from?.folder, dir);
+/** Makes `pane` the one the keys go to, marked as such while more than one is on screen. */
+function activate(pane: Pane) {
+  active = pane;
+  for (const other of panes) other.node.classList.toggle("active", other === pane && shown.length > 1);
 }
 
-/** Opens the user's own shell in a pane: in `folder`, or where the active pane or the last session ran. */
-async function openShell(folder, how = "replace") {
+/**
+ * Gives the keys to the pane on screen `by` places after the active one, or
+ * nearest it toward `by`, "left", "right", "up" or "down": of the panes on
+ * that side and level with it, the closest, then the one sharing the most
+ * edge. Out of the terminal, the terminal comes into view first.
+ */
+function goToPane(by: number | "left" | "right" | "up" | "down") {
+  if (state.view !== "shell") return show("shell");
+  if (!shown.length) return;
+  let to: Pane | null = null;
+  if (typeof by === "number") {
+    const at = shown.findIndex((pane) => pane === active);
+    to = at < 0 ? shown[0] : shown[(at + by + shown.length) % shown.length];
+  } else if (active && shown.includes(active)) {
+    const from = active.node.getBoundingClientRect();
+    const across = by === "left" || by === "right";
+    let best: { pane: Pane; gap: number; shared: number } | null = null;
+    for (const pane of shown) {
+      const box = pane.node.getBoundingClientRect();
+      const gap = { left: from.left - box.right, right: box.left - from.right, up: from.top - box.bottom, down: box.top - from.bottom }[by];
+      const shared = across
+        ? Math.min(from.bottom, box.bottom) - Math.max(from.top, box.top)
+        : Math.min(from.right, box.right) - Math.max(from.left, box.left);
+      if (pane === active || gap < -1 || shared < 1) continue;
+      if (!best || gap < best.gap - 1 || (gap <= best.gap + 1 && shared > best.shared)) best = { pane, gap, shared };
+    }
+    to = best?.pane ?? null;
+  }
+  if (!to) return;
+  activate(to);
+  to.term.focus();
+}
+
+/** Splits `from`, or the active pane, with a shell where it works now: to the right ("row") or below ("column"). */
+function split(dir: Direction, from: Pane | null = active) {
+  if (from && shown.includes(from)) active = from;
+  openShell(undefined, dir);
+}
+
+/**
+ * Opens the user's own shell in a pane, under `name` if given: in `folder`,
+ * or else where the active pane works now, as a new tab in Terminal starts
+ * where the last one is, or where the last session ran.
+ */
+async function openShell(folder?: string | null, how: Direction | "replace" = "replace", name?: string) {
+  const beside = folder ? null : active?.id ?? null;
   folder ??= active?.folder ?? state.snapshot.last_folder ?? "~";
-  const pane = addPane("Shell", folder, null);
-  pane.shell = true;
+  const pane = addPane(name ?? "Shell", folder, null);
+  Object.assign(pane, { shell: true, name });
   showPane(pane, how);
-  if (await launch(pane, "shell", { folder })) follow(pane);
+  const reply = await launch(pane, "shell", { folder, beside });
+  if (!reply) return;
+  pane.folder = reply.folder ?? folder;
+  pane.sub.textContent = pane.folder;
+  follow(pane);
 }
 
 /** Starts a new session with `agent` in a domain, under `name` if one is given, and opens it in a pane. */
-async function startSession(domain, folder, name, agent = "claude") {
+async function startSession(domain: DomainId, folder: string, name: string | null, agent: Agent = "claude") {
   const pane = addPane(name ?? "New session", folder, null, agent);
   showPane(pane);
   const reply = await launch(pane, "start", { domain, agent, folder, name });
   if (!reply) return;
-  pane.key = keyOf(reply.session);
+  pane.key = keyOf(reply.session!);
   follow(pane);
   await run("snapshot");
   arrange();
 }
 
 /** Asks the core to run a process in a pane. Resolves to the reply, or to null when refused. */
-async function launch(pane, command, args) {
+async function launch(pane: Pane, command: string, args: object) {
   try {
     const { rows, cols } = pane.term;
     const light = look.mode === "light";
@@ -1546,20 +1692,21 @@ async function launch(pane, command, args) {
     Object.assign(pane, { id: reply.pane, born: Date.now(), light });
     return reply;
   } catch (error) {
-    toast(error.message);
+    toast((error as Error).message);
     closePane(pane);
     return null;
   }
 }
 
-function addPane(name, folder, key, agent = key?.split("/")[0]) {
+function addPane(name: string, folder: string | null | undefined, key: string | null, agent = key?.split("/")[0] as Agent | undefined) {
   const mark = agentMark(agent);
-  mark.setAttribute("aria-label", AGENTS[agent] ?? "Shell");
+  mark.setAttribute("aria-label", AGENTS[agent!] ?? "Shell");
   const title = el("span", { className: "title", textContent: name, title: "Double-click to rename" });
   const sub = el("span", { className: "sub", textContent: folder ?? "" });
   const body = el("div", { className: "term" });
   const gap = el("span", { className: "gap" });
-  const pane = { serial: ++serials, id: null, key, agent, folder, title, gap, dots: [], ended: false, heard: Date.now(), sent: Promise.resolve(), wheel: 0 };
+  // Its parts are made one after another below, as each needs the pane to act on.
+  const pane = { serial: ++serials, id: null, key, agent, folder, title, gap, dots: [], ended: false, heard: Date.now(), sent: Promise.resolve(), wheel: 0 } as unknown as Pane;
   pane.status = new Status();
   pane.locate = button("", icon("locate"), "Show on the map", () => locate(pane));
   pane.again = button("", icon("again"), "Run again", () => restart(pane));
@@ -1568,7 +1715,8 @@ function addPane(name, folder, key, agent = key?.split("/")[0]) {
   right.dataset.action = "split_right";
   down.dataset.action = "split_down";
   pane.hide = button("", icon("hide"), "Hide, and keep running", () => hidePane(pane));
-  const close = button("close", icon("close"), "Stop and close", () => closePane(pane));
+  const close = button("close", icon("close"), "Stop and close", () => stopPane(pane));
+  pane.sub = sub;
   const head = el("header", {}, mark, title, sub, gap, pane.locate, pane.again, right, down, pane.hide, close);
   title.addEventListener("dblclick", () => rename(title, renamer(pane)));
   carriable(head, () => ({ pane, session: sessionByKey(pane.key) }));
@@ -1576,14 +1724,28 @@ function addPane(name, folder, key, agent = key?.split("/")[0]) {
   $("shell").append(pane.node);
 
   // A mouse wheel glides through the scrollback; a trackpad already moves it smoothly.
-  pane.term = new Terminal({ cursorBlink: true, scrollback: 5000, smoothScrollDuration: 120, ...look.terminal });
-  pane.fit = new FitAddon.FitAddon();
+  // Links a program marks, files among them, show as such; ⌘-click opens them, in `followLink`.
+  const linkHandler = { activate() {}, allowNonHttpProtocols: true };
+  // ⌥-drag selects text even while a program has the mouse, as in iTerm2.
+  // Finding text marks its matches with decorations, which xterm.js counts as proposed.
+  // A program that asks, as each agent does, is told of keys in full (the kitty
+  // keyboard protocol), so ⇧⏎ or ⌃⏎ reach it as themselves, as in iTerm2.
+  const options = { cursorBlink: true, scrollback: 5000, smoothScrollDuration: 120, macOptionClickForcesSelection: true, allowProposedApi: true, vtExtensions: { kittyKeyboard: true } };
+  pane.term = new Terminal({ ...options, linkHandler, ...look.terminal });
+  pane.fit = new FitAddon();
   pane.term.loadAddon(pane.fit);
+  pane.search = new SearchAddon();
+  pane.term.loadAddon(pane.search);
+  // Characters take the room agents count for them: two cells for an emoji,
+  // and no more for several signs that draw as one.
+  pane.term.loadAddon(new UnicodeGraphemesAddon());
   pane.term.open(body);
+  pane.find = findBar(pane);
+  body.append(pane.find.node);
   // Drawing on the graphics card keeps a busy terminal smooth. Without it, or
   // when the card takes the context back, the terminal draws as plain elements.
   try {
-    const drawer = new WebglAddon.WebglAddon();
+    const drawer = new WebglAddon();
     drawer.onContextLoss(() => drawer.dispose());
     pane.term.loadAddon(drawer);
   } catch {
@@ -1591,8 +1753,11 @@ function addPane(name, folder, key, agent = key?.split("/")[0]) {
   }
   const live = () => pane.id !== null && !pane.ended;
 
-  pane.term.attachCustomKeyEventHandler((event) => !shortcut(event));
+  pane.term.attachCustomKeyEventHandler((event) => !shortcut(event) && !macKey(pane, event) && !menuKey(pane, event));
   pane.term.attachCustomWheelEventHandler((event) => wheel(pane, event));
+  catchLateText(pane.term);
+  pane.term.registerLinkProvider({ provideLinks: (row, done) => textLinks(pane, row).then(done, () => done(undefined)) });
+  body.addEventListener("mousedown", (event) => followLink(pane, event), true);
   pane.term.onData((data) => live() && type(pane, data));
   // A program can ask to hear when Deck turns light or dark, as Neovim does
   // (mode 2031), and ask which it is now (996). It then reads the colours
@@ -1605,10 +1770,20 @@ function addPane(name, folder, key, agent = key?.split("/")[0]) {
     if (params.includes(2031)) pane.hears = false;
     return false;
   });
-  // A program first asks whether the mode is known (DECRQM), and turns it on only when it is.
+  // A program first asks whether the mode is known (DECRQM), and turns it on
+  // only when it is. Characters are measured whole (2027) always: set for good.
   pane.term.parser.registerCsiHandler({ prefix: "?", intermediates: "$", final: "p" }, (params) => {
-    if (params[0] !== 2031) return false;
-    if (live()) type(pane, `\x1b[?2031;${pane.hears ? 1 : 2}$y`);
+    const set = params[0] === 2031 ? (pane.hears ? 1 : 2) : params[0] === 2027 ? 3 : undefined;
+    if (set === undefined) return false;
+    if (live()) type(pane, `\x1b[?${params[0]};${set}$y`);
+    return true;
+  });
+  // A program asks which terminal this is (XTVERSION), and what it can do
+  // only of one that answers. Deck answers as itself, not as xterm.js: Claude
+  // Code treats the wheel of a terminal so named as xterm.js reports it, and
+  // a pane reports it line by line, as a native terminal does.
+  pane.term.parser.registerCsiHandler({ prefix: ">", final: "q" }, (params) => {
+    if (!params[0] && live()) type(pane, `\x1bP>|${terminalName}\x1b\\`);
     return true;
   });
   pane.term.parser.registerCsiHandler({ prefix: "?", final: "n" }, (params) => {
@@ -1622,7 +1797,7 @@ function addPane(name, folder, key, agent = key?.split("/")[0]) {
     if (body.trim() === "?") {
       if (live()) type(pane, KNOWN);
     } else if (pane.status.take(body)) {
-      pane.fresh = ["done", "error"].includes(pane.status.now?.state) && !seen(pane);
+      pane.fresh = ["done", "error"].includes(pane.status.now?.state ?? "") && !seen(pane);
       tick();
     }
     return true;
@@ -1641,18 +1816,14 @@ function addPane(name, folder, key, agent = key?.split("/")[0]) {
   });
   pane.watch = new ResizeObserver(() => state.view === "shell" && shown.includes(pane) && pane.fit.fit());
   pane.watch.observe(body);
-  pane.node.addEventListener("focusin", () => {
-    if (active === pane) return;
-    active = pane;
-    for (const other of panes) other.node.classList.toggle("active", other === pane && shown.length > 1);
-  });
+  pane.node.addEventListener("focusin", () => active !== pane && activate(pane));
   panes.push(pane);
   labelKeys();
   return pane;
 }
 
 /** Sends text to a pane's process as if typed. Keystrokes go one after another, so they arrive in the order typed. */
-function type(pane, data) {
+function type(pane: Pane, data: string) {
   pane.sent = pane.sent.then(() => paneCall("write", { pane: pane.id, data })).catch(() => {});
 }
 
@@ -1665,9 +1836,9 @@ function type(pane, data) {
  * keys on the alternate screen. The scrollback of a shell stays xterm.js's.
  * Returns whether xterm.js should handle the event after all.
  */
-function wheel(pane, event) {
+function wheel(pane: Pane, event: WheelEvent) {
   const { term } = pane;
-  const core = term._core; // Not public, but the version is pinned in `vendor/`.
+  const core = coreOf(term);
   const mouse = term.modes.mouseTrackingMode !== "none";
   const cell = core?._renderService?.dimensions?.css?.cell?.height;
   if ((!mouse && term.buffer.active.type === "normal") || event.shiftKey || !event.deltaY || !cell) return true;
@@ -1680,9 +1851,9 @@ function wheel(pane, event) {
   pane.wheel -= steps;
   const [up, count] = [steps < 0, Math.abs(steps)];
   if (mouse) {
-    const at = core._mouseService.getMouseReportCoords(event, core.screenElement);
+    const at = core._mouseCoordsService.getMouseReportCoords(event, core.screenElement);
     for (let step = 0; at && step < count; step += 1) {
-      core.coreMouseService.triggerMouseEvent({ ...at, button: 4, action: up ? 0 : 1, ctrl: event.ctrlKey, alt: event.altKey, shift: false });
+      core._mouseService._triggerMouseEvent({ ...at, button: 4, action: up ? 0 : 1, ctrl: event.ctrlKey, alt: event.altKey, shift: false });
     }
   } else if (count) {
     term.input(`\x1b${term.modes.applicationCursorKeysMode ? "O" : "["}${up ? "A" : "B"}`.repeat(count));
@@ -1690,13 +1861,304 @@ function wheel(pane, event) {
   return false;
 }
 
+/**
+ * Sends what an input method types late. Under one, as when Chinese is typed,
+ * xterm.js reads the text a key added once a timer fires: the character of a
+ * key that composes nothing, such as a digit or +, and the words a composition
+ * committed with the sign that ended them, such as ？. WebKit hands that text
+ * over apart from the key, so it can land after the timer and before the key
+ * is let go, when xterm.js does not take the input event's text either, and
+ * the character was lost. A character typed with ⇧, which WebKit hands over
+ * before its key, xterm.js sends itself since 6.1.
+ */
+function catchLateText(term: Terminal) {
+  const core = coreOf(term);
+  const helper = core?._compositionHelper;
+  if (!helper?._handleAnyTextareaChanges || !helper._finalizeComposition) return;
+  const area = term.textarea!;
+  let read: string | null = null; // What xterm.js has read of the text a key added, while that key is down.
+  for (const name of ["_handleAnyTextareaChanges", "_finalizeComposition"] as const) {
+    const own = helper[name];
+    helper[name] = function (this: CompositionHelper, ...args: unknown[]) {
+      own.apply(this, args);
+      // Queued after xterm.js's own timer, so it sees what that one read.
+      setTimeout(() => !this._isComposing && (read = area.value));
+    };
+  }
+  area.addEventListener("keydown", () => (read = null), true);
+  area.addEventListener("input", () => {
+    const before = read;
+    read = null;
+    // Once the key is up, xterm.js sends the input event's text itself.
+    if (before === null || helper._isComposing || !core._keyDownSeen) return;
+    // Read as xterm.js reads a change: text added, a character deleted, or text replaced.
+    const now = area.value;
+    let typed = now.replace(before, "");
+    if (now.length < before.length) typed = "\x7f";
+    else if (now.length === before.length) typed = now === before ? "" : now;
+    if (!typed) return;
+    helper._dataAlreadySent = typed;
+    core.coreService.triggerDataEvent(typed, true);
+  });
+}
+
+// Finding text in a pane
+
+/**
+ * The bar ⌘F opens over a pane, as in Terminal and iTerm2. It finds as you
+ * type, ignoring case unless the text has a capital; ⏎ and ⌘G go to the next
+ * match, with ⇧ to the one before, and ⎋ closes it.
+ */
+function findBar(pane: Pane) {
+  const input = el("input", { type: "text", placeholder: "Find", spellcheck: false, autocomplete: "off" });
+  input.setAttribute("aria-label", "Find in the pane");
+  const count = el("span", { className: "count" });
+  const node = el(
+    "div",
+    { className: "find", hidden: true },
+    input,
+    count,
+    button("", icon("previous"), "Previous match (⇧⏎)", () => seekIn(pane, -1)),
+    button("", icon("fold"), "Next match (⏎)", () => seekIn(pane, 1)),
+    button("", icon("close"), "Close (⎋)", () => closeFind(pane)),
+  );
+  // While an input method composes, its keys and text are its own until it is done.
+  input.addEventListener("input", (event) => !event.isComposing && seekIn(pane, 1, true));
+  input.addEventListener("compositionend", () => seekIn(pane, 1, true));
+  input.addEventListener("keydown", (event) => {
+    const again = event.key === "Enter" || (event.code === "KeyG" && (mac ? event.metaKey : event.ctrlKey));
+    if (event.isComposing || (event.key !== "Escape" && !again)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (again) seekIn(pane, event.shiftKey ? -1 : 1);
+    else closeFind(pane);
+  });
+  pane.search.onDidChangeResults(({ resultIndex, resultCount }) => {
+    count.textContent = !input.value ? "" : resultCount ? `${resultIndex + 1}/${resultCount}` : "No results";
+  });
+  return { node, input, count };
+}
+
+function openFind(pane: Pane) {
+  pane.find.node.hidden = false;
+  pane.find.input.focus();
+  pane.find.input.select();
+  if (pane.find.input.value) seekIn(pane, 1, true);
+}
+
+function closeFind(pane: Pane) {
+  pane.find.node.hidden = true;
+  pane.search.clearDecorations();
+  pane.term.focus();
+}
+
+/** Goes to the next match, `by` 1, or the one before, -1. As one types, the match under way grows instead. */
+function seekIn(pane: Pane, by: number, incremental = false) {
+  const { input, node, count } = pane.find;
+  const text = input.value;
+  node.classList.remove("missing");
+  if (!text) {
+    pane.search.clearDecorations();
+    count.textContent = "";
+    return;
+  }
+  const decorations = findColours();
+  // The add-on keeps the marks it drew for the same text, in the colours of the last look.
+  if (JSON.stringify(decorations) !== pane.find.colours) pane.search.clearDecorations();
+  pane.find.colours = JSON.stringify(decorations);
+  const options = { caseSensitive: /\p{Lu}/u.test(text), incremental, decorations };
+  const found = by < 0 ? pane.search.findPrevious(text, options) : pane.search.findNext(text, options);
+  node.classList.toggle("missing", !found);
+}
+
+/**
+ * Colours for the matches: the theme's accent mixed into the terminal's
+ * ground, faint for every match and stronger for the current one, so the
+ * text stays readable. xterm.js takes only solid colours here.
+ */
+function findColours() {
+  const ground = look.terminal?.theme?.background;
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+  const solid = (colour?: string) => /^#[0-9a-f]{6}$/i.test(colour ?? "");
+  const [from, to] = solid(ground) && solid(accent) ? [ground!, accent] : ["#000000", "#808080"];
+  const channels = (colour: string) => [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16));
+  const [base, tint] = [channels(from), channels(to)];
+  const mix = (share: number) => `#${base.map((value, at) => Math.round(value + (tint[at] - value) * share).toString(16).padStart(2, "0")).join("")}`;
+  return { matchBackground: mix(0.22), matchOverviewRuler: to, activeMatchBackground: mix(0.45), activeMatchBorder: to, activeMatchColorOverviewRuler: to };
+}
+
+// Links in a pane's text that no program marked: web addresses, and paths,
+// from the root, the home folder or here, with a slash, or a file's name with
+// its kind, then maybe a line and a column. A path is a link only where the
+// core finds a file or a folder.
+const WEB_LINK = /\b(?:https?:\/\/|mailto:)[^\s<>"'`]+/g;
+const PATH_LINK = /(?:~|\.{1,2})?\/[^\s<>"'`()[\]{}|]+|[\w@+-][\w.@+-]*\/[^\s<>"'`()[\]{}|]*|[\w@+-][\w.@+-]*\.[A-Za-z]\w{0,7}(?::\d+){0,2}/g;
+const KEPT = 5000; // Milliseconds a pane remembers whether a path names something.
+
+/** The links in the text around buffer row `row`, counted from 1, as xterm.js asks for them. */
+async function textLinks(pane: Pane, row: number): Promise<ILink[]> {
+  const { text, cells } = lineAround(pane.term.buffer.active, row - 1);
+  const trim = (match: RegExpExecArray) => {
+    const found = match[0].replace(/[.,;:!?'")\]}>]+$/, "");
+    return { text: found, start: match.index, end: match.index + found.length };
+  };
+  const web = [...text.matchAll(WEB_LINK)].map(trim);
+  const paths = [...text.matchAll(PATH_LINK)].map(trim).filter((path) => path.text && !web.some((link) => path.start < link.end && link.start < path.end));
+  const named = paths.length ? await located(pane, paths.map((path) => path.text)) : () => null;
+  return [...web, ...paths.filter((path) => named(path.text))]
+    .map(({ text, start, end }) => {
+      const [first, last] = [cells[start], cells[end - 1]];
+      const range = { start: { x: first.x, y: first.y }, end: { x: last.x + last.width - 1, y: last.y } };
+      return { text, range, activate() {}, decorations: { underline: true, pointerCursor: true } };
+    })
+    .filter(({ range }) => range.start.y <= row && row <= range.end.y);
+}
+
+/**
+ * The text of the line holding buffer row `row`, counted from 0, with the rows
+ * it wraps onto, and the cell each of its characters sits in, counted from 1.
+ * A wide character, as Chinese ones are, takes two cells.
+ */
+function lineAround(buffer: IBuffer, row: number) {
+  let [first, last] = [row, row];
+  while (first > 0 && buffer.getLine(first)?.isWrapped) first -= 1;
+  while (buffer.getLine(last + 1)?.isWrapped) last += 1;
+  let text = "";
+  const cells: { x: number; y: number; width: number }[] = [];
+  for (let y = first; y <= last; y += 1) {
+    const line = buffer.getLine(y);
+    for (let x = 0; line && x < line.length; x += 1) {
+      const cell = line.getCell(x);
+      if (!cell?.getWidth()) continue;
+      const chars = cell.getChars() || " ";
+      text += chars;
+      for (let unit = 0; unit < chars.length; unit += 1) cells.push({ x: x + 1, y: y + 1, width: cell.getWidth() });
+    }
+  }
+  return { text, cells };
+}
+
+/** Asks the core which of `texts` name a file or a folder, and answers by text. */
+async function located(pane: Pane, texts: string[]) {
+  const now = Date.now();
+  const known = (pane.located ??= new Map());
+  if (known.size > 1000) known.clear();
+  const asked = [...new Set(texts)].filter((text) => !(now - (known.get(text)?.at ?? 0) < KEPT));
+  if (asked.length && pane.id !== null) {
+    const { paths } = await paneCall("locate", { pane: pane.id, paths: asked });
+    asked.forEach((text, at) => known.set(text, { path: paths![at], at: now }));
+  }
+  return (text: string) => known.get(text)?.path;
+}
+
+/**
+ * Opens the link under the pointer on ⌘-click, Control-click elsewhere than
+ * macOS, before xterm.js passes the click to a program that asked for the mouse.
+ */
+function followLink(pane: Pane, event: MouseEvent) {
+  if (!(mac ? event.metaKey : event.ctrlKey) || event.button !== 0 || pane.id === null) return;
+  const core = coreOf(pane.term);
+  const link = core.linkifier?.currentLink?.link;
+  const at = core._mouseCoordsService?.getCoords(event, core.screenElement, pane.term.cols, pane.term.rows);
+  if (!link || !at) return;
+  // Measured as xterm.js measures whether the pointer is on a link.
+  const place = ({ x, y }: { x: number; y: number }) => y * pane.term.cols + x;
+  const pointer = place({ x: at[0], y: at[1] + pane.term.buffer.active.viewportY });
+  if (pointer < place(link.range.start) || pointer > place(link.range.end)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  paneCall("follow", { pane: pane.id, link: link.text }).catch((error) => toast(error.message));
+}
+
+const SPECIAL = /[\s!"#$&'()*;<=>?[\\\]^`{|}~]/g; // What a shell reads as more than itself.
+
+/**
+ * Pastes the paths of files dropped at `x`, `y` on a pane, as Terminal does:
+ * a shell's special characters escaped, and a space after them. A paste of a
+ * picture's path is how Claude Code takes a dropped picture. True when a pane
+ * took them.
+ */
+export function dropFiles(paths: string[], x: number, y: number) {
+  const pane = panes.find((item) => item.id !== null && item.node.contains(document.elementFromPoint(x, y)));
+  if (!pane || !paths.length) return false;
+  activate(pane);
+  pane.term.focus();
+  pane.term.paste(`${paths.map((path) => path.replace(SPECIAL, "\\$&")).join(" ")} `);
+  return true;
+}
+
+// The window takes files dropped on it from Finder, and says where, in the
+// screen's pixels, which the page's zoom scales as well.
+tauri?.webview.getCurrentWebview().onDragDropEvent(({ payload }) => {
+  if (payload.type === "drop") dropFiles(payload.paths, payload.position.x / devicePixelRatio, payload.position.y / devicePixelRatio);
+});
+
+// What a Mac terminal sends for keys that edit text as they do elsewhere on
+// macOS, as Ghostty and Terminal do: ⌘← and ⌘→ go to the line's ends, ⌥← and
+// ⌥→ a word along, ⌘⌫, ⌘⌦ and ⌥⌦ delete to the line's start, its end and the
+// word's end. ⇧⏎ sends ^J, which a shell runs as Return and an agent takes as
+// a line break in its prompt, as in iTerm2.
+const MAC_KEYS: Record<string, string> = {
+  "meta+ArrowLeft": "\x01",
+  "meta+ArrowRight": "\x05",
+  "meta+Backspace": "\x15",
+  "meta+Delete": "\x0b",
+  "alt+ArrowLeft": "\x1bb",
+  "alt+ArrowRight": "\x1bf",
+  "alt+Delete": "\x1bd",
+  "shift+Enter": "\n",
+};
+
+// A program told of keys in full hears ⇧⏎ from xterm.js as itself. ⌥⏎ it
+// would not: xterm.js keeps ⌥ on a Mac for the characters it composes.
+const FULL_KEYS: Record<string, string | undefined> = { "shift+Enter": undefined, "alt+Enter": "\x1b[13;3u" };
+
+/** Whether the pane's program asked to be told of keys in full. */
+const fullKeys = (pane: Pane) => Boolean(coreOf(pane.term).coreService.kittyKeyboard?.flags);
+
+/** The keys that change what another means, in the order a key is written with them. */
+const HELD = ["meta", "alt", "shift", "ctrl"] as const;
+
+/** Types what a Mac terminal sends for `event`, if it is one of those keys. True when it was. */
+function macKey(pane: Pane, event: KeyboardEvent) {
+  if (event.type !== "keydown") return false;
+  const held = HELD.filter((name) => event[`${name}Key`]);
+  const key = held.length === 1 ? `${held[0]}+${event.key}` : "";
+  const text = key in FULL_KEYS && fullKeys(pane) ? FULL_KEYS[key] : MAC_KEYS[key];
+  if (text === undefined || (!mac && held[0] !== "shift")) return false;
+  event.preventDefault();
+  pane.term.input(text);
+  return true;
+}
+
+/**
+ * Whether a key is the Mac's own and not the program's: any with ⌘, as in
+ * Terminal and iTerm2, where ⌘A selects all the pane holds. Told of keys in
+ * full, a program would otherwise take ⌘C or ⌘Q, and the menu never hear it.
+ */
+function menuKey(pane: Pane, event: KeyboardEvent) {
+  if (!mac || !event.metaKey) return false;
+  if (event.type === "keydown" && pressedKey(event) === "meta+KeyA") pane.term.selectAll();
+  return true;
+}
+
+/** The modifiers held and the key's code, as `meta+KeyA`. */
+const pressedKey = (event: KeyboardEvent) => [...HELD.filter((name) => event[`${name}Key`]), event.code].join("+");
+
+// What a pane calls itself when a program asks, with the version once the desktop app has said it.
+let terminalName = "NoemaDeck";
+tauri?.app
+  ?.getVersion()
+  .then((version) => (terminalName = `NoemaDeck ${version}`))
+  .catch(() => {});
+
 /** The report that says whether Deck is dark (1) or light (2). */
 const scheme = () => `\x1b[?997;${look.mode === "dark" ? 1 : 2}n`;
 
 /** Copies the pane's output to its terminal until the process ends or the pane closes. */
-async function follow(pane) {
+async function follow(pane: Pane) {
   while (panes.includes(pane)) {
-    let reply;
+    let reply: PaneReply;
     try {
       reply = await paneCall("read", { pane: pane.id });
     } catch {
@@ -1719,7 +2181,41 @@ async function follow(pane) {
   }
 }
 
-function closePane(pane) {
+const closed: Pick<Pane, "key" | "shell" | "folder" | "name">[] = []; // What the panes closed by hand ran, the last closed last, so they can open again.
+
+/** Stops and closes `pane` at the person's word, and remembers what it ran. */
+function stopPane(pane: Pane) {
+  if (sessionByKey(pane.key) || pane.shell) closed.push({ key: pane.key, shell: pane.shell, folder: pane.folder, name: pane.name });
+  if (closed.length > 20) closed.shift();
+  closePane(pane);
+}
+
+/** Opens the pane closed last again: its session, or a shell in its folder under its name. */
+function reopenClosed(): unknown {
+  const last = closed.pop();
+  if (!last) return;
+  if (last.shell) return openShell(last.folder, "replace", last.name);
+  const session = sessionByKey(last.key);
+  return session ? openSession(session) : reopenClosed();
+}
+
+/** Brings the open pane `by` places after the active one, in the order of the Open list. */
+function goToOpen(by: number) {
+  if (!panes.length) return;
+  const at = panes.findIndex((pane) => pane === active);
+  showPane(at < 0 ? panes[by > 0 ? 0 : panes.length - 1] : panes[(at + by + panes.length) % panes.length]);
+}
+
+/** Brings the next open session that waits for the person, else the next that finished out of sight. */
+function goToWaiting() {
+  const now = Date.now();
+  const of = (mood: string) => panes.filter((pane) => moodOf(pane, now) === mood);
+  const waiting = of("blocked").length ? of("blocked") : of("ready");
+  if (!waiting.length) return toast("No session needs you.");
+  showPane(waiting[(waiting.findIndex((pane) => pane === active) + 1) % waiting.length]);
+}
+
+function closePane(pane: Pane) {
   if (!panes.includes(pane)) return;
   if (pane.id !== null) {
     paneCall("close", { pane: pane.id })
@@ -1734,7 +2230,7 @@ function closePane(pane) {
 }
 
 /** Takes a pane off screen. Another open pane takes an empty screen, and the map takes over when none is left. */
-function hidePane(pane) {
+function hidePane(pane: Pane) {
   unplace(pane);
   if (!layout && panes.length) {
     const other = panes.find((item) => item !== pane);
@@ -1746,7 +2242,7 @@ function hidePane(pane) {
 }
 
 /** Runs a pane's session or shell again in a new pane that takes its place, on screen or off. */
-async function restart(pane) {
+async function restart(pane: Pane) {
   const session = sessionByKey(pane.key);
   if (!panes.includes(pane) || (!session && !pane.shell)) return;
   const fresh = Object.assign(addPane(paneName(pane), pane.folder, pane.key), { shell: pane.shell, name: pane.name });
@@ -1761,17 +2257,17 @@ async function restart(pane) {
 }
 
 /** Agents that take a light or dark theme when they start, and keep it. */
-const THEMED = new Set(["claude", "antigravity"]);
+const THEMED = new Set<Agent | undefined>(["claude", "antigravity"]);
 
 /** Whether a pane's agent still draws in the colours of the mode it started in, which Deck has since left. */
-const stale = (pane, mode = look.mode) =>
+const stale = (pane: Pane, mode = look.mode) =>
   THEMED.has(pane.agent) && pane.light !== undefined && pane.light !== (mode === "light") && !pane.hears && !pane.ended;
 
 /**
  * Whether such a pane can start again on its session. A session its agent
  * has not stored yet could not be found again.
  */
-const reopens = (pane, mode) =>
+const reopens = (pane: Pane, mode?: typeof look.mode) =>
   stale(pane, mode) && Boolean(sessionByKey(pane.key)) && !state.snapshot.waiting.some((session) => keyOf(session) === pane.key);
 
 /**
@@ -1780,21 +2276,21 @@ const reopens = (pane, mode) =>
  * so its text is shifted until it reads, as on a light ground. Its colours
  * are right again once it is reopened.
  */
-const dressOf = (pane) => (stale(pane) ? { ...look.terminal, minimumContrastRatio: 4.5 } : look.terminal);
+const dressOf = (pane: Pane) => (stale(pane) ? { ...look.terminal, minimumContrastRatio: 4.5 } : look.terminal);
 
 /**
  * Offers to reopen the agents that cannot follow Deck turning light or dark,
  * so they start again on their sessions in the new theme. A reply on its way
  * or a question waiting would be cut short, so the person chooses when.
  */
-function offerReopen(mode) {
+function offerReopen(mode: typeof look.mode) {
   const kept = panes.filter((pane) => reopens(pane, mode));
   if (!kept.length) return;
   const old = mode === "light" ? "dark" : "light";
   toast(`Open agents keep their ${old} colours`, { label: "Reopen", act: () => kept.forEach(restart) });
 }
 
-function locate(pane) {
+function locate(pane: Pane) {
   const domain = sessionByKey(pane.key)?.domains[0];
   show("map");
   if (domain !== undefined) focus(domain);
@@ -1803,24 +2299,41 @@ function locate(pane) {
 // Keys
 
 /** Draws the whole window larger or smaller, as Claude's desktop app does, and keeps the size. */
-function zoomTo(level) {
+function zoomTo(level: number) {
   state.zoom = level;
   keep("zoom", level);
   // The window's buttons keep their size, so the page makes them more room, or less.
-  document.body.style.setProperty("--zoom", level);
+  document.body.style.setProperty("--zoom", String(level));
   fitWidths();
-  return tauri.webview.getCurrentWebview().setZoom(level);
+  return tauri!.webview.getCurrentWebview().setZoom(level);
 }
 
-/** What each shortcut does. `keys.js` says which key each is on. */
-const SHORTCUTS = {
+/** What each shortcut does. `keys.ts` says which key each is on. */
+const SHORTCUTS: Record<string, () => unknown> = {
   map: () => show("map"),
   shell: () => show("shell"),
   monitor: () => show("monitor"),
   fit: () => fit(),
   list: () => showList(!state.listed),
+  new_session: () => openStarter($("new-session")),
+  next_open: () => goToOpen(1),
+  previous_open: () => goToOpen(-1),
+  needs_you: () => goToWaiting(),
+  new_shell: () => openShell(),
+  // A program on the alternate screen draws all of it, and keeps what it drew.
+  clear: () => active?.term.buffer.active.type === "normal" && active.term.clear(),
+  find: () => state.view === "shell" && active && openFind(active),
+  // A sheet in front closes first; out of the terminal there is no pane to close.
+  close_pane: () => closeFront() || (state.view === "shell" && active && stopPane(active)),
+  reopen_pane: () => reopenClosed(),
   split_right: () => split("row"),
   split_down: () => split("column"),
+  next_pane: () => goToPane(1),
+  previous_pane: () => goToPane(-1),
+  pane_left: () => goToPane("left"),
+  pane_right: () => goToPane("right"),
+  pane_up: () => goToPane("up"),
+  pane_down: () => goToPane("down"),
   // A browser zooms its own page, so there it keeps these keys.
   ...(tauri && {
     zoom_in: () => zoomTo(ZOOMS[Math.min(ZOOMS.indexOf(state.zoom) + 1, ZOOMS.length - 1)]),
@@ -1828,6 +2341,7 @@ const SHORTCUTS = {
     zoom_reset: () => zoomTo(1),
   }),
   settings: () => ($("settings").hidden ? openSettings() : closeSettings()),
+  shortcuts: () => openSettings("shortcuts"),
   search: () => {
     showList(true);
     $("list-search").focus();
@@ -1836,7 +2350,7 @@ const SHORTCUTS = {
 };
 
 /** What a key press asks of Deck, if anything. A terminal lets these keys through. */
-const shortcut = (event) => SHORTCUTS[actionFor(event)] ?? null;
+const shortcut = (event: KeyboardEvent) => SHORTCUTS[actionFor(event, Boolean(targetOf(event)?.closest?.(".pane"))) ?? ""] ?? null;
 
 document.addEventListener(
   "keydown",
@@ -1849,15 +2363,22 @@ document.addEventListener(
   true,
 );
 
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") return;
+/** Closes the sheet or popup in front, if one is open. True when one was. */
+function closeFront() {
   if (!$("settings").hidden) closeSettings();
   else if (!$("picker").hidden) closePicker();
   else if (!$("starter").hidden) closeStarter();
   else if (!$("namer").hidden) closeNamer();
+  else return false;
+  return true;
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || closeFront()) return;
   // Inside a terminal the key belongs to the agent.
-  else if (document.activeElement.closest(".pane")) return;
-  else if (document.activeElement !== document.body) document.activeElement.blur();
+  const on = document.activeElement as HTMLElement;
+  if (on.closest(".pane")) return;
+  if (on !== document.body) on.blur();
   else if (state.view === "map") focus(null);
 });
 
@@ -1881,10 +2402,14 @@ window.addEventListener("pagehide", () => {
 
 // Start
 
+// The self-test and the screenshot script, which run from outside the page,
+// reach it through this. Nothing of theirs loads until one of them asks.
+window.deckTest = () => import("./selftest");
+
 // The desktop window on macOS draws under its title bar, where the window's buttons sit.
 document.body.classList.toggle("overlaid", Boolean(tauri) && navigator.userAgent.includes("Mac"));
 // A new look repaints the map and restyles every terminal.
-let shownMode = null; // Light or dark, as the terminals were last told.
+let shownMode: typeof look.mode = null; // Light or dark, as the terminals were last told.
 watch(({ painter, mode }) => {
   map.paintWith(painter);
   for (const pane of panes) {
@@ -1932,13 +2457,12 @@ setWidth("list", Number(kept("list-width")));
 setWidth("panel", Number(kept("panel-width")));
 showList(kept("list") !== "hidden");
 try {
-  state.unfolded = new Set(JSON.parse(kept("tree")) ?? []);
-  state.folded = new Set(JSON.parse(kept("sections")) ?? []);
+  state.unfolded = new Set(JSON.parse(kept("tree") ?? "[]"));
+  state.folded = new Set(JSON.parse(kept("sections") ?? "[]"));
 } catch {
   // A list kept by an older run starts as it is.
 }
 labelKeys();
 show("map");
-await loadThemes();
 if ((await run("snapshot")) && map.fresh) fit();
 await reopen();

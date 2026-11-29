@@ -30,7 +30,11 @@ const BODY_LIMIT: usize = 1 << 20;
 /// Serves the interface in `ui` and answers its requests until stopped. Port 0
 /// takes any free port.
 pub fn run(deck: Deck, ui: &Path, port: u16) -> Result<()> {
-    ensure!(ui.join("index.html").is_file(), "No interface in {}", ui.display());
+    ensure!(
+        ui.join("index.html").is_file(),
+        "No interface in {}: build it with scripts/ui.sh",
+        ui.display()
+    );
     let listener =
         TcpListener::bind(("127.0.0.1", port)).with_context(|| format!("Listen on port {port}"))?;
     let port = listener.local_addr()?.port();
@@ -163,7 +167,7 @@ impl Server {
 
 /// Starts the self-test in a page that has loaded.
 const SELFTEST: &str = r#"<script type="module">
-addEventListener("load", () => import("./selftest.js").then((test) => test.run(false)));
+addEventListener("load", () => deckTest().then((test) => test.run(false)));
 </script>
 "#;
 

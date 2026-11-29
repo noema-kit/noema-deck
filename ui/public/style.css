@@ -759,7 +759,32 @@ body:not(.listed) .pane.corner header { padding-left: calc(var(--lights) + var(-
    first; the title shrinks only to keep the buttons in view. */
 .pane .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 calc(15px * var(--display-size)) var(--font-display); }
 .pane .sub { flex: 1000 1 0; min-width: 0; max-width: max-content; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
-.pane .term { flex: 1; min-height: 0; }
+.pane .term { position: relative; flex: 1; min-height: 0; }
+
+/* Finding text: a small bar over the pane's top right, as in Terminal. */
+.pane .find {
+  position: absolute;
+  top: 8px;
+  right: 18px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.14);
+  animation: settle 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.pane .find input { width: 180px; height: 28px; padding: 0; border: 0; background: none; color: var(--ink); font: 13px var(--font-ui); }
+.pane .find input:focus-visible { border: 0; }
+.pane .find.missing input { color: var(--danger); }
+.pane .find .count { min-width: 64px; margin-right: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.pane .find button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
+.pane .find button:hover { background: var(--raised); color: var(--ink); }
+.pane .find button svg { width: 16px; height: 16px; stroke-width: 1.4; }
 /* The room around the text is the terminal's own padding. A terminal is
    fitted to its pane's body less that padding, so on the body it would pass
    for room for text, and the last row and columns would be cut off. Whole

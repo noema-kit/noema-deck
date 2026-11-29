@@ -20,6 +20,10 @@ use noema_deck_core::{
     search::{Hit, Query},
     usage::{LimitsRequest, Plan, Report},
 };
+#[cfg(target_os = "macos")]
+use tauri::menu::{
+    AboutMetadata, HELP_SUBMENU_ID, Menu, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
+};
 use tauri::{AppHandle, State, webview::PageLoadEvent};
 
 // Each command runs on a thread kept for work that waits: a map request may
@@ -96,12 +100,25 @@ fn main() -> Result<()> {
     // `scripts/selftest.sh` sets this, along with fixtures for everything the
     // app reads.
     let selftest = env::var("NOEMA_DECK_SELFTEST").ok();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu);
+    builder
         .manage(Arc::new(deck))
         .on_page_load(move |webview, payload| {
             if let (Some(mode), PageLoadEvent::Finished) = (&selftest, payload.event()) {
                 let hold = mode == "hold";
-                let script = format!("import('./selftest.js').then((test) => test.run({hold}))");
+                // The window says a page has finished before the page's own
+                // script has run, so the self-test waits for the page to
+                // load. One that cannot start says why, and does not leave
+                // the window waiting.
+                let script = format!(
+                    "(async () => {{
+                        if (document.readyState !== 'complete') await new Promise((loaded) => addEventListener('load', loaded));
+                        return (await deckTest()).run({hold});
+                    }})().catch((error) => window.__TAURI__.core.invoke('selftest_done',
+                        {{ report: `The self-test did not start: ${{error}}`, failed: true }}))"
+                );
                 let _ = webview.eval(script);
             }
         })
@@ -117,4 +134,69 @@ fn main() -> Result<()> {
         ])
         .run(tauri::generate_context!())?;
     Ok(())
+}
+
+/// The menu bar on macOS: Tauri's own, less Close Window. Its ⌘W would close
+/// the only window, and with it every session, so the page takes ⌘W to close
+/// a pane instead; the window's own button still closes the window.
+#[cfg(target_os = "macos")]
+fn menu<R: tauri::Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let info = app.package_info();
+    let about = AboutMetadata {
+        name: Some(info.name.clone()),
+        version: Some(info.version.to_string()),
+        ..AboutMetadata::default()
+    };
+    let line = || PredefinedMenuItem::separator(app);
+    Menu::with_items(
+        app,
+        &[
+            &Submenu::with_items(
+                app,
+                info.name.clone(),
+                true,
+                &[
+                    &PredefinedMenuItem::about(app, None, Some(about))?,
+                    &line()?,
+                    &PredefinedMenuItem::services(app, None)?,
+                    &line()?,
+                    &PredefinedMenuItem::hide(app, None)?,
+                    &PredefinedMenuItem::hide_others(app, None)?,
+                    &line()?,
+                    &PredefinedMenuItem::quit(app, None)?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "Edit",
+                true,
+                &[
+                    &PredefinedMenuItem::undo(app, None)?,
+                    &PredefinedMenuItem::redo(app, None)?,
+                    &line()?,
+                    &PredefinedMenuItem::cut(app, None)?,
+                    &PredefinedMenuItem::copy(app, None)?,
+                    &PredefinedMenuItem::paste(app, None)?,
+                    &PredefinedMenuItem::select_all(app, None)?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "View",
+                true,
+                &[&PredefinedMenuItem::fullscreen(app, None)?],
+            )?,
+            &Submenu::with_id_and_items(
+                app,
+                WINDOW_SUBMENU_ID,
+                "Window",
+                true,
+                &[
+                    &PredefinedMenuItem::minimize(app, None)?,
+                    &PredefinedMenuItem::maximize(app, None)?,
+                ],
+            )?,
+            &Submenu::with_id_and_items(app, HELP_SUBMENU_ID, "Help", true, &[])?,
+        ],
+    )
 }

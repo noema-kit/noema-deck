@@ -1,57 +1,97 @@
 // Themes, and the person's choice of theme, mode and typefaces. A theme is a
 // folder under `themes/` with a manifest, a style sheet of tokens and a map
-// painter (see `docs/themes.md`). The core keeps the choice; this file puts it
-// on the page and tells whoever watches, such as the map and the terminals.
+// painter (see `docs/themes.md`). The build takes in every folder there: the
+// manifests and painters with this file, the sheets beside the page. The core
+// keeps the choice; this file puts it on the page and tells whoever watches,
+// such as the map and the terminals.
+
+import type { ITheme } from "@xterm/xterm";
+import { $ } from "./dom";
+import type { Painter } from "./map";
+import type { Appearance, Mode } from "./types";
+
+type Shade = "light" | "dark";
+
+/** A theme's manifest, `theme.json`. A theme with one mode leaves the other's colours out. */
+interface Manifest {
+  name: string;
+  description: string;
+  modes: Shade[];
+  swatch: Record<Shade, string[]>;
+  terminal: Record<Shade, ITheme>;
+}
+
+export interface Theme extends Manifest {
+  id: string;
+}
+
+/** How every terminal is drawn, as xterm.js takes it. */
+interface TerminalLook {
+  theme: ITheme;
+  minimumContrastRatio: number;
+  fontFamily: string;
+  fontSize: number;
+  lineHeight: number;
+}
+
+/** A look on the page: what was asked for, and the theme, mode and painter it came to. */
+export interface Look {
+  appearance: Appearance;
+  wanted: Appearance;
+  theme: Theme;
+  mode: Shade;
+  painter: Painter;
+  terminal: TerminalLook;
+}
 
 const KEPT = "noema-deck-look"; // What `boot.js` reads to open in the last run's look.
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const root = document.documentElement;
 
-/** Every theme by its folder name, with its manifest. */
-export const themes = new Map();
+const manifests = import.meta.glob<Manifest>("../themes/*/theme.json", { eager: true, import: "default" });
+const painters = import.meta.glob<Painter>("../themes/*/map.ts", { eager: true, import: "default" });
+const idOf = (path: string) => path.split("/").at(-2)!;
+
+/** Every theme by its folder name, with its manifest: Noema, the default, then the rest by name. */
+export const themes = new Map(
+  Object.entries(manifests)
+    .map(([path, manifest]): [string, Theme] => [idOf(path), { id: idOf(path), ...manifest }])
+    .sort(([a], [b]) => Number(b === "noema") - Number(a === "noema")),
+);
 
 /** What is on the page now, and the appearance last asked for, which may still be on its way. */
-export const look = { appearance: null, wanted: null, theme: null, mode: null, painter: null, terminal: null };
+export const look: { [Part in keyof Look]: Look[Part] | null } = { appearance: null, wanted: null, theme: null, mode: null, painter: null, terminal: null };
 
-const watchers = [];
+const watchers: ((look: Look) => void)[] = [];
 let turn = 0; // The latest change asked for, so an older one that finishes later is dropped.
 
 /** Calls `watcher` with the look each time it changes. */
-export const watch = (watcher) => watchers.push(watcher);
-
-/** Reads the manifest of every theme the app ships. */
-export async function loadThemes() {
-  const names = await fetch("themes/themes.json").then((response) => response.json());
-  for (const name of names) {
-    const manifest = await fetch(`themes/${name}/theme.json`).then((response) => response.json());
-    themes.set(name, { id: name, ...manifest });
-  }
-}
+export const watch = (watcher: (look: Look) => void) => watchers.push(watcher);
 
 /** The mode a theme is shown in: the one asked for, or the theme's own when it has only one. */
-export function modeOf(theme, mode) {
+export function modeOf(theme: Theme, mode: Mode): Shade {
   const wanted = mode === "system" ? (dark.matches ? "dark" : "light") : mode;
   return theme.modes.includes(wanted) ? wanted : theme.modes[0];
 }
 
 /** A typeface's name as a style sheet takes it: quoted when it has spaces and no quotes or commas of its own. */
-const family = (name) => (/\s/.test(name) && !/[",']/.test(name) ? `"${name}"` : name);
+const family = (name: string) => (/\s/.test(name) && !/[",']/.test(name) ? `"${name}"` : name);
 
 /** Puts an appearance on the page. */
-export async function apply(appearance) {
+export async function apply(appearance: Appearance) {
   const mine = (turn += 1);
   look.wanted = appearance;
-  const theme = themes.get(appearance.theme) ?? themes.get("noema");
+  const theme = themes.get(appearance.theme) ?? themes.get("noema")!;
   const mode = modeOf(theme, appearance.mode);
-  const sheet = document.getElementById("theme");
+  const sheet = $("theme");
   const href = `themes/${theme.id}/theme.css`;
   if (sheet.getAttribute("href") !== href) {
-    await new Promise((loaded) => {
+    await new Promise<unknown>((loaded) => {
       sheet.onload = sheet.onerror = loaded;
       sheet.setAttribute("href", href);
     });
   }
-  const painter = (await import(`./themes/${theme.id}/map.js`)).default;
+  const painter = painters[`../themes/${theme.id}/map.ts`];
   if (mine !== turn) return;
 
   const fonts = {
@@ -77,13 +117,14 @@ export async function apply(appearance) {
     fontSize: appearance.terminal_size,
     lineHeight: appearance.line_height,
   };
-  Object.assign(look, { appearance, theme, mode, painter, terminal });
+  const shown: Look = { appearance, wanted: appearance, theme, mode, painter, terminal };
+  Object.assign(look, shown);
   try {
     localStorage.setItem(KEPT, JSON.stringify({ theme: theme.id, mode, fonts }));
   } catch {
     // The next run opens in the default look until the core answers.
   }
-  for (const watcher of watchers) watcher(look);
+  for (const watcher of watchers) watcher(shown);
 }
 
 // Following the system between light and dark.

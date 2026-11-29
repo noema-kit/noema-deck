@@ -5,8 +5,8 @@
 # `hold` to do that and keep a pane open for fifteen seconds partway through.
 # Deck gets a fixture store, three fixture Claude Code sessions, one Codex
 # session and one Antigravity conversation, each agent with a reply's tokens
-# and its plan's limits, a small folder tree, stand-ins for the agents and a
-# plain shell, so nothing of yours is read or changed.
+# and its plan's limits, a small folder tree, stand-ins for the agents, a
+# plain shell and an opener for links, so nothing of yours is read or changed.
 set -eu
 cd "$(dirname "$0")/.."
 mode=${1:-headless}
@@ -112,6 +112,13 @@ while read -r line; do echo "got \$line"; done
 EOF
 chmod +x "$work/agy-agent"
 
+# Opening a link would start an app, so the stand-in only notes what it was given.
+cat > "$work/opener" <<EOF
+#!/bin/sh
+printf '%s\\n' "\$*" >> "$work/opened"
+EOF
+chmod +x "$work/opener"
+
 export CLAUDE_CONFIG_DIR="$work/claude"
 export CODEX_HOME="$work/codex"
 export NOEMA_DECK_STORE="$work/deck.db"
@@ -119,6 +126,7 @@ export NOEMA_DECK_CLAUDE="$work/agent"
 export NOEMA_DECK_CODEX="$work/codex-agent"
 export NOEMA_DECK_ANTIGRAVITY_HOME="$agy"
 export NOEMA_DECK_ANTIGRAVITY="$work/agy-agent"
+export NOEMA_DECK_OPEN="$work/opener"
 export SHELL=/bin/sh
 export NOEMA_DECK_SELFTEST="$mode"
 
@@ -141,10 +149,11 @@ if [ -z "$chrome" ]; then
 fi
 
 cargo build --quiet -p noema-deck-cli
+scripts/ui.sh
 # The server takes any free port and names it on its first line. A page
 # that goes away breaks the reads it was waiting on, which the server notes;
 # those notes are shown only when the run fails.
-target/debug/noema-deck-cli serve --ui ui --port 0 > "$work/report" 2> "$work/notes" &
+target/debug/noema-deck-cli serve --port 0 > "$work/report" 2> "$work/notes" &
 server=$!
 until url=$(grep -o 'http://[^ ]*' "$work/report"); do
     kill -0 "$server" 2> /dev/null || exit 1

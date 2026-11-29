@@ -3,22 +3,24 @@
 // the pointer, so Deck shows titles itself. A title leaves its element only
 // while the card stands in for it, so whatever reads titles still finds them.
 
+import { $, targetOf } from "./dom";
+
 const REST = 500; // Milliseconds the pointer rests on a control before its card shows.
 const WARM = 400; // Milliseconds after a card hides in which the next one shows at once.
 const GAP = 6; // Pixels between a card and its control, or the window's edge.
-// "Map (⌘1)": a label, then the key it is on, as `keys.js` writes them.
+// "Map (⌘1)": a label, then the key it is on, as `keys.ts` writes them.
 const KEYED = /^([\s\S]*?) \(((?:[⌃⌥⇧⌘]|Ctrl\+|Alt\+|Shift\+)[^()]*)\)$/;
 
-const card = document.getElementById("tip");
-let over = null; // The element whose title the card shows, or is about to.
-let spent = null; // The element whose card a press, a key or the wheel put away, until the pointer leaves it.
+const card = $("tip");
+let over: HTMLElement | null = null; // The element whose title the card shows, or is about to.
+let spent: HTMLElement | null = null; // The element whose card a press, a key or the wheel put away, until the pointer leaves it.
 let timer = 0;
 let warm = 0; // Until when the next card shows without waiting.
 
 function hide() {
   clearTimeout(timer);
   if (over) {
-    if (!over.hasAttribute("title")) over.setAttribute("title", over.dataset.tip);
+    if (!over.hasAttribute("title")) over.setAttribute("title", over.dataset.tip!);
     delete over.dataset.tip;
     over = null;
   }
@@ -27,9 +29,9 @@ function hide() {
 }
 
 /** Shows the card for `node`, under it, or above it where the window ends. */
-function show(node) {
+function show(node: HTMLElement) {
   if (!node.isConnected) return hide();
-  const [, label, key] = KEYED.exec(node.dataset.tip) ?? [null, node.dataset.tip];
+  const [, label, key] = KEYED.exec(node.dataset.tip!) ?? ["", node.dataset.tip!];
   card.replaceChildren(label, ...(key ? [Object.assign(document.createElement("kbd"), { textContent: key })] : []));
   card.hidden = false;
   const box = node.getBoundingClientRect();
@@ -40,7 +42,7 @@ function show(node) {
 }
 
 document.addEventListener("pointerover", (event) => {
-  const node = event.target.closest?.("[title], [data-tip]") ?? null;
+  const node = targetOf(event).closest?.<HTMLElement>("[title], [data-tip]") ?? null;
   if (node === over || (node && node === spent)) return;
   hide();
   spent = null;
@@ -61,5 +63,5 @@ function dismiss() {
 }
 for (const type of ["pointerdown", "keydown", "wheel"]) addEventListener(type, dismiss, { capture: true, passive: true });
 document.addEventListener("pointerout", (event) => event.relatedTarget || ((spent = null), hide()));
-addEventListener("scroll", (event) => over && event.target.contains?.(over) && hide(), { capture: true, passive: true });
+addEventListener("scroll", (event) => over && targetOf(event).contains?.(over) && hide(), { capture: true, passive: true });
 addEventListener("blur", hide);

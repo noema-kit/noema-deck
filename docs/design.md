@@ -38,6 +38,7 @@ The session list runs down the left, and the map, the terminal or the monitor fi
 - **Sizes.** The list, the panel and the dividers between panes drag by their edges and are remembered.
 - **Tooltips.** Resting the pointer on a control shows what it does and its shortcut.
 - **Motion.** A view fades in, the panel slides in, a popup settles, and the rows a domain unfolds slide out from under it. Each takes under a fifth of a second, and none moves when the system asks for less motion.
+- **Keys.** As in Claude's and Codex's desktop apps, ⌘N starts a session, ⌘W closes the pane and ⇧⌘T opens it again, ⇧⌘] and ⇧⌘[ bring the next and previous open session into its place, and ⌥⌘A the next that needs you. ⌘/ lists every shortcut.
 - **Zoom.** ⌘= and ⌘− draw the whole window larger or smaller, from 67% to 200%, and ⌘0 puts it back, as in Claude's desktop app. The zoom is remembered. In a browser, the browser zooms its own page.
 
 ## Map
@@ -58,7 +59,8 @@ The session list runs down the left, and the map, the terminal or the monitor fi
 
 ## Terminal
 
-- **Panes** run an agent on a session, or the login shell. Splitting a pane opens a shell beside or below it, in the same folder.
+- **Panes** run an agent on a session, or the login shell. A new shell or a split starts where the active pane works now. ⌥⌘ and an arrow move to the pane that way, and ⌘] and ⌘[ to the next and previous.
+- **As in a Mac terminal**, ⌘← and ⌘→ go to the line's ends, ⌥← and ⌥→ a word along, ⌘⌫ deletes the line, ⇧⏎ breaks a line in an agent's prompt, an agent that asks hears ⌥⏎ and ⌃⏎ as themselves too, ⌘K clears the pane, ⌘F finds text in it and ⌥-drag selects even when a program has the mouse. ⌘-click opens a web address in the browser, or a file or folder a pane names in its own app, and files dropped on a pane come as their paths.
 - **Carrying.** Drag a session or a pane's title into the terminal. Near a pane's edge it splits that pane; in the middle it replaces it.
 - **Closing.** A pane closes when its process exits. One that fails within two seconds stays open, so its output can be read.
 - **Colours.** Panes take the theme's sixteen-colour palette for the mode in view. On a light ground, text too faint to read is darkened, as VS Code does; on a dark ground, programs' colours show exactly. Programs that ask, such as Neovim, are told when Deck turns light or dark. Claude Code and Antigravity start with the light or dark theme that matches and keep it, so after a change Deck offers to reopen them on their sessions in the new one. Until then their text is shifted until it reads on the new ground, and their pane keeps a button that reopens it.

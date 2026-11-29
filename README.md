@@ -82,10 +82,11 @@ Claude Code, Codex and Antigravity keep every session, but as flat histories, on
 
 Download the disk image from [Releases](https://github.com/noema-kit/noema-deck/releases/latest) and move Deck to Applications. It is not notarised, so open it once, then choose **Open Anyway** in System Settings → Privacy & Security. Deck works with [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex) and the Antigravity CLI, `agy`; any one of them is enough.
 
-Or build it with Rust 1.95:
+Or build it with Rust 1.95 and Node.js 22.17 or later:
 
 ```sh
 cargo run -p noema-deck     # the desktop app
+scripts/ui.sh               # the interface, which the next line serves
 cargo run -- serve          # the same interface at http://127.0.0.1:4270
 cargo run -- --help         # the command-line tool
 ```
@@ -94,13 +95,13 @@ cargo run -- --help         # the command-line tool
 
 1. **Add a domain.** Double-click the map. Typing a folder path instead imports the folder's tree.
 2. **Add sessions.** Start a **New session** in a domain with any of the three agents, or bring in past ones with **Add existing**.
-3. **Work.** Click a session to open it. ⌘D splits the pane, ⌘1, ⌘2 and ⌘3 switch between map, terminal and monitor, ⌘= and ⌘− zoom, and ⌘, opens Settings.
+3. **Work.** Click a session to open it, or press ⌘N for a new one and ⌘T for a shell. ⌘D splits the pane, ⌥⌘ and an arrow move between panes, ⌘-click opens a link or a file, ⌘F finds text, and ⌘1, ⌘2 and ⌘3 switch between map, terminal and monitor. ⌘/ lists every shortcut.
 
 ## How it works
 
 - **The agents own the sessions.** Deck reads their records and runs `claude --resume`, `codex resume` or `agy --conversation`. It keeps only domains, links and assignments, in one local SQLite file.
 - **The core owns the rules.** A Rust core answers every request with a snapshot of the whole map. The desktop window and a local web server pass requests through unchanged, and the interface only draws.
-- **Nothing extra to install.** The interface is plain HTML and JavaScript with no build step. Panes run your login shell, and Deck uses your installed fonts.
+- **Nothing extra to install.** The app holds its whole interface, which is HTML and TypeScript without a framework. Panes run your login shell, and Deck uses your installed fonts.
 
 ## Documentation
 

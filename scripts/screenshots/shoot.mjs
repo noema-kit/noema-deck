@@ -43,13 +43,10 @@ await sleep(2500);
 
 // Helpers inside the page.
 await run(`
-  const app = await import("./app.js");
+  const { app } = await deckTest();
   const $ = (id) => document.getElementById(id);
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   app.map.still = true;
-  // Headless Chrome's software WebGL draws terminals stretched, so they draw
-  // as plain elements, as Deck does wherever WebGL is missing.
-  window.WebglAddon = undefined;
   window.deck = {
     app, $, wait,
     async look(theme, mode, page) {
