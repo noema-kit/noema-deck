@@ -172,3 +172,90 @@ export interface Sample {
   processes: Process[];
   panes: PaneLoad[];
 }
+
+/** When a file last changed, to the millisecond, and its length. */
+export interface Stamp {
+  modified: number;
+  size: number;
+}
+
+/** A folder's entries, folders first. */
+export interface Listing {
+  folder: string;
+  entries: { name: string; dir: boolean; ignored: boolean }[];
+  more: number; // Entries left out of a long folder.
+  missing: boolean;
+}
+
+/** A file as the editor opens it: its text, or its picture, or neither when it is too large or not text. */
+export interface OpenedFile {
+  path: string;
+  text?: string;
+  picture?: string;
+  stamp: Stamp | null;
+  binary: boolean;
+  large: boolean;
+  writable: boolean;
+}
+
+export type ChangeKind = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted";
+
+/** What changes are compared against: the last commit, the index, or where the branch left the default one. */
+export type Base = "uncommitted" | "staged" | "unstaged" | "branch";
+
+/** A repository, or a worktree of one, to compare in. */
+export interface Repo {
+  root: string;
+  name: string; // Its remote's name, else its folder's.
+  branch: string | null;
+  worktree: boolean;
+}
+
+/** A place a search found its text, from the folder searched. */
+export interface Match {
+  path: string;
+  line: number;
+  text: string;
+}
+
+/** A file changed since the last commit, from the repository's top folder. */
+export interface Change {
+  path: string;
+  from?: string;
+  kind: ChangeKind;
+  added: number | null;
+  removed: number | null;
+  stamp: Stamp | null; // When the file in the work tree last changed.
+}
+
+/** The uncommitted changes of a repository, and the files a session wrote in it. */
+export interface Changes {
+  root: string | null;
+  name: string | null; // What the repository is called: its remote's name, else its folder's.
+  branch: string | null;
+  base: Base;
+  against?: string; // For a branch's changes, the branch compared against.
+  files: Change[];
+  more: number;
+  written?: string[];
+}
+
+export interface FilesReply {
+  folders?: Listing[];
+  file?: OpenedFile;
+  stamps?: (Stamp | null)[];
+  conflict?: boolean;
+  changes?: Changes;
+  diff?: { before: string | null; binary: boolean; file: OpenedFile | null };
+  repos?: Repo[];
+  names?: string[];
+  matches?: Match[];
+  more?: number;
+}
+
+/** A file or folder another program asked the window to show. */
+export interface Target {
+  path: string;
+  line: number | null;
+  column: number | null;
+}

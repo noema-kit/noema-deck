@@ -35,6 +35,17 @@
     ],
     "category": "DeveloperTool",
     "shortDescription": "Organise Claude Code, Codex and Antigravity sessions by domain",
+    "fileAssociations": [
+      {
+        "ext": [],
+        "contentTypes": [
+          "public.text"
+        ],
+        "name": "Text",
+        "role": "Editor",
+        "rank": "Alternate"
+      }
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

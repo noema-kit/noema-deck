@@ -6,14 +6,15 @@ How Deck is built. [Design](design.md) says what it does.
 
 ```mermaid
 flowchart LR
-    UI["ui/: map, lists, terminals, monitor and settings"] -->|map, pane, usage, limits, search, monitor| APP["noema-deck: desktop window"]
-    UI -->|/map, /pane, /usage, /limits, /search, /monitor| CLI["noema-deck-cli: commands and local server"]
+    UI["ui/: map, lists, terminals, side panel, monitor and settings"] -->|map, pane, files, usage, limits, search, monitor| APP["noema-deck: desktop window"]
+    UI -->|/map, /pane, /files, /usage, /limits, /search, /monitor| CLI["noema-deck-cli: commands and local server"]
     APP --> CLI
     APP --> CORE["noema-deck-core"]
     CLI --> CORE
     CORE --> S["SQLite store"]
     CORE --> A["Claude Code, Codex and Antigravity: session files and CLIs"]
     CORE --> K["Keepers: one process per pane, on a pseudoterminal"]
+    CORE --> G["Files and git"]
 ```
 
 | Part | Role |
@@ -21,7 +22,7 @@ flowchart LR
 | `noema-deck-core` | Everything Deck knows and does. No window, no arguments, no printing. |
 | `noema-deck-cli` | The commands, what they print, and a local server that gives the interface to a browser. |
 | `noema-deck` | The Tauri window. Given a command, it hands it to the CLI library, so one program is both the app and the command-line tool. |
-| `ui/` | HTML, CSS and TypeScript with no framework, which Vite builds into `ui/dist`. In `ui/src`, `app.ts` sends requests and fills the lists, `map.ts` runs the map and hands its drawing to the theme's painter, `theme.ts` and `settings.ts` put on and change the look, `status.ts` reads what the programs in panes say they are doing, `monitor.ts` draws the Monitor view, `usage.ts` draws the Usage and Profile pages of Settings, `profile.ts` keeps the name and picture, `keys.ts` holds the shortcuts, `types.ts` mirrors what the core answers, and `xterm.ts` names the parts of xterm.js that it does not publish. `ui/public` holds what is served as written. Each theme is a folder in `ui/themes/`. |
+| `ui/` | HTML, CSS and TypeScript with no framework, which Vite builds into `ui/dist`. In `ui/src`, `app.ts` sends requests and fills the lists, `map.ts` runs the map and hands its drawing to the theme's painter, `theme.ts` and `settings.ts` put on and change the look, `status.ts` reads what the programs in panes say they are doing, `side.ts` runs the side panel, with `changes.ts` and `browse.ts` for its two sections and `panel.ts` for what they share, `editor.ts` its editor, and `markdown.ts` its Markdown with `extend.ts` for what Obsidian and Pandoc add, `math.ts` for TeX and `diagram.ts` for Mermaid, each loaded when first needed, `monitor.ts` draws the Monitor view, `usage.ts` draws the Usage and Profile pages of Settings, `profile.ts` keeps the name and picture, `keys.ts` holds the shortcuts, `types.ts` mirrors what the core answers, and `xterm.ts` names the parts of xterm.js that it does not publish. `ui/public` holds what is served as written. Each theme is a folder in `ui/themes/`. |
 
 ## Core modules
 
@@ -35,6 +36,7 @@ flowchart LR
 | `pane`, `pane::keep` | Terminal panes, each on a pseudoterminal that a keeper process holds. |
 | `usage`, `usage::claude`, `usage::codex`, `usage::antigravity` | The tokens each agent's records hold, added up by day, model and session. `usage::limits` asks each agent how much of its plan is used. |
 | `search`, `search::claude`, `search::codex`, `search::antigravity` | What was said in each session, and the sessions that hold a phrase. |
+| `files`, `files::git`, `files::written`, `files::target` | Folders, files to read and save, every file's name and where text occurs, a repository's changes against a base, its worktrees, the files a session's agent wrote, and what other programs ask the window to show. |
 | `records` | The agents' files, each read once and again only when it changes, on every core. `usage` and `search` both read through it. |
 | `monitor`, `monitor::processes` | What the machine is doing: processors, memory, graphics, disks and network, every process, and what each pane's processes add up to. |
 | `fonts` | The installed typefaces, read once: which share one width, and which draw prompt icons. |
@@ -55,7 +57,7 @@ sequenceDiagram
     M-->>UI: Snapshot: domains, links, sessions, missing
 ```
 
-Every rule lives in the core: a refused link, a domain's count, which sessions are missing. The window and the server pass the same routes through unchanged, `map`, `pane`, `usage`, `limits`, `search`, `monitor` and `fonts`, so the interface behaves the same in both. A snapshot equal to the one on screen is not drawn again. An agent whose records cannot be read, say mid-update, keeps the sessions last read, so the others stay listed and Deck still starts.
+Every rule lives in the core: a refused link, a domain's count, which sessions are missing. The window and the server pass the same routes through unchanged, `map`, `pane`, `files`, `usage`, `limits`, `search`, `monitor` and `fonts`, so the interface behaves the same in both. A snapshot equal to the one on screen is not drawn again. An agent whose records cannot be read, say mid-update, keeps the sessions last read, so the others stay listed and Deck still starts.
 
 ## Interface
 
@@ -105,11 +107,42 @@ A pane runs one command on a pseudoterminal: an agent on a session, or the user'
 - **Questions.** An agent asks its terminal what it can do, and uses only what is answered. Captured on a pseudoterminal, Claude Code 2.1.332, Codex 0.172.0 and Antigravity 1.5.20 each ask which keys it tells of in full, by the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/); Claude Code and Antigravity ask which terminal it is (XTVERSION), and Claude Code asks about drawing a frame at once (mode 2026) only of one that named itself; Antigravity asks whether characters are measured whole (mode 2027). xterm.js 6.0.0 left the keys and the name unanswered, so in a pane each agent kept to what any terminal does. Panes answer all four: the keys and the frames through xterm.js, the name as `NoemaDeck`, and whole characters as set for good. The name is Deck's own and not xterm.js's: Claude Code treats the wheel of a terminal so named as xterm.js reports it, and a pane reports it line by line, as a native terminal does.
 - **Fitting.** A terminal takes as many whole rows and columns as fit its pane's body, less its own padding and its scroll bar. The room around the text is therefore the terminal's padding: on the body it would pass for room for text, and the last row and columns would be cut off. What whole rows leave over lies above the text, so the last row sits at the pane's foot, where agents keep their status lines.
 - **Wheel.** xterm.js sends a program that draws its own screen at most one step per wheel event, however far the wheel turned, and shrinks small turns further, so a long transcript in Claude Code's full-screen interface or in Codex crawled under a trackpad. The page sends instead one mouse report per line the wheel moved, to a program that asked for the mouse, or one arrow key, on the alternate screen. A shell's scrollback stays xterm.js's, and a mouse wheel glides through it.
-- **Links.** ⌘-click opens a link in a pane: a web address in the browser, or a file or folder in its own app, found from where the pane's process works now, so a shell's links follow it as it changes folder. A `file://` address ends at its query or fragment, such as `#L12-L20`. An app or a program is shown in Finder rather than run, and no other kind of address opens. Programs mark links with OSC 8, which Claude Code and Antigravity do only when told the terminal shows them, so panes set `FORCE_HYPERLINK=1`; in other text the page finds web addresses, and paths that the core finds a file or folder for. The page takes the click before xterm.js passes it to a program that asked for the mouse.
+- **Links.** ⌘-click opens a link in a pane: a web address in the browser, and a file or folder in the side panel, found from where the pane's process works now, so a shell's links follow it as it changes folder. A line and a column after a path, as `src/main.rs:12:5`, or `#L12` after a `file://` address, say where in the file. ⌥⌘-click, and any app or program, goes to the system as before. A `file://` address ends at its query or fragment, such as `#L12-L20`. An app or a program is shown in Finder rather than run, and no other kind of address opens. Programs mark links with OSC 8, which Claude Code and Antigravity do only when told the terminal shows them, so panes set `FORCE_HYPERLINK=1`; in other text the page finds web addresses, and paths that the core finds a file or folder for. The page takes the click before xterm.js passes it to a program that asked for the mouse.
 - **Keys.** xterm.js sends nothing for ⌘← and ⌘→ and odd sequences for ⌥← and ⌥→, so the page sends what Ghostty and Terminal send: `^A` and `^E`, `ESC b` and `ESC f`, `^U` for ⌘⌫, `^K` for ⌘⌦ and `ESC d` for ⌥⌦. ⇧⏎ sends `^J`, which a shell runs as Return and an agent takes as a line break. A program that asked to be told of keys in full hears ⇧⏎, ⌃⏎ and ⎋ from xterm.js as themselves, and ⌥⏎ from the page, as xterm.js keeps ⌥ on a Mac for the characters it composes. Keys with ⌘ never reach a program, whatever it asked, so the menu's Copy, Paste and Quit keep working, and ⌘A selects all a pane holds. ⌘K clears a pane on the main screen; a program on the alternate screen keeps what it drew. A shell opened beside a pane asks the core for that pane's working folder. The window takes files dropped from Finder and the page pastes their paths into the pane under them, escaped as Terminal escapes them, which is how Claude Code takes a dropped picture.
 - **Find.** ⌘F opens a bar over the pane that finds with xterm.js's search add-on, ignoring case unless the text has a capital. Its marks are decorations, which xterm.js counts as proposed API, in solid colours mixed from the theme's accent and the terminal's ground; the add-on keeps marks it drew for the same text, so a change of colours clears them first.
 - **Input methods.** Under an input method, as when typing Chinese, WebKit hands a character typed with ⇧, such as + or ？, to the page before its key. xterm.js 6.0.0 dropped it, and 6.1 sends it. Other text a key added, xterm.js reads once a timer fires: the character of a key that composes nothing, such as a digit, and the words a composition committed with the sign that ended them. Text that came after the timer and before the key was let go would be lost, so the page notes what xterm.js read and sends what came later. That order was made with events in the self-test, and not seen from a real input method.
 - **Drawing.** Each terminal is xterm.js drawing through WebGL, and through plain elements when WebGL is unavailable. Its grapheme add-on gives each character the cells agents count for it: two for an emoji, and no more for several signs that draw as one. The page answers a program's question about light and dark (mode 2031) itself.
+
+## Files
+
+The `files` route lists folders, reads, stats and writes files, and asks Git about a repository. The side panel asks it every few seconds while it shows; nothing is watched, kept or indexed.
+
+| Request | Answer |
+| --- | --- |
+| `list` | Each folder's entries, folders first, up to 2,000, without `.git` and `.DS_Store`, and which of them their repository ignores, from one `git check-ignore` for each repository asked about |
+| `read` | Text up to 4 MB, a picture up to 8 MB as a `data:` address, or neither for what is larger or not text: a zero byte in the first 8,000, as Git judges. Text that does not read back as the same bytes cannot be saved |
+| `stat` | Each file's modification time, to the millisecond, and length |
+| `write` | Saves over the file in place, keeping its permissions and links, unless its time or length differs from when it was read; then it answers `conflict` and writes nothing, unless told to `force` |
+| `changes` | Against a base, one `git diff --raw --numstat -M`, with the files Git does not track yet where the work tree counts: the repository's name, its branch, and each change, its kind and lines added and removed, up to 1,000. With a session, the files its agent wrote |
+| `diff` | The file before, against the base and under its old name if it was renamed, and after: in the work tree, or in the index when what is staged is compared |
+| `repos` | The repository holding a folder, those holding the files a session wrote, and each one's linked worktrees |
+| `names` | Every file under a folder that Git tracks or would, or every file outside hidden folders outside a repository, up to 50,000 |
+| `grep` | Where text occurs, in either case, through `git grep`, the first 500 places |
+| `outside` | Opens a file or folder in its own app, as a link does |
+
+- **Git** is the person's own, run in the login shell's environment once that is known, with `GIT_OPTIONAL_LOCKS=0`, so a look never holds a lock an agent's own command needs, and without a repository's file monitor or a wish to reach into submodules. A look at the changes starts three processes: `rev-parse` for the top folder, branch and first commit, the diff, and `ls-files` for new files; a repository's name is asked once. A folder in no repository answers no changes; a Git that fails says why.
+- **Folders opened from elsewhere** run no Git until the person asks, as a repository's own settings can name commands that `git diff` runs, such as a clean filter, and a page can ask Deck to open a folder it unpacked.
+- **Bases.** Uncommitted compares the work tree with `HEAD`, unstaged with the index, staged the index with `HEAD`, and a branch the work tree with its merge base with the remote's default branch, else `main` or `master`, or with `HEAD` when there is none. A repository with no commit compares with an empty tree. A repository is named by its `origin` remote, else its folder.
+- **What a session wrote** comes from its agent's records: Claude Code's `Edit`, `MultiEdit`, `Write` and `NotebookEdit` tool calls, with its sub-agents'; Codex's `FileChange` items and the `*** Update File:` headers of patches its tools applied, which older rollouts hold instead; Antigravity's `write_file` and `edit_file` steps. Each session's records are kept apart, and each read again only when it changes, past the lines that name no such tool. A path given from where the agent worked is taken from the session's folder.
+- **Paths** may start with `~`, as a session's folder is listed.
+
+The editor is CodeMirror 6 with `@codemirror/language-data`, which loads each language as a file of that kind first opens, and `@codemirror/merge`, whose unified view shows the text before inline. A comparison wraps its lines, so a narrow panel shows each change whole. Changes makes a file's comparison only as it scrolls near the view, and again only when the file's stamp, kind or counts change, but not for the file a Revert just wrote; a Revert writes the whole file with the stamp it was read at, one after another.
+
+Markdown is parsed with `@lezer/markdown`, the grammar CodeMirror's Markdown support already brings, with GitHub's extensions and Deck's own for Obsidian's links, embeds, highlights, comments and tags, TeX math and footnotes, and the page is made element by element from the parse. Callouts are quotations whose first line names a kind. TeX is drawn by KaTeX with `trust` off, and diagrams by Mermaid in strict mode, which cleans every label; both load only with the first formula or diagram, so the window starts as before, though they make up most of the app's interface by size. HTML in a file is read with `DOMParser`, which runs and loads nothing, and only plain elements and a few attributes are copied from it. Links never navigate the page: a web address goes to the browser, a path opens in Deck. Pictures come through the core as `data:` addresses; one elsewhere shows as its words. Code blocks are coloured by their language's grammar.
+
+### Opened from elsewhere
+
+The app declares itself an editor of `public.text` at the Alternate rank, so the Finder lists it under Open With without taking any kind from another app, and claims the `noema-deck` scheme in `crates/noema-deck/Info.plist`, which the bundler merges into its own. macOS hands both to the running app, or starts it, as an `Opened` event. The window keeps the files and folders asked for, as `file://` addresses or `noema-deck://open?path=…&line=…&column=…`, and tells the page, which takes them when it starts and whenever told. Any other address is ignored. `noema-deck open` makes such an address of a path, from where it is run, and hands it to `/usr/bin/open`, or to `NOEMA_DECK_OPEN` in tests. Such a file opens without its repository's Git, as said above.
 
 ## Usage
 

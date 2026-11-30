@@ -53,7 +53,7 @@
 
 /* The plates share one sky, fixed to the window, so the stars run on from the
    list to the panel to a sheet. The terminals stay plain for reading. */
-#list, #panel, #monitor, .sheet, .settings > header {
+#list, #panel, #monitor, #side, #side .change-head, .sheet, .settings > header {
   background: url("sky.svg") 0 0 / 640px 640px fixed, var(--surface);
 }
 #settings-nav { background: url("sky.svg") 0 0 / 640px 640px fixed, var(--canvas); }

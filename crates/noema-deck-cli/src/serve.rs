@@ -24,8 +24,9 @@ use anyhow::{Context, Result, ensure};
 use noema_deck_core::{Deck, usage::LimitsRequest};
 use serde_json::json;
 
-/// The largest request body read. Requests are small; pasted text is the most.
-const BODY_LIMIT: usize = 1 << 20;
+/// The largest request body read. Requests are small; a file saved from the
+/// side panel, up to the 4 MiB it opens, written as JSON, is the most.
+const BODY_LIMIT: usize = 10 << 20;
 
 /// Serves the interface in `ui` and answers its requests until stopped. Port 0
 /// takes any free port.
@@ -107,7 +108,7 @@ impl Server {
             (
                 "POST",
                 route @ ("/map" | "/pane" | "/usage" | "/limits" | "/search" | "/monitor"
-                | "/fonts"),
+                | "/files" | "/fonts"),
             ) if request.is_json => match self.call(route, &request.body) {
                 Ok(body) => Response { status: "200 OK", kind: "application/json", body },
                 Err(error) => {
@@ -134,6 +135,8 @@ impl Server {
             serde_json::to_vec(&self.deck.limits(request)?)
         } else if route == "/search" {
             serde_json::to_vec(&self.deck.search(&serde_json::from_slice(body).context(invalid)?)?)
+        } else if route == "/files" {
+            serde_json::to_vec(&self.deck.files(serde_json::from_slice(body).context(invalid)?)?)
         } else if route == "/pane" {
             serde_json::to_vec(&self.deck.pane(serde_json::from_slice(body).context(invalid)?)?)
         } else {

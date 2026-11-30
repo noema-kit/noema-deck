@@ -13,6 +13,7 @@
 //! | [`pane`] | Shell panes on pseudoterminals |
 //! | [`usage`] | The tokens the agents used |
 //! | [`search`] | Sessions found by what was said in them |
+//! | [`files`] | Folders, files and Git changes, for the side panel |
 //! | [`monitor`] | What the machine is doing, and each pane's part in it |
 //! | [`fonts`] | The typefaces installed on this machine |
 //! | [`deck`] | One running Deck, shared by every window and connection |
@@ -20,6 +21,7 @@
 pub mod agent;
 pub mod deck;
 pub mod domain;
+pub mod files;
 pub mod folder;
 pub mod fonts;
 pub mod import;

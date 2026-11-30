@@ -5,8 +5,9 @@
 # `hold` to do that and keep a pane open for fifteen seconds partway through.
 # Deck gets a fixture store, three fixture Claude Code sessions, one Codex
 # session and one Antigravity conversation, each agent with a reply's tokens
-# and its plan's limits, a small folder tree, stand-ins for the agents, a
-# plain shell and an opener for links, so nothing of yours is read or changed.
+# and its plan's limits, a small folder tree, a small Git repository,
+# stand-ins for the agents, a plain shell and an opener for links, so nothing
+# of yours is read or changed.
 set -eu
 cd "$(dirname "$0")/.."
 mode=${1:-headless}
@@ -31,6 +32,45 @@ printf '{"cachedUsageUtilization":{"fetchedAtMs":%s000,"utilization":{"limits":[
 # A reply in Alpha that took 1,000 tokens.
 printf '{"type":"assistant","sessionId":"00000001-0000-4000-8000-000000000000","timestamp":"%s","message":{"id":"msg_1","model":"claude-opus-5-5","stop_reason":"end_turn","usage":{"input_tokens":100,"cache_read_input_tokens":800,"cache_creation_input_tokens":50,"output_tokens":50}}}\n' "$now" \
     >> "$sessions/00000001-0000-4000-8000-000000000000.jsonl"
+
+# A repository for the side panel: a committed note changed since, a
+# README, and a new file. Alpha's agent edited the note, as its transcript tells.
+mkdir -p "$work/repo"
+repo=$(cd "$work/repo" && pwd -P)
+git -C "$repo" init -q -b main
+printf 'One\nTwo\nThree\n' > "$repo/notes.md"
+cat > "$repo/README.md" <<'EOF'
+<p align="center"><b>Bold</b></p>
+<script>window.ran = true</script>
+
+# Title
+
+- a
+- [x] done
+
+| A | B |
+| --- | :---: |
+| 1 | 2 |
+
+See [the notes](notes.md), [[notes|the same notes]], ==marked== and $x^2$.[^1]
+
+> [!tip] Remember
+> A callout.
+
+```mermaid
+flowchart LR
+    A --> B
+```
+
+[^1]: A footnote.
+EOF
+git -C "$repo" add notes.md README.md
+git -C "$repo" -c user.name=Deck -c user.email=deck@example.com -c commit.gpgSign=false \
+    -c core.hooksPath=/dev/null commit -q -m First
+printf 'One\nTwo, changed\nThree\n' > "$repo/notes.md"
+printf 'New\n' > "$repo/new.md"
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"%s"}}]}}\n' \
+    "$repo/notes.md" >> "$sessions/00000001-0000-4000-8000-000000000000.jsonl"
 
 # What was said in Beta, which a search reads.
 printf '%s\n' '{"type":"user","message":{"role":"user","content":"Why does the journal replay twice?"}}' \

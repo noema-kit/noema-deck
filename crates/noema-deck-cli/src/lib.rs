@@ -17,7 +17,7 @@ mod usage;
 use std::path::Path;
 
 use anyhow::Result;
-use noema_deck_core::{Deck, Map};
+use noema_deck_core::{Deck, Map, files::Target};
 
 pub use self::cli::{Cli, Command, DomainCommand};
 
@@ -29,7 +29,10 @@ pub fn run(store: Option<&Path>, command: Command) -> Result<()> {
             sessions::list(&map()?, unassigned, query.as_deref())
         }
         Command::Search { text } => sessions::search(&map()?, &text),
-        Command::Open { session } => sessions::open(&map()?, &session),
+        Command::Open { what } => match Target::from_typed(&what, &std::env::current_dir()?) {
+            Some(target) => target.show(),
+            None => sessions::open(&map()?, &what),
+        },
         Command::Rename { session, title } => sessions::rename(&mut map()?, &session, &title),
         Command::Assign { session, domain } => sessions::assign(&mut map()?, &session, &domain),
         Command::Unassign { session, domain } => sessions::unassign(&mut map()?, &session, &domain),

@@ -149,6 +149,12 @@ impl Map {
         self.sessions.iter().find(|session| &session.key == key)
     }
 
+    /// The files a session is kept in, and the folder its agent worked in.
+    pub fn records(&self, key: &SessionKey) -> Result<(Vec<PathBuf>, Option<PathBuf>)> {
+        let folder = self.session(key).and_then(|session| session.folder.clone());
+        Ok((self.listing.records(&self.homes, key)?, folder))
+    }
+
     /// Adds a domain and answers with its ID.
     pub fn add_domain(&mut self, name: &str, parent: Option<DomainId>) -> Result<DomainId> {
         self.store.add_domain(name, parent, None)

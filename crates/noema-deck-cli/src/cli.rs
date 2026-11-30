@@ -35,10 +35,11 @@ pub enum Command {
         /// The phrase, in any case.
         text: String,
     },
-    /// Open a session in its agent.
+    /// Open a session in its agent, or show a file or folder in Deck's window.
     Open {
-        /// The session's ID, or the start of it.
-        session: String,
+        /// A session's ID or the start of it, or a path, maybe followed by a
+        /// line and a column, as `src/main.rs:12:5`.
+        what: String,
     },
     /// Name a session where its agent keeps names.
     Rename {

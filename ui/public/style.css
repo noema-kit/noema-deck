@@ -754,12 +754,268 @@ body:not(.listed) #monitor > header { padding-left: calc(var(--lights) + var(--c
 /* Without the list, the pane at the top left makes room for the buttons there. */
 body:not(.listed) .pane.corner header { padding-left: calc(var(--lights) + var(--chrome) + 14px); }
 .pane .gap { flex: 1; align-self: stretch; }
+/* The side panel's buttons, apart from the pane's own. */
+.pane header .rule { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--line); }
+.pane header .side-tool.on { background: var(--accent-wash); color: var(--accent); }
 .pane.active header { box-shadow: inset 0 -1px var(--accent); }
 /* The folder takes only the room left, up to its own width, so it gives way
    first; the title shrinks only to keep the buttons in view. */
 .pane .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 calc(15px * var(--display-size)) var(--font-display); }
 .pane .sub { flex: 1000 1 0; min-width: 0; max-width: max-content; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
 .pane .term { position: relative; flex: 1; min-height: 0; }
+
+/* The side panel beside the terminal: Changes above Files, either alone, or
+   one filling the window. It belongs to the terminal, so the other views
+   leave it out. */
+#side {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: var(--side, 560px);
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+body:not(.on-shell) #side { display: none; }
+body.sided.on-shell #shell { right: var(--side, 560px); }
+body.side-wide.on-shell #side { left: var(--left); width: auto; border-left: 0; }
+body.side-wide.on-shell #shell { visibility: hidden; }
+#side-edge { position: absolute; top: 0; bottom: 0; left: -4px; z-index: 4; width: 7px; cursor: col-resize; touch-action: none; }
+#side-edge:hover, #side-edge.held { background: linear-gradient(var(--accent), var(--accent)) center / 1px 100% no-repeat; }
+body.side-wide #side-edge { display: none; }
+.side-split { position: relative; flex: none; height: 1px; background: var(--line); cursor: row-resize; touch-action: none; }
+.side-split::after { content: ""; position: absolute; inset: -4px 0; }
+.side-split:hover, .side-split.held { background: var(--accent); }
+.side-split[hidden], .side-section[hidden], #files-banner[hidden], #changes-index[hidden], #changes-list[hidden], .files-docs .doc[hidden], .side-empty[hidden] { display: none; }
+
+.side-section { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; }
+.section-head { display: flex; flex: none; align-items: center; gap: 2px; height: var(--top); padding: 0 6px 0 8px; border-bottom: 1px solid var(--line); }
+.section-bar { display: flex; flex: none; align-items: center; gap: 8px; min-height: 36px; padding: 0 6px 0 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+.section-bar:empty { display: none; }
+#side .gap { flex: 1; align-self: stretch; }
+
+/* The panel's icon buttons: a small square that lights up under the pointer. */
+#side .tool { display: grid; flex: none; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); transition: background-color 100ms, color 100ms; }
+#side .tool:hover { background: var(--raised); color: var(--ink); }
+#side .tool.on { color: var(--accent); }
+#side .tool svg { width: 16px; height: 16px; }
+/* The panel's own icons are drawn in lines; a diagram in a preview keeps its fills. */
+:is(#side .tool, .chevron, .picker, .side-row, .change-head) svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+
+/* A change's kind as a colour, for its letter, its name and the folders that hold it. */
+[data-kind] { --kind: var(--ink); }
+[data-kind="modified"] { --kind: var(--ready); }
+[data-kind="added"], [data-kind="untracked"] { --kind: var(--live); }
+[data-kind="deleted"], [data-kind="conflicted"] { --kind: var(--danger); }
+[data-kind="renamed"] { --kind: var(--accent); }
+.letter { flex: none; width: 14px; color: var(--kind); font: 600 11px var(--font-mono); text-align: center; }
+.counts { display: flex; flex: none; gap: 6px; font: 500 12px var(--font-mono); }
+.counts .plus { color: var(--live); }
+.counts .minus { color: var(--danger); }
+
+/* What the panel says when there is nothing to show. */
+.side-empty { display: grid; place-content: center; justify-items: center; gap: 6px; height: 100%; min-height: 160px; padding: 24px; color: var(--muted); font-size: 13px; text-align: center; list-style: none; }
+.side-empty p { margin: 0; }
+.side-empty .lead { margin-top: 4px; color: var(--ink); font-size: 14.5px; }
+.side-empty > svg { width: 30px; height: 30px; margin-bottom: 4px; fill: none; stroke: currentColor; stroke-width: 1; stroke-linejoin: round; opacity: 0.7; }
+.side-empty .primary { height: 32px; margin-top: 10px; padding: 0 16px; border: 1px solid var(--primary-line); border-radius: 8px; background: var(--primary-fill); color: var(--primary-ink); font-weight: 600; }
+.side-note { padding: 6px 8px 6px calc(26px + var(--depth, 0) * 16px); color: var(--muted); font-size: 12.5px; list-style: none; }
+
+/* The picker of repository and comparison, as in Claude's desktop app. */
+.picker { display: flex; flex: 0 1 auto; align-items: center; gap: 7px; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--ink); font-size: 13.5px; white-space: nowrap; transition: border-color 100ms; }
+.picker:hover { border-color: var(--accent-line); }
+.picker :is(.repo, .arrow) { color: var(--muted); }
+.picker :is(.from, .to) { overflow: hidden; text-overflow: ellipsis; }
+.picker svg { flex: none; width: 13px; height: 13px; color: var(--muted); }
+.session-chip { flex: none; height: 26px; padding: 0 11px; border: 1px solid var(--line); border-radius: 13px; background: none; color: var(--muted); font-size: 12px; }
+.session-chip:hover { color: var(--ink); }
+.session-chip.on { border-color: var(--accent-line); background: var(--accent-wash); color: var(--accent); }
+.side-menu { min-width: 240px; max-height: 420px; overflow-y: auto; }
+.side-menu .heading { padding: 8px 10px 4px; color: var(--muted); font: 500 11.5px var(--font-ui); }
+.side-menu .item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 10px 0 6px; border: 0; border-radius: 6px; background: none; color: var(--ink); font-size: 13.5px; text-align: left; }
+.side-menu .item:hover { background: var(--field); }
+.side-menu .menu-check { flex: none; width: 14px; color: var(--accent); font-size: 12px; text-align: center; }
+.side-menu .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-menu .hint { flex: none; color: var(--muted); font-size: 12px; }
+
+/* Every change at once: a header per file, which stays in view, then its comparison. */
+.changes-list { flex: 1; min-height: 0; margin: 0; padding: 0 0 40px; overflow: auto; list-style: none; overscroll-behavior: contain; }
+.change-file { border-bottom: 1px solid var(--line); }
+.change-head { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 6px 0 10px; background: var(--surface); font-size: 13.5px; white-space: nowrap; cursor: pointer; }
+.change-head:hover { background: var(--raised); }
+.change-file.open .change-head { border-bottom: 1px solid var(--line); }
+.change-head .name { flex: 0 1 auto; min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; }
+.change-head[data-kind="deleted"] .name { text-decoration: line-through; }
+.change-head .folder { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; }
+#side .change-head .tool { width: 26px; height: 26px; opacity: 0; }
+.change-head:hover .tool, #side .change-head .tool:focus-visible { opacity: 1; }
+.change-body { display: none; }
+.change-file.open .change-body { display: block; animation: appear 120ms ease-out; }
+.change-body .side-note { padding: 10px 14px; }
+
+/* Chevrons that turn as a folder or a file unfolds. */
+.chevron { display: grid; flex: none; place-items: center; width: 14px; color: var(--muted); }
+.chevron svg { width: 12px; height: 12px; transform: rotate(-90deg); transition: transform 120ms ease-out; }
+:is(.chevron.open, .change-file.open .chevron) svg { transform: none; }
+
+/* Files: the open file and the tree side by side, or one at a time when narrow. */
+.files-main { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.files-doc { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; }
+.files-tree-column { display: flex; flex: none; flex-direction: column; width: 260px; min-width: 0; min-height: 0; border-left: 1px solid var(--line); }
+#files-section.file-only .files-tree-column, #files-section.tree-only .files-doc { display: none; }
+#files-section.tree-only .files-tree-column { flex: 1; width: auto; border-left: 0; }
+.files-docs { position: relative; flex: 1; min-height: 0; }
+.files-docs :is(.doc, .editor) { position: absolute; inset: 0; }
+.files-docs .doc:not([hidden]) { animation: appear 120ms ease-out; }
+.file-tabs { display: flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.file-tabs::-webkit-scrollbar { display: none; }
+.file-tabs .title { padding: 0 8px; font-size: 14px; font-weight: 500; }
+.file-tabs .tab { display: flex; flex: none; align-items: center; gap: 6px; max-width: 220px; height: 28px; padding: 0 4px 0 10px; border-radius: 7px; color: var(--muted); font-size: 13px; cursor: pointer; transition: background-color 100ms, color 100ms; }
+.file-tabs .tab .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-tabs .tab:hover { background: var(--field); color: var(--ink); }
+.file-tabs .tab.on { background: var(--raised); color: var(--ink); }
+#side .file-tabs .tab .tool { width: 20px; height: 20px; border-radius: 5px; opacity: 0; }
+#side .file-tabs .tab .tool svg { width: 12px; height: 12px; }
+.file-tabs .tab:is(:hover, .on) .tool { opacity: 1; }
+.unsaved-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.file-tabs .tab:hover .unsaved-dot { display: none; }
+#files-doc-head .where { min-width: 0; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+#files-doc-head .segmented { flex: none; }
+#files-doc-head .segmented button { display: grid; place-items: center; width: 30px; padding: 0; }
+#files-doc-head .segmented button.on { color: var(--accent); }
+#files-doc-head .segmented svg { width: 15px; height: 15px; }
+#files-banner { display: flex; flex: none; align-items: center; gap: 8px; padding: 7px 10px 7px 16px; background: var(--danger-wash); font-size: 12.5px; }
+#files-banner span { flex: 1; }
+#files-banner button { height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-size: 12px; }
+.files-docs .picture { display: grid; place-items: center; height: 100%; padding: 16px; overflow: auto; background: repeating-conic-gradient(var(--field) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.files-docs .picture img { max-width: 100%; max-height: 100%; object-fit: contain; }
+
+/* The tree, and what the filter finds. Faint guides run down each level. */
+.files-tree-column .filter { flex: none; padding: 10px 10px 6px; }
+.files-tree-column .filter input { width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--ink); font-size: 13px; transition: border-color 100ms; }
+.files-tree-column .filter input:focus { border-color: var(--accent-line); outline: none; }
+.tree-bar { display: flex; flex: none; align-items: center; gap: 4px; padding: 0 6px 2px 14px; }
+.tree-bar .root { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.side-list { flex: 1; min-height: 0; margin: 0; padding: 2px 8px 32px; overflow: auto; list-style: none; overscroll-behavior: contain; }
+.side-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px 0 calc(4px + var(--depth, 0) * 16px);
+  border-radius: 6px;
+  background: repeating-linear-gradient(90deg, transparent 0 10px, var(--line) 10px 11px, transparent 11px 16px) 4px 0 / calc(var(--depth, 0) * 16px) 100% no-repeat;
+  font-size: 13.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.side-row:hover { background-color: var(--field); }
+.side-row.on { background-color: var(--accent-wash); }
+.side-row.enter { animation: settle 140ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+/* Rows take the keys from their list; the list's own ring would cut through the rows. */
+.side-list:focus-visible, .changes-list:focus-visible { outline: none; box-shadow: inset 2px 0 var(--accent); }
+.side-row:focus-visible, .change-head:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
+.side-row svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); }
+.side-row .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.side-row[data-kind] .name { color: var(--kind); }
+.side-row[data-kind="deleted"] .name { text-decoration: line-through; }
+.side-row .folder { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; }
+.side-row.ignored { opacity: 0.5; }
+.side-row.unsaved .name::after { content: " ●"; color: var(--accent); font-size: 9px; vertical-align: 2px; }
+.side-row .letter, .side-row .dot { margin-left: auto; }
+.side-row .dot { flex: none; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: var(--kind); }
+.side-row.found-file { margin-top: 6px; cursor: default; }
+.side-row.found-file:hover { background-color: transparent; }
+.side-row.found-line { height: auto; min-height: 26px; padding-left: 26px; font: 12.5px/1.45 var(--font-mono); white-space: normal; }
+.side-row.found-line .number { flex: none; width: 3.5ch; color: var(--muted); text-align: right; }
+.side-row.found-line .found-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-row.found-line mark { border-radius: 3px; background: color-mix(in srgb, var(--ready) 35%, transparent); color: inherit; }
+#changes-index { padding-top: 6px; }
+
+#side:not([hidden]) { animation: slide-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.side-section:not([hidden]) { animation: appear 140ms ease-out; }
+
+/* A Markdown file as it reads. */
+.preview { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; }
+.markdown { max-width: 760px; margin: 0 auto; padding: 24px 28px 80px; color: var(--ink); font-size: 15px; line-height: 1.65; overflow-wrap: break-word; }
+.markdown > :first-child { margin-top: 0; }
+.markdown :is(h1, h2, h3, h4) { margin: 1.6em 0 0.6em; font-family: var(--font-display); font-weight: 600; line-height: 1.25; scroll-margin-top: 12px; }
+.markdown h1 { font-size: 1.85em; font-weight: 500; }
+.markdown h2 { padding-bottom: 0.25em; border-bottom: 1px solid var(--line); font-size: 1.4em; }
+.markdown h3 { font-size: 1.15em; }
+.markdown h4 { font-size: 1em; }
+.markdown :is(p, ul, ol, pre, table, blockquote) { margin: 0 0 1em; }
+.markdown :is(ul, ol) { padding-left: 1.5em; }
+.markdown li + li { margin-top: 0.25em; }
+.markdown li > p { margin: 0; }
+.markdown li.task { list-style: none; }
+.markdown li.task input { margin: 0 0.5em 0 -1.3em; vertical-align: -1px; }
+.markdown .raw { color: var(--muted); font: 0.88em var(--font-mono); white-space: pre-wrap; }
+.markdown a { color: var(--accent); text-decoration: underline; text-decoration-color: var(--accent-line); text-underline-offset: 3px; cursor: pointer; }
+.markdown code { padding: 0.12em 0.4em; border-radius: 5px; background: var(--field); font: 0.88em var(--font-mono); }
+.markdown pre { margin: 0; padding: 12px 14px; overflow-x: auto; background: none; }
+.markdown pre code { padding: 0; background: none; font-size: 0.86em; line-height: 1.55; }
+.markdown .code { margin: 0 0 1em; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
+.markdown .code-head { display: flex; align-items: center; justify-content: space-between; height: 30px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); color: var(--muted); font: 500 11.5px var(--font-ui); }
+.markdown .code-head span:empty::before { content: "code"; }
+.markdown .code-head .copy { height: 22px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--muted); font: 500 11.5px var(--font-ui); opacity: 0; }
+.markdown .code:hover .copy, .markdown .copy:focus-visible { opacity: 1; }
+.markdown .code-head .copy:hover { background: var(--raised); color: var(--ink); }
+.markdown .diagram { margin: 0 0 1em; overflow-x: auto; text-align: center; }
+.markdown .diagram > svg { max-width: 100%; height: auto; }
+.markdown .diagram:has(> svg) > .code { display: none; }
+.markdown .diagram-error { color: var(--danger); font-size: 0.85em; text-align: left; }
+.markdown .math.display { display: block; margin: 0 0 1em; overflow-x: auto; overflow-y: hidden; text-align: center; }
+.markdown mark { padding: 0 2px; border-radius: 3px; background: color-mix(in srgb, var(--ready) 32%, transparent); color: inherit; }
+.markdown .tag { padding: 1px 7px; border-radius: 10px; background: var(--accent-wash); color: var(--accent); font-size: 0.86em; white-space: nowrap; }
+.markdown a.wiki { text-decoration-style: dotted; }
+.markdown a.wiki.missing { color: var(--muted); text-decoration-color: var(--line); }
+.markdown a.wiki.embed::before { content: "↪ "; color: var(--muted); }
+.markdown sup.cite { margin-left: 1px; font-size: 0.72em; line-height: 0; }
+.markdown sup.cite a { text-decoration: none; }
+.markdown .footnotes { margin-top: 2.4em; color: var(--muted); font-size: 0.9em; }
+.markdown .footnotes ol { padding-left: 1.4em; }
+.markdown .footnotes p { margin: 0 0 0.4em; }
+.markdown .footnotes .back { text-decoration: none; }
+.markdown .table { max-width: 100%; margin: 0 0 1em; overflow-x: auto; }
+.markdown .table table { display: table; margin: 0; }
+.markdown h1 + .properties, .markdown .properties { color: var(--muted); }
+
+/* Callouts, as Obsidian and GitHub draw them: a tinted box with a title. */
+.markdown .callout { --tint: var(--accent); margin: 0 0 1em; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--tint) 30%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--tint) 8%, transparent); }
+.markdown .callout[data-callout="summary"], .markdown .callout[data-callout="example"] { --tint: var(--syntax-keyword, var(--accent)); }
+.markdown .callout[data-callout="tip"], .markdown .callout[data-callout="success"] { --tint: var(--live); }
+.markdown .callout[data-callout="question"], .markdown .callout[data-callout="warning"] { --tint: var(--ready); }
+.markdown .callout[data-callout="danger"] { --tint: var(--danger); }
+.markdown .callout[data-callout="quote"] { --tint: var(--muted); }
+.markdown .callout-title { display: flex; align-items: center; gap: 8px; color: var(--tint); font-weight: 600; list-style: none; }
+.markdown summary.callout-title { cursor: pointer; }
+.markdown summary.callout-title::-webkit-details-marker { display: none; }
+.markdown summary.callout-title::after { content: "›"; margin-left: auto; transition: transform 120ms ease-out; }
+.markdown details.callout[open] > summary.callout-title::after { transform: rotate(90deg); }
+.markdown .callout-title .mark { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tint); }
+.markdown .callout-content > :first-child { margin-top: 8px; }
+.markdown .callout-content > :last-child { margin-bottom: 0; }
+.markdown blockquote { padding: 0 0 0 1em; border-left: 3px solid var(--line); color: var(--muted); }
+.markdown hr { height: 1px; margin: 1.6em 0; border: 0; background: var(--line); }
+.markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 0.93em; }
+.markdown :is(th, td) { padding: 6px 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.markdown th { background: var(--field); font-weight: 600; }
+.markdown img { max-width: 100%; border-radius: 6px; }
+.markdown .picture-away { color: var(--muted); font-style: italic; }
+.markdown table.properties { display: table; width: 100%; margin-bottom: 1.6em; border: 0; font-size: 0.85em; }
+.markdown table.properties :is(th, td) { padding: 3px 10px 3px 0; border: 0; background: none; }
+.markdown table.properties th { width: 1%; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.markdown .tok-keyword { color: var(--syntax-keyword); }
+.markdown :is(.tok-string, .tok-string2) { color: var(--syntax-string); }
+.markdown :is(.tok-number, .tok-bool, .tok-atom, .tok-literal) { color: var(--syntax-constant); }
+.markdown .tok-comment { color: var(--syntax-comment); font-style: italic; }
+.markdown :is(.tok-definition, .tok-function, .tok-macroName) { color: var(--syntax-function); }
+.markdown :is(.tok-typeName, .tok-className, .tok-namespace) { color: var(--syntax-type); }
+.markdown :is(.tok-meta, .tok-tagName) { color: var(--syntax-tag); }
 
 /* Finding text: a small bar over the pane's top right, as in Terminal. */
 .pane .find {

@@ -123,6 +123,26 @@ impl Listing {
         sessions
     }
 
+    /// The files a listed session is kept in: Claude Code's transcript with its
+    /// sub-agents', each Codex rollout of it, archived or not, or Antigravity's
+    /// transcript of the conversation.
+    pub fn records(&self, homes: &Homes, key: &SessionKey) -> Result<Vec<PathBuf>> {
+        let id = key.id.as_str();
+        Ok(match key.agent {
+            Agent::Claude => {
+                let Some(transcript) = self.claude.transcript(id) else { return Ok(Vec::new()) };
+                let mut found = vec![transcript.to_owned()];
+                // Sub-agents keep theirs in a folder named after the session.
+                crate::records::walk(&transcript.with_extension(""), ".jsonl", 2, &mut found)?;
+                found
+            }
+            Agent::Codex => self.codex.rollouts_of(&homes.codex, id)?,
+            Agent::Antigravity => {
+                antigravity::transcript(&homes.antigravity, id).into_iter().collect()
+            }
+        })
+    }
+
     /// Names a listed session where its agent keeps names, so the agent shows
     /// the same name. Answers with the name as stored.
     pub fn rename(&self, homes: &Homes, key: &SessionKey, title: &str) -> Result<String> {

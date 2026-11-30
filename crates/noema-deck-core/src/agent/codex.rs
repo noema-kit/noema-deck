@@ -87,6 +87,19 @@ impl Listing {
         // A rollout being compressed is briefly there twice.
         Ok(latest(sessions))
     }
+
+    /// The rollouts of the session `id`: those listed last, and any Codex
+    /// archived, whose names hold the ID.
+    pub(crate) fn rollouts_of(&self, home: &Path, id: &str) -> Result<Vec<PathBuf>> {
+        let listed = self
+            .read
+            .iter()
+            .filter(|(_, (_, rollout))| rollout.as_ref().is_some_and(|rollout| rollout.id == id));
+        let archived = archived(home)?.into_iter().filter(|path| {
+            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.contains(id))
+        });
+        Ok(listed.map(|(path, _)| path.clone()).chain(archived).collect())
+    }
 }
 
 /// Names a session the way Codex does, by adding its name to the index, where

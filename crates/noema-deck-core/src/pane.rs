@@ -5,7 +5,7 @@
 
 mod environment;
 mod keep;
-mod link;
+pub(crate) mod link;
 mod output;
 mod request;
 mod wire;
@@ -33,7 +33,7 @@ use parking_lot::Mutex;
 use portable_pty::{CommandBuilder, PtySize};
 use serde::{Deserialize, Serialize};
 
-pub(crate) use self::environment::login as login_environment;
+pub(crate) use self::environment::{known as known_environment, login as login_environment};
 pub use self::keep::{Kind, run_if_asked as keep_if_asked};
 use self::output::Output;
 pub use self::request::{Reply, Request};

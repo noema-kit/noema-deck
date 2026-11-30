@@ -1,6 +1,6 @@
 # Design
 
-Deck sorts Claude Code, Codex and Antigravity sessions by domain, runs them in terminal panes, and shows what the machine is doing meanwhile. [Architecture](architecture.md) says how it is built.
+Deck sorts Claude Code, Codex and Antigravity sessions by domain, runs them in terminal panes beside the files they work on, and shows what the machine is doing meanwhile. [Architecture](architecture.md) says how it is built.
 
 ## Principles
 
@@ -32,6 +32,7 @@ The session list runs down the left, and the map, the terminal or the monitor fi
 | Map | Domains and links, with pan and zoom. Size follows the session count, colour follows recency over three months. |
 | Domain panel | The selected domain's name, parents, subdomains and sessions. |
 | Terminal | Panes tiled in rows and columns. Panes out of sight keep running. |
+| Side panel | Beside the terminal: every change of the repository the active pane works in, and its files, open in tabs to read, edit or preview. |
 | Monitor | The machine's processors, memory, graphics, network and disks, the open panes and the processes. |
 
 - **Domain tree.** A domain is a folder, empty while it has no session. A session carries its agent's logo, Claude's, OpenAI's or Antigravity's, and its time; a running one shows its [state](#sessions) in the logo's corner. A shell carries a terminal window. A domain with two parents appears under both. A search unfolds everything and keeps what matches, by name or by [what was said](#sessions). Folding is remembered.
@@ -61,13 +62,31 @@ The session list runs down the left, and the map, the terminal or the monitor fi
 ## Terminal
 
 - **Panes** run an agent on a session, or the login shell. A new shell or a split starts where the active pane works now. ⌥⌘ and an arrow move to the pane that way, and ⌘] and ⌘[ to the next and previous.
-- **As in a Mac terminal**, ⌘← and ⌘→ go to the line's ends, ⌥← and ⌥→ a word along, ⌘⌫ deletes the line, ⇧⏎ breaks a line in an agent's prompt, an agent that asks hears ⌥⏎ and ⌃⏎ as themselves too, ⌘K clears the pane, ⌘F finds text in it and ⌥-drag selects even when a program has the mouse. ⌘-click opens a web address in the browser, or a file or folder a pane names in its own app, and files dropped on a pane come as their paths.
+- **As in a Mac terminal**, ⌘← and ⌘→ go to the line's ends, ⌥← and ⌥→ a word along, ⌘⌫ deletes the line, ⇧⏎ breaks a line in an agent's prompt, an agent that asks hears ⌥⏎ and ⌃⏎ as themselves too, ⌘K clears the pane, ⌘F finds text in it and ⌥-drag selects even when a program has the mouse. ⌘-click opens a web address in the browser, and a file a pane names in the [side panel](#side-panel), at the line it gives, as `src/main.rs:12`; a folder shows there as a tree. ⌥⌘-click opens either in its own app instead. Files dropped on a pane come as their paths.
 - **Carrying.** Drag a session or a pane's title into the terminal. Near a pane's edge it splits that pane; in the middle it replaces it.
 - **Closing.** A pane closes when its process exits. One that fails within two seconds stays open, so its output can be read.
 - **Resizing.** When a pane changes size, as the list shows or hides, its lines wrap again and an agent draws again; you stay on the line you were reading, and the pane shows the new drawing at once.
 - **Colours.** Panes take the theme's sixteen-colour palette for the mode in view. On a light ground, text too faint to read is darkened, as VS Code does; on a dark ground, programs' colours show exactly. Programs that ask, such as Neovim, are told when Deck turns light or dark. Claude Code and Antigravity start with the light or dark theme that matches and keep it, so after a change Deck offers to reopen them on their sessions in the new one. Until then their text is shifted until it reads on the new ground, and their pane keeps a button that reopens it.
 - **Environment.** A pane gets the login shell's environment, a UTF-8 locale if the profile sets none, and `TERM_PROGRAM=NoemaDeck`. It drops the variables of the terminal Deck was started from, which would make programs speak that terminal's dialect.
 - **Fonts.** Deck bundles no typeface. A prompt that draws icons needs a font that has them, such as a Nerd Font; the font menu marks these.
+
+## Side panel
+
+Agents write files; the side panel shows them without leaving Deck, as Claude's and Codex's desktop apps do. It sits to the right of the terminal and follows the active pane: for an agent's pane the session's own folder, for a shell the folder it is in now. Each pane's header has a **Changes** and a **Files** button, and ⇧⌘G, ⇧⌘E and ⌥⌘B show them, or the panel as it was. With both open, Changes sits above Files; the line between them and the panel's edge drag, and either section can fill the window in place of the terminal.
+
+- **Changes** lists every changed file at once, each against a base, with the lines it added and removed: removed lines above added ones, unchanged stretches folded. The picker at the top names the repository and what is compared, as `noema-deck main → working tree`, and offers the repositories and worktrees to compare in, those the session's agent wrote in among them, and the base: uncommitted changes, unstaged, staged, or everything on the branch since it left the default one. In an agent's pane, **This session** keeps to the files that agent wrote, as its own records tell; a shell command's writes leave no such record. **Revert** on a change puts it back at once and offers Undo. A file's button, or a double click on a line, opens it in Files.
+- **Files** shows the folder as a tree, faint where the repository ignores it and coloured by change, with a dot on each folder that holds one, and the files open in tabs. Its filter (⌘P) finds any file by the letters of its name; after `?` it finds text in the files, and opens a match at its line. A narrow panel shows the tree or the file, and the tree button switches.
+- **A file** is highlighted by kind in the terminal palette's colours, and ⌘S saves it. A changed file also shows its changes since the last commit. Pictures show as pictures; a file too large or not text opens in its own app. A right click on a file, in the tree or among the changes, opens it, opens it in its own app, shows it in the Finder, or copies its path.
+- **Markdown** shows as it reads, as GitHub and Obsidian show it: front matter as properties; tables with their alignment, task lists, footnotes and plain HTML; Obsidian's `[[links]]` to notes, found by name in the folder, embedded pictures, callouts that may fold, `==highlights==`, `#tags`, and `%%comments%%` left out; TeX math between dollars; Mermaid diagrams in the theme's colours; and code in its language's colours with a Copy button. Source edits it, and the outline jumps to a heading.
+- **Changed elsewhere.** The panel looks again every few seconds while it shows. An open file an agent rewrote comes in by itself, keeping your place; one you have typed in keeps your text and offers **Reload** or **Save mine**. A save is refused if the file changed since it was read, so nothing is written over unseen. Unsaved text stays when a tab closes, marked in the tree, and comes back when it opens again.
+- **Keys.** In the panel ⌘F finds in the file, or else in Files puts the keys in the filter, and ⌘W closes the file in front, or else the section, giving the keys back to the pane. Tab reaches the tree and the lists, the arrows move between their rows, and Return opens one. Every other shortcut works as anywhere else.
+
+**Opened from elsewhere.** Deck is where files open:
+
+- `noema-deck open src/main.rs:12` shows a file in the window at a line, or a folder as a tree, starting Deck if need be. Given a session's ID it opens the session in its agent, as before.
+- The Finder lists Deck under Open With for every text file, and Get Info can make it the default for a kind.
+- A `noema-deck://open?path=…&line=…` address does the same from a page or another app. It can only show a file, never run or change one.
+- What another app opens shows without its repository's changes until **Compare with Git** is pressed, since a repository can name commands for Git to run.
 
 ## Monitor
 

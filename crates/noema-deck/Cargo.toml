@@ -19,4 +19,5 @@ anyhow.workspace = true
 clap.workspace = true
 noema-deck-cli.workspace = true
 noema-deck-core.workspace = true
+parking_lot.workspace = true
 tauri.workspace = true

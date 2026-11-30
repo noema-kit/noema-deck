@@ -47,6 +47,11 @@ export const ACTIONS: Action[] = [
   { id: "pane_right", label: "Pane on the right", group: "Terminal", key: "alt+mod+ArrowRight" },
   { id: "pane_up", label: "Pane above", group: "Terminal", key: "alt+mod+ArrowUp" },
   { id: "pane_down", label: "Pane below", group: "Terminal", key: "alt+mod+ArrowDown" },
+  { id: "files", label: "Files", group: "Files", key: "shift+mod+KeyE" },
+  { id: "changes", label: "Changes", group: "Files", key: "shift+mod+KeyG" },
+  { id: "side", label: "Side panel", group: "Files", key: "alt+mod+KeyB" },
+  { id: "go_to_file", label: "Go to a file", group: "Files", key: "mod+KeyP" },
+  { id: "save", label: "Save the file", group: "Files", key: "mod+KeyS" },
   { id: "fit", label: "Show every domain", group: "Map", key: "shift+mod+Digit0" },
 ];
 

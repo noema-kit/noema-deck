@@ -6,17 +6,18 @@ import { SearchAddon } from "@xterm/addon-search";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type IBuffer, type ILink, type IMarker, Terminal } from "@xterm/xterm";
-import { $, type Child, el, targetOf } from "./dom";
+import { $, button, type Child, dragging, el, keep, kept, targetOf } from "./dom";
 import { MapView } from "./map";
 import { actionFor, label as labelKeys, mac, setMoved } from "./keys";
 import { restyleMonitor, setupMonitor, showMonitor } from "./monitor";
 import { setupProfile, showProfile } from "./profile";
 import { closeSettings, openSettings, setupSettings } from "./settings";
 import { KNOWN, Status, waits } from "./status";
+import { focusFilter, followContext, inEditor, openTarget, restoreSide, saveDoc, sectionShown, setupSide, showSection, sideKey, toggleSection, toggleSide } from "./side";
 import { setupUsage } from "./usage";
 import { apply, look, watch } from "./theme";
 import "./tip";
-import type { Agent, Direction, Domain, DomainId, Hit, MissingSession, PaneId, PaneReply, Session, SessionKey, Snapshot } from "./types";
+import type { Agent, Direction, Domain, DomainId, FilesReply, Hit, MissingSession, PaneId, PaneReply, Session, SessionKey, Snapshot, Target } from "./types";
 import { type CompositionHelper, coreOf } from "./xterm";
 
 /** An open pane: a terminal that runs an agent on a session, or a shell. */
@@ -37,6 +38,7 @@ export interface Pane {
   locate: HTMLElement;
   again: HTMLElement;
   hide: HTMLElement;
+  sides: Record<"changes" | "files", HTMLElement>; // Its buttons that show the side panel's sections for it.
   dots: HTMLElement[]; // Its marks in the lists, which show how it is doing.
   term: Terminal;
   fit: FitAddon;
@@ -146,6 +148,13 @@ const ICONS = {
   folderOpen: "M2 12.4V4.6c0-.6.4-1.1 1-1.1h3.2l1.5 1.6H12c.6 0 1 .4 1 1v1.1M2 12.4l1.6-4.7c.1-.4.5-.7 1-.7h9.1c.5 0 .8.5.7 1l-1.3 4.4H2z",
   shell: "M4 3h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 6.5L6.8 8 5 9.5M8.5 10H11",
   foldAll: "M5 3l3 3 3-3M5 13l3-3 3 3",
+  file: "M4.5 2.5h4.6l2.9 2.9v8.1h-7.5zM9 2.5v3h3",
+  outside: "M9.5 2.5h4v4M13.5 2.5L8 8M11.5 9.5v3c0 .6-.4 1-1 1h-7c-.6 0-1-.4-1-1v-7c0-.6.4-1 1-1h3",
+  changes: "M3.5 2.5h9v11h-9zM8 5v4M6 7h4M6 11h4",
+  eye: "M1.8 8s2.3-4.3 6.2-4.3S14.2 8 14.2 8s-2.3 4.3-6.2 4.3S1.8 8 1.8 8zM8 9.8a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z",
+  code: "M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10",
+  diff: "M5 2.5v7M5 9.5a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zM11 6.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6zM11 6.5c0 2.4-2.2 3.2-6 3.2",
+  outline: "M3 4h.01M3 8h.01M3 12h.01M6 4h7M6 8h7M6 12h7",
 };
 
 /** The agents a session can run in, by the name the core uses. */
@@ -381,16 +390,6 @@ function fillRows(list: HTMLElement, wanted: Wanted[]) {
 const shownOf = (session: Session | MissingSession, ...more: unknown[]) => JSON.stringify([session, session.domains.map((id) => domainById(id)?.name), ...more]);
 
 /** A button showing `content`, a word or an icon, that says `label` when asked. */
-function button(className: string, content: Node | string, label: string, act: () => unknown) {
-  const node = el("button", { className, type: "button", title: label }, content);
-  node.setAttribute("aria-label", label);
-  node.addEventListener("click", (event) => {
-    event.stopPropagation();
-    act();
-  });
-  return node;
-}
-
 /** Shows a message: a refusal, or with `action` a calm note offering one step, such as undoing. */
 let toasted = 0; // The message on screen, until it is put away.
 
@@ -427,27 +426,11 @@ export function show(view: View) {
   for (const name of ["map", "shell", "monitor"]) $(`show-${name}`).classList.toggle("on", view === name);
   $("views").dataset.view = view;
   document.body.classList.toggle("on-map", view === "map");
+  document.body.classList.toggle("on-shell", shell);
   showMonitor(view === "monitor");
   renderPanel();
   if (!shell) (document.activeElement as HTMLElement | null)?.blur();
   arrange();
-}
-
-/** Keeps a choice about the layout for the next run. The layout still works when it cannot be kept. */
-function keep(name: string, value: string | number) {
-  try {
-    localStorage.setItem(`noema-deck-${name}`, String(value));
-  } catch {
-    // Nothing to do.
-  }
-}
-
-function kept(name: string) {
-  try {
-    return localStorage.getItem(`noema-deck-${name}`);
-  } catch {
-    return null;
-  }
 }
 
 export function showList(listed: boolean) {
@@ -493,23 +476,6 @@ function fitWidths() {
 }
 
 addEventListener("resize", fitWidths);
-
-/** Follows the pointer from a press on `handle` until it lets go, calling `move` with each event. */
-function dragging(handle: HTMLElement, move: (event: PointerEvent) => void) {
-  handle.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    handle.setPointerCapture(event.pointerId);
-    handle.classList.add("held");
-    const stop = () => {
-      handle.classList.remove("held");
-      handle.removeEventListener("pointermove", move);
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", stop, { once: true });
-    handle.addEventListener("pointercancel", stop, { once: true });
-  });
-}
 
 // Each edge drags to resize, and a double click puts it back.
 // A drag stops at what the list can be drawn at, so the edge never leaves the pointer.
@@ -1629,8 +1595,49 @@ async function openSession(session: Session, spot: Spot = "replace") {
 
 /** Makes `pane` the one the keys go to, marked as such while more than one is on screen. */
 function activate(pane: Pane) {
+  const changed = active !== pane;
   active = pane;
   for (const other of panes) other.node.classList.toggle("active", other === pane && shown.length > 1);
+  if (changed) followPane(pane);
+  markSides();
+}
+
+/** Shows a section of the side panel for `pane`, or hides it when it already shows for that pane. */
+function sideFor(pane: Pane, section: "changes" | "files") {
+  const showing = sectionShown(section) && active === pane;
+  activate(pane);
+  if (showing) return showSection(section, false);
+  followPane(pane);
+  showSection(section, true);
+}
+
+/** Lights each pane's side buttons while their section shows for it. */
+function markSides() {
+  for (const pane of panes) for (const section of ["changes", "files"] as const) pane.sides[section].classList.toggle("on", sectionShown(section) && pane === active);
+}
+document.addEventListener("deck-side", markSides);
+
+/**
+ * Points the side panel at the folder `pane` works in: an agent's session
+ * folder, with the session, or where a shell is now.
+ */
+async function followPane(pane: Pane) {
+  const context = await contextOf(pane);
+  if (context && active === pane) followContext(context);
+}
+
+/** What `pane` works in: an agent's session folder, with the session, or where a shell is now. */
+async function contextOf(pane: Pane | null) {
+  if (!pane) return null;
+  const session = sessionByKey(pane.key);
+  if (session?.folder) return { root: session.folder, session: refOf(session) };
+  if (pane.id === null) return null;
+  const { folder } = await paneCall("folder", { pane: pane.id }).catch(() => ({ folder: undefined }));
+  if (!folder) return null;
+  // A shell's header names where it is now, as it changes folder.
+  const shown = folder.replace(/^\/Users\/[^/]+/, "~");
+  if (pane.shell && pane.sub.textContent !== shown) pane.sub.textContent = shown;
+  return { root: folder, session: null };
 }
 
 /**
@@ -1746,8 +1753,14 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
   down.dataset.action = "split_down";
   pane.hide = button("", icon("hide"), "Hide, and keep running", () => hidePane(pane));
   const close = button("close", icon("close"), "Stop and close", () => stopPane(pane));
+  pane.sides = {
+    changes: button("side-tool", icon("changes"), "Changes", () => sideFor(pane, "changes")),
+    files: button("side-tool", icon("folder"), "Files", () => sideFor(pane, "files")),
+  };
+  pane.sides.changes.dataset.action = "changes";
+  pane.sides.files.dataset.action = "files";
   pane.sub = sub;
-  const head = el("header", {}, mark, title, sub, gap, pane.locate, pane.again, right, down, pane.hide, close);
+  const head = el("header", {}, mark, title, sub, gap, pane.locate, pane.again, pane.sides.changes, pane.sides.files, el("i", { className: "rule" }), right, down, pane.hide, close);
   title.addEventListener("dblclick", () => rename(title, renamer(pane)));
   carriable(head, () => ({ pane, session: sessionByKey(pane.key) }));
   pane.node = el("div", { className: "pane" }, head, body);
@@ -2096,7 +2109,24 @@ function followLink(pane: Pane, event: MouseEvent) {
   if (pointer < place(link.range.start) || pointer > place(link.range.end)) return;
   event.preventDefault();
   event.stopPropagation();
-  paneCall("follow", { pane: pane.id, link: link.text }).catch((error) => toast(error.message));
+  // A file opens in the side panel, at the line a link names; a web address,
+  // an app, or anything with ⌥ held, opens as the Finder would.
+  const file = !event.altKey && fileOf(pane, link.text);
+  if (file) openTarget(file.path, file.line, file.column);
+  else paneCall("follow", { pane: pane.id, link: link.text }).catch((error) => toast(error.message));
+}
+
+/**
+ * The file or folder a link in `pane` names, with the line and column it
+ * gives, as `src/main.rs:12:5`, or `file:///…#L12`. A web address or an app
+ * names none.
+ */
+function fileOf(pane: Pane, text: string) {
+  const address = text.startsWith("file://");
+  const path = address ? decodeURIComponent(text.replace(/^file:\/\/[^/]*/, "").split(/[?#]/)[0]) : pane.located?.get(text)?.path;
+  if (!path || /\.app\/?$/.test(path)) return null;
+  const [, line, column] = (address ? text.match(/#L(\d+)(?:C(\d+))?/) : text.match(/:(\d+)(?::(\d+))?$/)) ?? [];
+  return { path, line: line ? Number(line) : null, column: column ? Number(column) : null };
 }
 
 const SPECIAL = /[\s!"#$&'()*;<=>?[\\\]^`{|}~]/g; // What a shell reads as more than itself.
@@ -2488,6 +2518,14 @@ const SHORTCUTS: Record<string, () => unknown> = {
     zoom_out: () => zoomTo(ZOOMS[Math.max(ZOOMS.indexOf(state.zoom) - 1, 0)]),
     zoom_reset: () => zoomTo(1),
   }),
+  files: () => toggleSection("files"),
+  changes: () => toggleSection("changes"),
+  side: () => toggleSide(),
+  save: () => saveDoc(),
+  go_to_file: () => {
+    showSection("files", true);
+    focusFilter();
+  },
   settings: () => ($("settings").hidden ? openSettings() : closeSettings()),
   shortcuts: () => openSettings("shortcuts"),
   search: () => {
@@ -2497,8 +2535,16 @@ const SHORTCUTS: Record<string, () => unknown> = {
   },
 };
 
-/** What a key press asks of Deck, if anything. A terminal lets these keys through. */
-const shortcut = (event: KeyboardEvent) => SHORTCUTS[actionFor(event, Boolean(targetOf(event)?.closest?.(".pane"))) ?? ""] ?? null;
+/**
+ * What a key press asks of Deck, if anything. A terminal lets these keys
+ * through, and the side panel takes ⌘F and ⌘W for itself.
+ */
+function shortcut(event: KeyboardEvent) {
+  const target = targetOf(event);
+  const action = actionFor(event, Boolean(target?.closest?.(".pane")));
+  const side = sideKey(target, action);
+  return side === undefined ? (SHORTCUTS[action ?? ""] ?? null) : side;
+}
 
 document.addEventListener(
   "keydown",
@@ -2523,9 +2569,9 @@ function closeFront() {
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || closeFront()) return;
-  // Inside a terminal the key belongs to the agent.
+  // Inside a terminal the key belongs to the agent, and in the editor to its own find bar.
   const on = document.activeElement as HTMLElement;
-  if (on.closest(".pane")) return;
+  if (on.closest(".pane") || inEditor(on)) return;
   if (on !== document.body) on.blur();
   else if (state.view === "map") focus(null);
 });
@@ -2599,6 +2645,16 @@ setupMonitor({
     return pane ? { id, name: paneName(pane), mark: () => agentMark(pane.agent), show: () => showPane(pane) } : null;
   },
 });
+setupSide({
+  files: (command, args) => send<FilesReply>("files", { command, args }),
+  toast,
+  icon: (name) => icon(name as keyof typeof ICONS),
+  showTerminal: () => state.view !== "shell" && show("shell"),
+  focusPane: () => active?.term.focus(),
+  outside: (path) => send("files", { command: "outside", args: { path } }).catch((error) => toast(error.message)),
+  context: () => contextOf(active),
+  activePane: () => active?.serial ?? null,
+});
 const zoom = Number(kept("zoom"));
 if (tauri && zoom !== 1 && ZOOMS.includes(zoom)) zoomTo(zoom);
 setWidth("list", Number(kept("list-width")));
@@ -2612,5 +2668,17 @@ try {
 }
 labelKeys();
 show("map");
+restoreSide();
 if ((await run("snapshot")) && map.fresh) fit();
 await reopen();
+
+// Files other programs ask the window to show: the Finder's Open With, and
+// `noema-deck open` or a `noema-deck://` link elsewhere.
+async function takeOpened() {
+  const targets = await tauri!.core.invoke<Target[]>("opened");
+  for (const target of targets) await openTarget(target.path, target.line, target.column, true);
+}
+if (tauri) {
+  tauri.event.listen("opened", takeOpened);
+  takeOpened();
+}

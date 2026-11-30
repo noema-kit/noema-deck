@@ -27,6 +27,7 @@ export default defineConfig({
   build: {
     target: "esnext", // The page runs as written, in the system's WebKit or a current browser.
     modulePreload: { polyfill: false },
-    chunkSizeWarningLimit: 1500, // xterm.js is most of one chunk, and loads from the app itself.
+    // xterm.js is most of one chunk, and Mermaid's layout engine another that loads with a diagram; both come from the app itself.
+    chunkSizeWarningLimit: 1600,
   },
 });

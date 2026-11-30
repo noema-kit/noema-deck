@@ -5,8 +5,11 @@
 
 import { dropFiles, map, type Pane, panes, reopen, screenText, send, setWidth, showList, state, timing } from "./app";
 import { $ } from "./dom";
-import type { ILink } from "@xterm/xterm";
-import type { Snapshot } from "./types";
+import { shared } from "./panel";
+import { sideTiming } from "./side";
+import { EditorView } from "@codemirror/view";
+import type { ILink, Terminal } from "@xterm/xterm";
+import type { FilesReply, Snapshot } from "./types";
 import { coreOf } from "./xterm";
 
 /** The page itself, for the screenshot script. */
@@ -154,6 +157,32 @@ function key(name: string, more?: KeyboardEventInit) {
   const event = { key: name, code, bubbles: true, cancelable: true, ...more };
   return (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", event));
 }
+
+/** The links xterm.js finds on `row` of a terminal, counted from 1. */
+async function linksOn(term: Terminal, row: number) {
+  const provider = coreOf(term)._linkProviderService.linkProviders.at(-1)!;
+  return (await new Promise<ILink[] | undefined>((done) => provider.provideLinks(row, done))) ?? [];
+}
+
+/** Points at `link` in a terminal and clicks it with ⌘ held, and with `more` keys. Answers with what the program was sent meanwhile. */
+async function clickLink(term: Terminal, link: ILink, more: MouseEventInit = {}) {
+  const screen = coreOf(term).screenElement;
+  const box = screen.getBoundingClientRect();
+  const cell = coreOf(term)._renderService!.dimensions!.css!.cell!;
+  const at = { clientX: box.left + (link.range.start.x + 0.5) * cell.width, clientY: box.top + (link.range.start.y - term.buffer.active.viewportY - 0.5) * cell.height, bubbles: true };
+  const sent: string[] = [];
+  const heard = term.onData((data) => sent.push(data));
+  screen.dispatchEvent(new MouseEvent("mousemove", at));
+  await until("the link under the pointer", () => coreOf(term).linkifier?.currentLink?.link.text === link.text);
+  const mac = navigator.userAgent.includes("Mac");
+  screen.dispatchEvent(new MouseEvent("mousedown", { ...at, metaKey: mac, ctrlKey: !mac, button: 0, ...more }));
+  heard.dispose();
+  return sent.join("");
+}
+
+/** The editor open in the side panel. */
+const sideEditor = () => EditorView.findFromDOM(one("#files-docs .doc:not([hidden]) .cm-editor"))!;
+const files = (command: string, args: object) => send<FilesReply>("files", { command, args });
 
 // The steps, in the order a person would meet them
 
@@ -590,28 +619,159 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     // The program then asks for the mouse, as Claude Code's full screen does.
     type(`cd '${folder}' && clear && echo 'made topics/os/kernel, see https://example.com/x. not topics/none' && printf '\\033[?1000h\\033[?1006h'\r`);
     await until("the text", () => row("made ") > 0);
-    const provider = coreOf(term)._linkProviderService.linkProviders.at(-1)!;
-    const links = (await new Promise<ILink[] | undefined>((done) => provider.provideLinks(row("made "), done))) ?? [];
+    const links = await linksOn(term, row("made "));
     const texts = links.map((link) => link.text).join();
     expect(texts === "https://example.com/x,topics/os/kernel", `the links found were ${texts}`);
 
+    // With ⌥ held too, a folder opens in the Finder; without, in the side panel,
+    // which narrows the pane, so this click comes last.
     const kernel = links.find((link) => link.text === "topics/os/kernel")!;
-    const screen = coreOf(term).screenElement;
-    const box = screen.getBoundingClientRect();
-    const cell = coreOf(term)._renderService!.dimensions!.css!.cell!;
-    const at = { clientX: box.left + (kernel.range.start.x + 0.5) * cell.width, clientY: box.top + (kernel.range.start.y - term.buffer.active.viewportY - 0.5) * cell.height, bubbles: true };
-    const sent: string[] = [];
-    const heard = term.onData((data) => sent.push(data));
-    screen.dispatchEvent(new MouseEvent("mousemove", at));
-    await until("the link under the pointer", () => coreOf(term).linkifier?.currentLink?.link.text === "topics/os/kernel");
-    screen.dispatchEvent(new MouseEvent("mousedown", { ...at, metaKey: !navigator.platform.startsWith("Win") && navigator.userAgent.includes("Mac"), ctrlKey: !navigator.userAgent.includes("Mac"), button: 0 }));
-    heard.dispose();
-    expect(!sent.join("").includes("\x1b[<"), "the program heard the click");
+    expect(!(await clickLink(term, kernel, { altKey: true })).includes("\x1b[<"), "the program heard the click");
+    expect(!(await clickLink(term, kernel)).includes("\x1b[<"), "the program heard the click");
+    await until("the folder in the side panel", () => !$("side").hidden && $("files-root").title.endsWith("/topics/os/kernel"));
+    $("files-close").click();
 
     // The opener's stand-in notes what it was given, and the shell shows it.
     type(`printf '\\033[?1000l\\033[?1006l' && clear && until [ -s '${folder}/opened' ]; do sleep 0.1; done && cat '${folder}/opened'\r`);
     await until("the path opened", () => lines().some((line) => line.endsWith("/topics/os/kernel")));
     one(".close", newest().node).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["a pane's Changes button shows every change against its last commit, and one can be put back and brought back", async () => {
+    $("new-shell").click();
+    await until("a shell", () => panes.at(-1)?.id != null);
+    const { term } = newest();
+    const folder = state.snapshot.sessions.find((session) => session.folder)?.folder;
+    const type = (data: string) => term.textarea!.dispatchEvent(new InputEvent("input", { data, inputType: "insertText", bubbles: true }));
+    type(`cd '${folder}/repo' && clear\r`);
+    const repo = (await until("the repository", async () => (await files("changes", { folder: `${folder}/repo` })).changes?.root))!;
+    const notes = `${repo}/notes.md`;
+    const onDisk = async () => (await files("read", { path: notes })).file?.text;
+
+    one(".side-tool[data-action=changes]", newest().node).click();
+    const heads = () => all(".change-head", $("changes-list")).map((head) => `${head.dataset.kind} ${head.querySelector(".name")!.textContent} ${head.querySelector(".counts")!.textContent}`);
+    await until("the changes", () => heads().join() === "modified notes.md +1−1,untracked new.md +1").catch((error) => {
+      throw new Error(`${error.message}: [${heads().join()}] picker ${$("changes-picker").textContent}`);
+    });
+    expect($("changes-picker").textContent!.includes("main→working tree"), `the picker says ${$("changes-picker").textContent}`);
+    await until("both comparisons", () => all(".change-editor", $("changes-list")).length === 2);
+    expect(one(".cm-deletedChunk", $("changes-list")).textContent!.includes("Two"), "the removed line is not shown");
+
+    // Staged changes are none; the picker goes back to everything uncommitted.
+    $("changes-picker").click();
+    const choose = async (label: string) => {
+      const item = await until(label, () => all(".side-menu .item").find((node) => node.querySelector(".label")?.textContent === label));
+      item.click();
+    };
+    await choose("Staged changes");
+    await until("no staged change", () => $("changes-list").querySelector(".side-empty .lead")?.textContent === "No changes");
+    $("changes-picker").click();
+    await choose("Uncommitted changes");
+    await until("the changes again", () => all(".change-editor", $("changes-list")).length === 2);
+
+    // Putting a change back writes the file at once, and Undo brings it back.
+    one(".cm-revert", $("changes-list")).dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await until("the change put back", async () => (await onDisk()) === "One\nTwo\nThree\n");
+    await until("the undo", () => !$("toast").hidden && $("toast").textContent!.includes("Undo"));
+    all("button", $("toast")).find((button) => button.textContent === "Undo")!.click();
+    await until("the change back", async () => (await onDisk()) === "One\nTwo, changed\nThree\n");
+    $("changes-close").click();
+  }],
+  ["the Files button shows a tree, a filter finds files and text, and a file opens in a tab to preview, edit and save", async () => {
+    const pane = newest();
+    const { term } = pane;
+    const repo = (await files("changes", { folder: `${state.snapshot.sessions.find((session) => session.folder)?.folder}/repo` })).changes!.root!;
+    const notes = `${repo}/notes.md`;
+    const onDisk = async () => (await files("read", { path: notes })).file?.text;
+    one(".side-tool[data-action=files]", pane.node).click();
+    // Everything in a section's top row shares one middle, as the buttons do.
+    const middle = (node: Element) => {
+      const box = node.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    const level = (what: string, node: Element) => expect(Math.abs(middle(node) - middle($("files-close"))) <= 1, `${what} sits ${Math.round(middle(node) - middle($("files-close")))} px off the buttons' middle`);
+    await until("the section", () => !$("files-section").hidden);
+    level("the title", one("#files-tabs .title"));
+    level("the picker", $("changes-picker").closest("section")!.hidden ? $("files-close") : $("changes-picker"));
+    const tree = () => all(".side-row", $("files-tree")).map((row) => `${row.dataset.kind ?? ""} ${row.querySelector(".name")!.textContent}`.trim());
+    await until("the tree", () => tree().join() === "untracked new.md,modified notes.md,README.md").catch((error) => {
+      throw new Error(`${error.message}: [${tree().join()}] under ${$("files-root").title}; changes ${JSON.stringify(shared.changes?.files.map((change) => `${change.kind} ${change.path}`))} at ${shared.changes?.root}`);
+    });
+
+    // A Markdown file opens as it reads, and its links open in Deck.
+    all(".side-row", $("files-tree")).find((row) => row.textContent?.includes("README.md"))!.click();
+    const page = () => document.querySelector<HTMLElement>("#files-docs .doc:not([hidden]) .markdown");
+    await until("the preview", () => page()?.querySelector("h1")?.textContent === "Title");
+    level("a tab", one("#files-tabs .tab"));
+    expect(page()!.querySelector("td")?.textContent === "1" && page()!.querySelector<HTMLInputElement>("li.task input")?.checked, "the table or the task did not show");
+    // HTML in the file shows as plain elements, and its scripts never run.
+    expect(page()!.querySelector("p[align=center] b")?.textContent === "Bold" && !page()!.querySelector("script") && !("ran" in window), "the file's HTML was not kept plain");
+    // What Obsidian and GitHub add: a callout, a highlight, math, a footnote, an alignment and a diagram.
+    expect(page()!.querySelector(".callout[data-callout=tip] .title")?.textContent === "Remember", "the callout did not show");
+    expect(page()!.querySelector("mark")?.textContent === "marked" && page()!.querySelector("sup.cite a")?.textContent === "1", "the highlight or the footnote did not show");
+    expect(page()!.querySelector<HTMLElement>("td:nth-child(2)")?.style.textAlign === "center", "the column was not centred");
+    await until("the math", () => page()?.querySelector(".math .katex"));
+    await until("the diagram", () => page()?.querySelector(".diagram svg"), 15000);
+    one("a.wiki", page()!).click();
+    await until("the linked note in a tab", () => all(".tab .name", $("files-tabs")).map((tab) => tab.textContent).join() === "README.md,notes.md");
+
+    // Its source edits and saves; a change made elsewhere comes in unless typing is in the way.
+    const view = (await until("the source", async () => {
+      const button = document.querySelector<HTMLElement>("#files-doc-head [aria-label=Source]");
+      if (document.querySelector("#files-docs .doc:not([hidden]) .cm-editor")) return true;
+      button?.click();
+      return false;
+    }), sideEditor());
+    view.dispatch({ changes: { from: view.state.doc.length, insert: "Four\n" } });
+    await until("the unsaved mark", () => document.querySelector(".tab.on .unsaved-dot"));
+    view.focus();
+    key("s", { metaKey: true });
+    await until("the save", async () => (await onDisk()) === "One\nTwo, changed\nThree\nFour\n" && !document.querySelector(".tab.on .unsaved-dot"));
+    await files("write", { path: notes, text: "One\nFive\n", force: true });
+    await until("the change made elsewhere", () => sideEditor().state.doc.toString() === "One\nFive\n", 8000);
+    sideEditor().dispatch({ changes: { from: 0, insert: "Mine\n" } });
+    await files("write", { path: notes, text: "Other\n", force: true });
+    await until("the banner", () => !$("files-banner").hidden, 8000);
+    all("button", $("files-banner")).find((button) => button.textContent === "Save mine")!.click();
+    await until("my text saved", async () => (await onDisk()) === "Mine\nOne\nFive\n" && $("files-banner").hidden);
+
+    // ⌘W in the editor closes its tab, not the pane.
+    sideEditor().focus();
+    key("w", { metaKey: true });
+    await until("the tab closed", () => all(".tab .name", $("files-tabs")).map((tab) => tab.textContent).join() === "README.md" && pane.node.isConnected);
+
+    // The filter finds a file by the letters of its name, and after `?`, text in the files.
+    const filter = $("files-filter");
+    const search = (text: string) => {
+      filter.value = text;
+      filter.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    key("p", { metaKey: true });
+    await until("the filter", () => document.activeElement === filter);
+    search("nts");
+    await until("the name found", () => document.querySelector("#files-tree .found-name .name")?.textContent === "notes.md");
+    search("?five");
+    await until("the text found", () => document.querySelector("#files-tree .found-line .found-text")?.textContent === "Five");
+    search("");
+
+    // ⌘-click on a path with a line opens the file there.
+    const type = (data: string) => term.textarea!.dispatchEvent(new InputEvent("input", { data, inputType: "insertText", bubbles: true }));
+    type(`clear && echo 'see notes.md:2'\r`);
+    const lines = () => Array.from({ length: term.buffer.active.length }, (_, row) => term.buffer.active.getLine(row)!.translateToString(true));
+    await until("the text", () => lines().some((line) => line.startsWith("see ")));
+    const link = (await linksOn(term, lines().findIndex((line) => line.startsWith("see ")) + 1)).find((found) => found.text === "notes.md:2");
+    expect(link, "no link to notes.md:2");
+    await clickLink(term, link);
+    await until("the file at its line", () => document.querySelector("#files-docs .doc:not([hidden]) .cm-editor") && sideEditor().state.doc.lineAt(sideEditor().state.selection.main.head).number === 2);
+
+    // The core tells which files a session's agent wrote.
+    const alpha = state.snapshot.sessions.find((session) => session.title === "Alpha")!;
+    const { changes } = await files("changes", { folder: repo, session: { agent: alpha.agent, id: alpha.id } });
+    expect(changes?.written?.join() === "notes.md", `Alpha wrote ${changes?.written}`);
+
+    while (document.querySelector(".tab")) one(".tab [aria-label=Close]", $("files-tabs")).click();
+    $("files-close").click();
+    one(".close", pane.node).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
   ["a pane takes a Mac's editing keys, ⌘K clears it, ⌘T and ⌘D open where it works, and dropped files come as paths", async () => {
@@ -1190,6 +1350,7 @@ export async function run(hold: boolean) {
   map.still = true;
   // Deck's waits on panes are shortened, and each step that tests one waits it out.
   Object.assign(timing, { quiet: 600, linger: 400, settle: 800 });
+  sideTiming.every = 400;
 
   // The window opens on someone's desk. Their own pointer, wheel and keys are
   // kept out of the page, so a stray move cannot disturb a step: a terminal

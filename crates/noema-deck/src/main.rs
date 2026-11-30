@@ -13,6 +13,7 @@ use clap::Parser;
 use noema_deck_cli::Cli;
 use noema_deck_core::{
     Deck, Snapshot,
+    files::{Reply as FilesReply, Request as FilesRequest, Target},
     fonts::{self, Font},
     map::Request as MapRequest,
     monitor::Sample,
@@ -20,11 +21,12 @@ use noema_deck_core::{
     search::{Hit, Query},
     usage::{LimitsRequest, Plan, Report},
 };
+use parking_lot::Mutex;
 #[cfg(target_os = "macos")]
 use tauri::menu::{
     AboutMetadata, HELP_SUBMENU_ID, Menu, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
 };
-use tauri::{AppHandle, State, webview::PageLoadEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, webview::PageLoadEvent};
 
 // Each command runs on a thread kept for work that waits: a map request may
 // read every session from disk, a usage request every record of the agents, a
@@ -59,6 +61,22 @@ async fn limits(deck: State<'_, Arc<Deck>>, request: LimitsRequest) -> Result<Ve
 #[tauri::command]
 async fn search(deck: State<'_, Arc<Deck>>, request: Query) -> Result<Vec<Hit>, String> {
     waiting(&deck, move |deck| deck.search(&request)).await
+}
+
+/// Folders, files and a repository's changes, for the side panel.
+#[tauri::command]
+async fn files(deck: State<'_, Arc<Deck>>, request: FilesRequest) -> Result<FilesReply, String> {
+    waiting(&deck, move |deck| deck.files(request)).await
+}
+
+/// Files and folders other programs asked the window to show, which the page
+/// takes when it starts and whenever it hears of more.
+#[derive(Default)]
+struct Opened(Mutex<Vec<Target>>);
+
+#[tauri::command]
+fn opened(opened: State<'_, Opened>) -> Vec<Target> {
+    std::mem::take(&mut *opened.0.lock())
 }
 
 /// What the machine is doing now.
@@ -105,8 +123,9 @@ fn main() -> Result<()> {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(menu);
-    builder
+    let app = builder
         .manage(Arc::new(deck))
+        .manage(Opened::default())
         .on_page_load(move |webview, payload| {
             if let (Some(mode), PageLoadEvent::Finished) = (&selftest, payload.event()) {
                 let hold = mode == "hold";
@@ -131,10 +150,28 @@ fn main() -> Result<()> {
             limits,
             search,
             monitor,
+            files,
+            opened,
             fonts,
             selftest_done
         ])
-        .run(tauri::generate_context!())?;
+        .build(tauri::generate_context!())?;
+    app.run(|app, event| {
+        // The Finder's Open With hands the window `file://` addresses, and
+        // `noema-deck open` and links elsewhere hand it Deck's own.
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Opened { urls } = event {
+            let targets = urls.iter().filter_map(|url| Target::from_address(url.as_str()));
+            app.state::<Opened>().0.lock().extend(targets);
+            let _ = app.emit("opened", ());
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app, event);
+    });
     Ok(())
 }
 

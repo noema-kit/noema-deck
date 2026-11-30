@@ -37,6 +37,7 @@ Claude Code, Codex and Antigravity keep every session, but as flat histories, on
 - **Your real sessions.** Deck opens each session in its agent's own interface and stores only which domains it belongs to. No copies, and no chat window of its own.
 - **Search what was said.** Find a session by its title, or by anything you or the agent said in it, across all three agents.
 - **Tiled terminal.** Run sessions and shells side by side, split a pane by dropping another on its edge, and find them where you left them next time. Each session shows whether its agent works, waits for you or has finished, and an agent at work when Deck quits finishes the job.
+- **Files and changes.** Beside the terminal, every change the active session's repository holds, against any base or worktree, and its files in tabs to read, edit or preview as Markdown. ⌘-click a path an agent prints to open it there, at its line; the Finder and `noema-deck open` open files in Deck too.
 - **Activity monitor.** Processors, memory, graphics, disks and network over the last two minutes, the busiest processes, and what each open pane's processes add up to.
 - **Usage and profile.** Each agent's plan limits, tokens by day, model and session, and a year of activity, read from the agents' own records.
 - **Made to fit.** Light and dark, a Galaxy theme, any installed font, zoom, and shortcuts you can rebind.
@@ -95,7 +96,7 @@ cargo run -- --help         # the command-line tool
 
 1. **Add a domain.** Double-click the map. Typing a folder path instead imports the folder's tree.
 2. **Add sessions.** Start a **New session** in a domain with any of the three agents, or bring in past ones with **Add existing**.
-3. **Work.** Click a session to open it, or press ⌘N for a new one and ⌘T for a shell. ⌘D splits the pane, ⌥⌘ and an arrow move between panes, ⌘-click opens a link or a file, ⌘F finds text, and ⌘1, ⌘2 and ⌘3 switch between map, terminal and monitor. ⌘/ lists every shortcut.
+3. **Work.** Click a session to open it, or press ⌘N for a new one and ⌘T for a shell. ⌘D splits the pane, ⌥⌘ and an arrow move between panes, ⌘-click opens a link or a file, ⇧⌘E and ⇧⌘G, or a pane's own buttons, show its files and changes, ⌘P goes to a file, ⌘F finds text, and ⌘1, ⌘2 and ⌘3 switch between map, terminal and monitor. ⌘/ lists every shortcut.
 
 ## How it works
 

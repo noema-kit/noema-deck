@@ -8,6 +8,7 @@ use parking_lot::Mutex;
 
 use crate::{
     agent::{self, Agent, Homes},
+    files::{self, Written},
     folder,
     map::{self, Map, Snapshot},
     monitor::{Monitor, Sample},
@@ -29,6 +30,8 @@ pub struct Deck {
     texts: Mutex<Texts>,
     /// Set up when the machine's activity is first asked for.
     monitor: Mutex<Option<Monitor>>,
+    /// The files each session's agent wrote, read when first asked for.
+    written: Mutex<Written>,
 }
 
 impl Deck {
@@ -51,6 +54,7 @@ impl Deck {
             asker: Arc::new(Asker::keeping(store.with_file_name("limits.json"))),
             texts: Mutex::default(),
             monitor: Mutex::default(),
+            written: Mutex::default(),
         };
         // So Settings opens on figures at hand: the agents' records are read,
         // and the agents asked for their limits, while nobody is waiting.
@@ -111,6 +115,16 @@ impl Deck {
             unset => unset.insert(Monitor::new()?),
         };
         monitor.sample(&panes)
+    }
+
+    /// Answers a request about files: a folder's entries, a file to open or
+    /// save, a repository's changes and a changed file's text before. The map
+    /// is held only to learn where a session's records are.
+    pub fn files(&self, request: files::Request) -> Result<files::Reply> {
+        files::handle(request, |session| {
+            let (records, folder) = self.map.lock().records(session)?;
+            self.written.lock().files(session, &records, folder.as_deref())
+        })
     }
 
     /// Answers a request about a pane. The map is held only for a moment
@@ -178,6 +192,9 @@ impl Deck {
                 reply.paths = Some(found.collect());
             }
             pane::Request::Follow { pane, link } => self.panes.follow(pane, &link)?,
+            pane::Request::Folder { pane } => {
+                reply.folder = Some(self.panes.folder(pane)?.display().to_string());
+            }
         }
         Ok(reply)
     }

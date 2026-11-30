@@ -81,6 +81,10 @@ pub enum Request {
         pane: PaneId,
         link: String,
     },
+    /// The folder the pane's process works in now, in full. Answered as `folder`.
+    Folder {
+        pane: PaneId,
+    },
 }
 
 /// The answer to a [`Request`], holding only what that request asks for.

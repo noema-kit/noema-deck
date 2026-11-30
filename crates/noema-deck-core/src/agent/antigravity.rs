@@ -31,9 +31,7 @@ pub(crate) const TRANSCRIPT: &str = ".system_generated/logs/transcript_full.json
 /// which keeps its folder beside it.
 pub(crate) fn transcripts(home: &Path) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
-    let editor = home.with_file_name("antigravity");
-    let apps = if editor == home { vec![editor] } else { vec![home.to_owned(), editor] };
-    for app in apps {
+    for app in apps(home) {
         for conversation in entries(&app.join("brain"))? {
             let transcript = conversation.join(TRANSCRIPT);
             if transcript.is_file() {
@@ -42,6 +40,23 @@ pub(crate) fn transcripts(home: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     Ok(found)
+}
+
+/// The transcript of the conversation `id`, kept by the CLI or the editor.
+pub(crate) fn transcript(home: &Path, id: &str) -> Option<PathBuf> {
+    if id.is_empty() || id.starts_with('.') || id.contains(['/', '\\']) {
+        return None;
+    }
+    apps(home)
+        .into_iter()
+        .map(|app| app.join("brain").join(id).join(TRANSCRIPT))
+        .find(|path| path.is_file())
+}
+
+/// The folders of the CLI, `home`, and of the editor, which keeps its own beside it.
+fn apps(home: &Path) -> Vec<PathBuf> {
+    let editor = home.with_file_name("antigravity");
+    if editor == home { vec![editor] } else { vec![home.to_owned(), editor] }
 }
 
 /// The Antigravity CLI's own folder: `$NOEMA_DECK_ANTIGRAVITY_HOME`, else

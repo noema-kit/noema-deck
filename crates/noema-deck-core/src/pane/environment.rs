@@ -18,12 +18,19 @@ const MARK: &str = "\0noema-deck-environment\0";
 /// profile is where the user set it. `None` while the shell would not say,
 /// in which case it is asked again next time, as a slow profile may answer then.
 pub(crate) fn login() -> Option<&'static [(String, String)]> {
-    static ENVIRONMENT: OnceLock<Vec<(String, String)>> = OnceLock::new();
-    if let Some(environment) = ENVIRONMENT.get() {
+    if let Some(environment) = known() {
         return Some(environment);
     }
     let environment = ask_shell()?;
     Some(ENVIRONMENT.get_or_init(|| environment))
+}
+
+static ENVIRONMENT: OnceLock<Vec<(String, String)>> = OnceLock::new();
+
+/// The login shell's environment if it has answered already, without asking
+/// it, for work that runs too often to wait on a slow profile.
+pub(crate) fn known() -> Option<&'static [(String, String)]> {
+    ENVIRONMENT.get().map(Vec::as_slice)
 }
 
 fn ask_shell() -> Option<Vec<(String, String)>> {

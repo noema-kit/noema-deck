@@ -17,6 +17,7 @@ interface Parts {
   "profile-name": HTMLInputElement;
   "font-search": HTMLInputElement;
   "namer-input": HTMLInputElement;
+  "files-filter": HTMLInputElement;
   "starter-domain": HTMLSelectElement;
   "usage-agent": HTMLSelectElement;
   "picker-add": HTMLButtonElement;
@@ -51,4 +52,56 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial
   const node = Object.assign(document.createElement(tag), props);
   node.append(...(children.filter(Boolean) as (Node | string)[]));
   return node;
+}
+
+/** Makes `node` hold `children` in place of what it held. */
+export function hold(node: Element, ...children: Child[]) {
+  node.replaceChildren(...(children.filter(Boolean) as (Node | string)[]));
+}
+
+/** A button that does `act` and names it under the pointer, as an icon alone does not. */
+export function button(className: string, content: Node | string, label: string, act: (event: MouseEvent) => unknown) {
+  const node = el("button", { className, type: "button", title: label }, content);
+  node.setAttribute("aria-label", label);
+  node.addEventListener("click", (event) => {
+    event.stopPropagation();
+    act(event);
+  });
+  return node;
+}
+
+/** Keeps a choice about the layout for the next run. The layout still works when it cannot be kept. */
+export function keep(name: string, value: string | number) {
+  try {
+    localStorage.setItem(`noema-deck-${name}`, String(value));
+  } catch {
+    // Nothing to do.
+  }
+}
+
+export function kept(name: string) {
+  try {
+    return localStorage.getItem(`noema-deck-${name}`);
+  } catch {
+    return null;
+  }
+}
+
+/** Follows the pointer from a press on `handle` until it lets go, calling `move` with each event and `done` at the end. */
+export function dragging(handle: HTMLElement, move: (event: PointerEvent) => void, done?: () => void) {
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add("held");
+    const held = new AbortController();
+    const stop = () => {
+      held.abort();
+      handle.classList.remove("held");
+      done?.();
+    };
+    handle.addEventListener("pointermove", move, { signal: held.signal });
+    handle.addEventListener("pointerup", stop, { signal: held.signal });
+    handle.addEventListener("pointercancel", stop, { signal: held.signal });
+  });
 }

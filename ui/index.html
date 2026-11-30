@@ -99,6 +99,69 @@
     <p id="shell-empty" class="note">No open session. Choose one from the list.</p>
   </section>
 
+  <!-- Beside the terminal, as in Claude's and Codex's desktop apps: every change
+       of the repository the active pane works in, and its files, open in tabs.
+       Either shows alone, both one above the other, or one fills the window. -->
+  <aside id="side" aria-label="Changes and files" hidden>
+    <div id="side-edge" role="separator" aria-label="Resize the side panel" title="Drag to resize"></div>
+    <section id="changes-section" class="side-section" aria-label="Changes" hidden>
+      <header class="section-head" data-tauri-drag-region>
+        <button id="changes-picker" class="picker" type="button" title="Repository and what to compare"></button>
+        <span class="gap" data-tauri-drag-region></span>
+        <button id="changes-wide" class="tool" type="button" title="Fill the window" aria-label="Fill the window">
+          <svg viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/></svg>
+        </button>
+        <button id="changes-close" class="tool" type="button" title="Close Changes" data-action="changes" aria-label="Close Changes">
+          <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </header>
+      <div id="changes-summary" class="section-bar"></div>
+      <ul id="changes-index" class="side-list" aria-label="Changed files" hidden></ul>
+      <ul id="changes-list" class="changes-list" aria-label="Changes"></ul>
+    </section>
+    <div id="side-split" class="side-split" role="separator" aria-label="Resize Changes and Files" hidden></div>
+    <section id="files-section" class="side-section" aria-label="Files" hidden>
+      <header class="section-head" data-tauri-drag-region>
+        <div id="files-tabs" class="file-tabs"></div>
+        <span class="gap" data-tauri-drag-region></span>
+        <button id="files-tree-toggle" class="tool" type="button" title="Show the tree" aria-label="Show the tree">
+          <svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11zM10 3.5v9"/></svg>
+        </button>
+        <button id="files-wide" class="tool" type="button" title="Fill the window" aria-label="Fill the window">
+          <svg viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/></svg>
+        </button>
+        <button id="files-close" class="tool" type="button" title="Close Files" data-action="files" aria-label="Close Files">
+          <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </header>
+      <div class="files-main">
+        <div id="files-doc" class="files-doc">
+          <div id="files-doc-head" class="section-bar"></div>
+          <div id="files-banner" role="status" hidden></div>
+          <div id="files-docs" class="files-docs">
+            <div id="files-empty" class="side-empty">
+              <svg viewBox="0 0 16 16"><path d="M2 4.6c0-.6.4-1.1 1-1.1h3.2l1.5 1.6H13c.6 0 1 .4 1 1v6.3c0 .6-.4 1.1-1 1.1H3c-.6 0-1-.5-1-1.1z"/></svg>
+              <p class="lead">Open files appear here</p>
+              <p>Pick a file in the tree, or ⌘-click a path in a pane.</p>
+            </div>
+          </div>
+        </div>
+        <div id="files-tree-column" class="files-tree-column">
+          <div class="filter">
+            <input id="files-filter" type="search" placeholder="Filter, or ? to search in files" data-action="go_to_file" aria-label="Filter files, or search in them" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="tree-bar">
+            <span id="files-root" class="root"></span>
+            <button id="files-fold" class="tool" type="button" title="Fold every folder" aria-label="Fold every folder">
+              <svg viewBox="0 0 16 16"><path d="M5 3l3 3 3-3M5 13l3-3 3 3"/></svg>
+            </button>
+          </div>
+          <ul id="files-tree" class="side-list" role="tree" aria-label="Files"></ul>
+        </div>
+      </div>
+    </section>
+  </aside>
+
   <!-- What the machine is doing: a card for each part of it, then the open panes and every process. -->
   <section id="monitor" aria-label="Monitor" hidden>
     <header data-tauri-drag-region>
