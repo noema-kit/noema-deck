@@ -108,7 +108,7 @@ impl Server {
             (
                 "POST",
                 route @ ("/map" | "/pane" | "/usage" | "/limits" | "/search" | "/monitor"
-                | "/files" | "/fonts"),
+                | "/files" | "/fonts" | "/hosts"),
             ) if request.is_json => match self.call(route, &request.body) {
                 Ok(body) => Response { status: "200 OK", kind: "application/json", body },
                 Err(error) => {
@@ -129,12 +129,14 @@ impl Server {
         } else if route == "/usage" {
             serde_json::to_vec(&self.deck.usage()?)
         } else if route == "/monitor" {
-            serde_json::to_vec(&self.deck.monitor()?)
+            serde_json::to_vec(&self.deck.monitor(&serde_json::from_slice(body).context(invalid)?)?)
         } else if route == "/limits" {
             let request: LimitsRequest = serde_json::from_slice(body).context(invalid)?;
             serde_json::to_vec(&self.deck.limits(request)?)
         } else if route == "/search" {
             serde_json::to_vec(&self.deck.search(&serde_json::from_slice(body).context(invalid)?)?)
+        } else if route == "/hosts" {
+            serde_json::to_vec(&self.deck.hosts(serde_json::from_slice(body).context(invalid)?)?)
         } else if route == "/files" {
             serde_json::to_vec(&self.deck.files(serde_json::from_slice(body).context(invalid)?)?)
         } else if route == "/pane" {

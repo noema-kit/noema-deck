@@ -27,6 +27,8 @@ export interface Session extends SessionKey {
   title: string;
   folder: string | null;
   updated: number;
+  /** The host it runs on, over SSH, where its folder then is. Left out on this machine. */
+  host?: string;
   domains: DomainId[];
 }
 
@@ -36,7 +38,7 @@ export interface MissingSession extends SessionKey {
 }
 
 /** A pane kept for the next run: a session, or a shell in a folder, with its keeper, which may still run it. */
-export type OpenPane = ({ kind: "session"; session: SessionKey } | { kind: "shell"; folder: string; name: string | null }) & { keeper?: string | null };
+export type OpenPane = ({ kind: "session"; session: SessionKey } | { kind: "shell"; folder: string; name: string | null; host?: string | null }) & { keeper?: string | null };
 export type Direction = "row" | "column";
 /**
  * How kept panes tile: a group of tabs, each a pane by its place in `open`,
@@ -85,6 +87,39 @@ export interface Snapshot {
   appearance: Appearance;
   shortcuts: Shortcuts;
   profile: Profile;
+  hosts: Host[];
+}
+
+/** A machine reached over SSH: one the person's `ssh` config names, or one added in Deck. */
+export interface Host {
+  name: string;
+  /** What `ssh` is given: the config's alias, or `user@machine`. */
+  address: string;
+  port?: number | null;
+  /** The folder shells and new sessions start in there. */
+  folder?: string | null;
+  /** Whether the `ssh` config names it, so Deck keeps only its folder. */
+  config: boolean;
+  /** Its user, machine and port as far as known. */
+  detail: string;
+  /** Whether Deck keeps a password for it, in the Keychain. The password itself never comes here. */
+  password?: boolean;
+  /** Whether the person took it out of the lists. */
+  hidden?: boolean;
+}
+
+/** Whether a host answered, and how. */
+export interface Probe {
+  reached: boolean;
+  millis: number;
+  system: string | null;
+  error: string | null;
+}
+
+/** The answer to a "hosts" request, holding what its command gives. */
+export interface HostsReply {
+  connected?: string[];
+  probe?: Probe;
 }
 
 /** The answer to a "pane" request, holding what its command gives. */
@@ -96,6 +131,7 @@ export interface PaneReply {
   exited?: boolean;
   paths?: (string | null)[];
   folder?: string;
+  note?: string; // Something to tell the person about the pane that opened.
 }
 
 /** Where a searched phrase was said in a session. */

@@ -1,0 +1,25 @@
+#!/bin/sh
+# A stand-in for the macOS Keychain's tool, for the tests and the self-test.
+# It keeps each password in a file beside itself, named after its account,
+# as the tool was given it.
+dir="$(dirname "$0")/kept"
+mkdir -p "$dir"
+if [ "$1" = -i ]; then
+    IFS= read -r line
+    eval "set -- $line"
+fi
+command=$1
+shift
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -a) account=$2; shift 2 ;;
+        -s) shift 2 ;;
+        -w) password=${2-}; shift ;;
+        *) shift ;;
+    esac
+done
+case "$command" in
+    add-generic-password) printf '%s' "$password" > "$dir/$account" ;;
+    find-generic-password) [ -f "$dir/$account" ] && cat "$dir/$account" && echo || exit 44 ;;
+    delete-generic-password) rm "$dir/$account" 2>/dev/null || exit 44 ;;
+esac

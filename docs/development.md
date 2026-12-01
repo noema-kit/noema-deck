@@ -9,6 +9,7 @@ cargo run -p noema-deck         # the desktop window
 cargo run -- serve              # the same map at http://127.0.0.1:4270
 cargo run -- sessions           # any command, without the window
 cargo run -- monitor            # what the machine is doing, once
+cargo run -- monitor --host lab # the same for a host, over SSH
 ```
 
 Plain `cargo` commands leave the window out, because it pulls in a web view. Name it with `-p noema-deck`, or use `--workspace`. The first build takes a few minutes, because development builds optimise the core and every dependency.
@@ -24,6 +25,9 @@ The interface in `ui/` is TypeScript, which `scripts/ui.sh` checks and builds in
 | `CODEX_HOME` | Where Codex keeps its sessions, as Codex itself reads it. |
 | `NOEMA_DECK_ANTIGRAVITY` | The Antigravity CLI executable, when it is not `agy` on the `PATH`. |
 | `NOEMA_DECK_ANTIGRAVITY_HOME` | Where Deck reads Antigravity's conversations, in place of `~/.gemini/antigravity-cli`. `agy` itself does not read it. |
+| `NOEMA_DECK_SSH` | The program Deck reaches hosts with, when it is not `ssh` on the `PATH`. |
+| `NOEMA_DECK_SSH_CONFIG` | The file Deck reads hosts from, in place of `~/.ssh/config`. `ssh` itself does not read it. |
+| `NOEMA_DECK_SECURITY` | The program Deck keeps hosts' passwords with, in place of the macOS Keychain's `/usr/bin/security`. |
 
 ## Check
 
@@ -36,7 +40,7 @@ scripts/selftest.sh
 
 `scripts/selftest.sh` builds the interface first, and that build fails on a type error. `npm run check` in `ui/` checks the types alone.
 
-The self-test drives the map, the session list, terminal tabs and groups, the side panel, the monitor, a new session, an import, Settings with its Profile and Usage pages, and shortcuts from inside the page. It uses a fixture store, fixture sessions with a reply's tokens each, a small Git repository, and stand-ins for Claude Code, Codex, Antigravity and the program that opens links, so it changes nothing of yours, and reads only what this machine is doing, for the monitor. It shortens Deck's waits on panes (`timing` in `ui/src/app.ts`), and each step that tests one waits it out, so a run takes about half a minute. The steps build on one another, so they run as a whole.
+The self-test drives the map, the session list, terminal tabs and groups, the side panel, the monitor, a new session, an import, hosts, Settings with its Profile, Usage and Hosts pages, and shortcuts from inside the page. It uses a fixture store, fixture sessions with a reply's tokens each, a small Git repository, an `ssh` config that names one host, and stand-ins for Claude Code, Codex, Antigravity, `ssh`, which runs what it is given on this machine and wants a password of one host, the Keychain, and the program that opens links, so it changes nothing of yours, and reads only what this machine is doing, for the monitor. It shortens Deck's waits on panes (`timing` in `ui/src/app.ts`), and each step that tests one waits it out, so a run takes about half a minute. The steps build on one another, so they run as a whole.
 
 By default the local server gives the page to a headless Chrome, so no window opens and nothing takes your focus; `CHROME` names another Chromium browser. `scripts/selftest.sh window` runs it in the real desktop window instead, which also proves what only the window does: its commands, its version and zooming. Run that before a release, with the window in front and your hands off it: out of sight a page's timers run slow, so the run stops and says so. The last line of the report gives the time a run took.
 

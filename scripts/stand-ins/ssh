@@ -1,0 +1,36 @@
+#!/bin/sh
+# A stand-in for `ssh`, for the tests and the self-test. It runs what it is
+# given on this machine, says which host it reached, and keeps a file beside
+# itself for each host whose connection is open.
+dir=$(dirname "$0")
+control=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o|-p) shift 2 ;;
+        -O) control=$2; shift 2 ;;
+        --) shift; break ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+host=$1
+shift
+if [ -n "$control" ]; then
+    [ -f "$dir/reached-$host" ] || exit 1
+    [ "$control" != exit ] || rm "$dir/reached-$host"
+    exit 0
+fi
+# A host with a lock wants its password, which `ssh` asks of the program it
+# was told to ask, and here of no terminal.
+if [ -f "$dir/lock-$host" ] && [ ! -f "$dir/reached-$host" ]; then
+    given=
+    [ -z "${SSH_ASKPASS-}" ] || given=$("$SSH_ASKPASS" "$host's password: ")
+    if [ "$given" != "$(cat "$dir/lock-$host")" ]; then
+        echo "$host: Permission denied (publickey,password)." >&2
+        exit 255
+    fi
+fi
+touch "$dir/reached-$host"
+[ $# -eq 0 ] && { echo "reached $host"; exec sh -i; }
+case "$1" in "exec sh -c"*) echo "reached $host" ;; esac
+exec sh -c "$*"

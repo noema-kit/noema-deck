@@ -15,6 +15,7 @@
 //! | [`search`] | Sessions found by what was said in them |
 //! | [`files`] | Folders, files and Git changes, for the side panel |
 //! | [`monitor`] | What the machine is doing, and each pane's part in it |
+//! | [`host`] | Machines reached over SSH, and what runs on them |
 //! | [`fonts`] | The typefaces installed on this machine |
 //! | [`deck`] | One running Deck, shared by every window and connection |
 
@@ -24,6 +25,7 @@ pub mod domain;
 pub mod files;
 pub mod folder;
 pub mod fonts;
+pub mod host;
 pub mod import;
 pub mod map;
 pub mod monitor;

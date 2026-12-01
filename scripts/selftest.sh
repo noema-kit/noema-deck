@@ -131,6 +131,15 @@ while read -r line; do echo "got $line"; done
 EOF
 chmod +x "$work/agent"
 
+# A host reached over SSH: an `ssh` config that names one, and the stand-in for
+# `ssh`, which keeps its files beside itself.
+printf 'Host lab\n  HostName lab.example\n  User me\n  Port 2222\nHost *.example\n  User nobody\n' > "$work/ssh_config"
+cp scripts/stand-ins/ssh "$work/ssh"
+
+# One host wants a password, and the Keychain's tool has its stand-in too.
+printf 'open sesame' > "$work/lock-me@vault.example"
+cp scripts/stand-ins/security "$work/security"
+
 # Codex chooses a new session's ID itself. Its stand-in stores one at once.
 cat > "$work/codex-agent" <<EOF
 #!/bin/sh
@@ -169,6 +178,9 @@ export NOEMA_DECK_CODEX="$work/codex-agent"
 export NOEMA_DECK_ANTIGRAVITY_HOME="$agy"
 export NOEMA_DECK_ANTIGRAVITY="$work/agy-agent"
 export NOEMA_DECK_OPEN="$work/opener"
+export NOEMA_DECK_SSH="$work/ssh"
+export NOEMA_DECK_SSH_CONFIG="$work/ssh_config"
+export NOEMA_DECK_SECURITY="$work/security"
 export SHELL=/bin/sh
 export NOEMA_DECK_SELFTEST="$mode"
 

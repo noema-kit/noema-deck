@@ -22,10 +22,12 @@ pub use self::{
 use crate::{
     agent::{self, Agent, Homes, Launch, claude},
     domain::DomainId,
-    folder, import,
+    folder,
+    host::{self, Host, Secret, secret},
+    import,
     pane::PaneId,
     session::{Session, SessionKey},
-    store::{self, Store},
+    store::{self, RemoteSession, Store},
 };
 
 pub struct Map {
@@ -53,6 +55,24 @@ struct Started {
     unknown: Option<Unknown>,
 }
 
+impl From<RemoteSession> for Session {
+    fn from(kept: RemoteSession) -> Self {
+        Self {
+            key: kept.key,
+            title: kept.title,
+            folder: Some(kept.folder.into()),
+            updated: kept.updated,
+            host: Some(kept.host),
+        }
+    }
+}
+
+/// The time now, in Unix seconds.
+fn now() -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs());
+    i64::try_from(now).unwrap_or(0)
+}
+
 /// The start of the key a session has until its agent chooses the ID.
 const STAND_IN: &str = "new-";
 
@@ -68,6 +88,8 @@ pub struct Plan {
     pub key: SessionKey,
     pub launch: Launch,
     unknown: Option<Unknown>,
+    /// For a session on a host: the host's name, and the folder there.
+    remote: Option<(String, String)>,
 }
 
 impl Map {
@@ -120,7 +142,10 @@ impl Map {
                 self.store.move_domains(&places)?;
             }
             Request::MoveDomains { moves } => self.store.move_domains(&moves)?,
-            Request::DeleteDomain { domain } => self.store.delete_domain(domain)?,
+            Request::DeleteDomain { domain } => {
+                self.store.delete_domain(domain)?;
+                self.let_go()?;
+            }
             Request::Link { parent, child } => self.store.link(parent, child)?,
             Request::Unlink { parent, child } => self.store.unlink(parent, child)?,
             Request::Assign { domain, sessions } => {
@@ -128,14 +153,75 @@ impl Map {
                     self.store.assign(domain, session)?;
                 }
             }
-            Request::Unassign { domain, session } => self.store.unassign(domain, &session)?,
+            Request::Unassign { domain, session } => {
+                self.store.unassign(domain, &session)?;
+                self.let_go()?;
+            }
             Request::RenameSession { session, title } => self.rename_session(&session, &title)?,
             Request::KeepPanes { panes } => self.store.set_open_panes(panes)?,
             Request::SetAppearance { appearance } => self.store.set_appearance(appearance)?,
             Request::SetShortcuts { shortcuts } => self.store.set_shortcuts(shortcuts)?,
             Request::SetProfile { profile } => self.store.set_profile(profile)?,
+            Request::SaveHost { host, was, password } => {
+                self.keep_host(host, was.as_deref(), password.as_ref().map(Secret::as_str))?;
+            }
+            Request::RemoveHost { name } => {
+                if self.keeps_password(&name)? {
+                    secret::forget(&name);
+                }
+                self.store.remove_host(&name)?;
+            }
         }
         self.snapshot()
+    }
+
+    /// Keeps a host with what the person gave for its password: a new one
+    /// goes to the Keychain, an empty one is forgotten, and none leaves the
+    /// one kept, which follows the host to a new name. Whether one is kept
+    /// is Deck's to say, whatever the interface sent.
+    fn keep_host(&self, host: Host, was: Option<&str>, password: Option<&str>) -> Result<()> {
+        let host = host::checked(host)?;
+        let old = was.unwrap_or(&host.name);
+        let had = self.keeps_password(old)?;
+        let password = match password {
+            Some("") | None if !had => false,
+            Some("") => {
+                secret::forget(old);
+                false
+            }
+            Some(new) => {
+                if had && old != host.name {
+                    secret::forget(old);
+                }
+                secret::keep(&host.name, new)?;
+                true
+            }
+            None if old != host.name => {
+                let moved = secret::kept(old);
+                if let Some(kept) = &moved {
+                    secret::keep(&host.name, kept)?;
+                }
+                secret::forget(old);
+                moved.is_some()
+            }
+            None => true,
+        };
+        self.store.save_host(Host { password, ..host }, was)
+    }
+
+    /// Whether a password is kept for the host called `name`.
+    fn keeps_password(&self, name: &str) -> Result<bool> {
+        Ok(self.store.hosts()?.iter().any(|kept| kept.name == name && kept.password))
+    }
+
+    /// The host called `name`, or `name` taken as an address.
+    pub fn host(&self, name: &str) -> Result<Host> {
+        host::find(&self.store.hosts()?, name)
+    }
+
+    /// Every host Deck knows.
+    pub fn hosts(&self) -> Result<Vec<Host>> {
+        Ok(host::all(&self.store.hosts()?))
     }
 
     pub fn snapshot(&self) -> Result<Snapshot> {
@@ -178,20 +264,36 @@ impl Map {
     }
 
     /// Plans a new session with `agent` on `domain`, in `folder` and under
-    /// `name` if one is given. Nothing is recorded until it is running.
+    /// `name` if one is given: on this machine, or on `host`, where `folder`
+    /// then is. Nothing is recorded until it is running.
     pub fn plan_start(
         &mut self,
         domain: DomainId,
         agent: Agent,
         folder: &str,
         name: Option<&str>,
+        host: Option<&Host>,
     ) -> Result<Plan> {
         self.store.require(domain)?;
-        let folder = folder::from_label(folder);
         let id = Uuid::new_v4().to_string();
+        if let Some(host) = host {
+            // Deck cannot read a host's records, so it can follow only a
+            // session whose ID it chose, which only Claude Code takes.
+            ensure!(
+                agent == Agent::Claude,
+                "On a host, Deck starts Claude Code sessions for now. Codex and Antigravity choose a session's ID themselves, and Deck cannot read it there yet."
+            );
+            let folder = host.folder_for(folder).unwrap_or("~").to_owned();
+            let mut command = vec![claude::program()];
+            command.extend(claude::start_args(&id, name));
+            let launch = host::running(host, &folder, &command)?;
+            let remote = Some((host.name.clone(), folder));
+            return Ok(Plan { key: SessionKey { agent, id }, launch, unknown: None, remote });
+        }
+        let folder = folder::from_label(folder);
         if agent == Agent::Claude {
             let launch = claude::start(&id, &folder, name)?;
-            return Ok(Plan { key: SessionKey { agent, id }, launch, unknown: None });
+            return Ok(Plan { key: SessionKey { agent, id }, launch, unknown: None, remote: None });
         }
         let launch = agent::start(agent, &folder)?;
         let canonical = fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
@@ -213,7 +315,7 @@ impl Map {
         };
         // A stand-in until the agent has chosen the ID.
         let key = SessionKey { agent, id: format!("{STAND_IN}{id}") };
-        Ok(Plan { key, launch, unknown: Some(unknown) })
+        Ok(Plan { key, launch, unknown: Some(unknown), remote: None })
     }
 
     /// Assigns the session now running in `pane` to `domain`, so it shows there
@@ -225,17 +327,25 @@ impl Map {
         pane: PaneId,
         name: Option<&str>,
     ) -> Result<()> {
-        let Plan { key, launch, unknown } = plan;
+        let Plan { key, launch, unknown, remote } = plan;
         self.store.assign(domain, &key)?;
-        self.store.set_last_folder(&launch.folder)?;
         self.store.set_last_agent(key.agent)?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs());
         let name = name.and_then(agent::clean_title);
+        let title = name.clone().unwrap_or_else(|| "New session".into());
+        if let Some((host, folder)) = remote {
+            // Deck keeps what it knows of a session on a host, as nothing here lists it.
+            let kept = RemoteSession { key, host, title, folder, updated: now(), named: false };
+            self.store.keep_remote(kept.clone())?;
+            self.sessions.insert(0, kept.into());
+            return Ok(());
+        }
+        self.store.set_last_folder(&launch.folder)?;
         let session = Session {
             key: key.clone(),
-            title: name.clone().unwrap_or_else(|| "New session".into()),
+            title,
             folder: Some(launch.folder),
-            updated: i64::try_from(now).unwrap_or(0),
+            updated: now(),
+            host: None,
         };
         self.sessions.insert(0, session);
         self.started.push(Started { pane, key, name, unknown });
@@ -267,9 +377,38 @@ impl Map {
         self.store.forget_session(&key)
     }
 
+    /// Gives a session on a host a title in Deck's own record of it: the one
+    /// the host keeps for it, unless the person has `named` it in Deck since,
+    /// or the name the person now gives it. It also counts as used just now.
+    pub fn retitle(&mut self, key: &SessionKey, title: &str, named: bool) -> Result<()> {
+        let title = agent::clean_title(title).context("Enter a name for the session")?;
+        let kept = self.store.remote_sessions()?.into_iter().find(|kept| &kept.key == key);
+        let Some(mut kept) = kept else { return Ok(()) };
+        if named || !kept.named {
+            kept.title = title;
+        }
+        kept.named |= named;
+        kept.updated = now();
+        self.store.keep_remote(kept)?;
+        self.refresh()
+    }
+
+    /// Lets go of the sessions on hosts that are in no domain any more.
+    /// Nothing else lists them, so they would stay behind unseen.
+    fn let_go(&mut self) -> Result<()> {
+        let held: HashSet<SessionKey> =
+            self.store.assignments()?.into_iter().map(|(_, key)| key).collect();
+        self.store.retain_remote(|kept| held.contains(&kept.key))?;
+        self.sessions.retain(|session| session.host.is_none() || held.contains(&session.key));
+        Ok(())
+    }
+
     /// Names a session where its agent keeps names, so the agent shows it too.
     /// A session not stored yet keeps the name until it is.
     fn rename_session(&mut self, key: &SessionKey, title: &str) -> Result<()> {
+        if self.session(key).is_some_and(|session| session.host.is_some()) {
+            return self.retitle(key, title, true);
+        }
         if let Some(started) = self.started.iter_mut().find(|started| &started.key == key) {
             let name = agent::clean_title(title).context("Enter a name for the session")?;
             for session in self.sessions.iter_mut().filter(|session| &session.key == key) {
@@ -304,6 +443,10 @@ impl Map {
         let waiting =
             |session: &Session| self.started.iter().any(|started| started.key == session.key);
         self.sessions.retain(waiting);
+        // The sessions Deck keeps on hosts take their place by when they were last used.
+        self.let_go()?;
+        listed.extend(self.store.remote_sessions()?.into_iter().map(Session::from));
+        listed.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.key.cmp(&b.key)));
         self.sessions.extend(listed);
         Ok(())
     }
@@ -469,7 +612,7 @@ mod tests {
         let top = map.add_domain("Top", None)?;
         let work = folder.path().to_str().context("folder name")?;
 
-        let plan = map.plan_start(top, Agent::Claude, work, None)?;
+        let plan = map.plan_start(top, Agent::Claude, work, None, None)?;
         let (key, args) = (plan.key.clone(), plan.launch.args.clone());
         map.record_start(top, plan, PANE, None)?;
         let snapshot = snapshot(&map)?;
@@ -485,8 +628,8 @@ mod tests {
         assert_eq!(snapshot["missing"], json!([]));
         assert_eq!(snapshot["last_folder"], json!(folder::label(folder.path())));
         assert_eq!(snapshot["last_agent"], "claude");
-        assert!(map.plan_start(DomainId::new(9), Agent::Claude, work, None).is_err());
-        assert!(map.plan_start(top, Agent::Claude, "/no/such/folder", None).is_err());
+        assert!(map.plan_start(DomainId::new(9), Agent::Claude, work, None, None).is_err());
+        assert!(map.plan_start(top, Agent::Claude, "/no/such/folder", None, None).is_err());
         Ok(())
     }
 
@@ -496,10 +639,10 @@ mod tests {
         let mut map = map(folder.path())?;
         let top = map.add_domain("Top", None)?;
         let work = folder.path().to_str().context("folder name")?;
-        let plan = map.plan_start(top, Agent::Claude, work, None)?;
+        let plan = map.plan_start(top, Agent::Claude, work, None, None)?;
         let used = plan.key.clone();
         map.record_start(top, plan, PaneId::new(1), None)?;
-        let plan = map.plan_start(top, Agent::Claude, work, None)?;
+        let plan = map.plan_start(top, Agent::Claude, work, None, None)?;
         let unused = plan.key.clone();
         map.record_start(top, plan, PaneId::new(2), None)?;
         let line = json!({ "type": "ai-title", "aiTitle": "Used", "cwd": work });
@@ -535,7 +678,7 @@ mod tests {
         assert_eq!(named["title"], "Named");
         let top = map.add_domain("Top", None)?;
         let work = folder.path().to_str().context("folder name")?;
-        let plan = map.plan_start(top, Agent::Claude, work, None)?;
+        let plan = map.plan_start(top, Agent::Claude, work, None, None)?;
         let unstored = plan.key.clone();
         map.record_start(top, plan, PANE, None)?;
         let args = json!({ "session": unstored, "title": "Before its prompt" });
@@ -588,6 +731,7 @@ mod tests {
             Agent::Codex,
             work.to_str().context("folder name")?,
             Some("Named"),
+            None,
         )?;
         let given = plan.key.clone();
         assert!(plan.launch.args.is_empty() && given.id.starts_with(STAND_IN));
@@ -616,14 +760,14 @@ mod tests {
         let top = map.add_domain("Top", None)?;
         let work = fs::canonicalize(folder.path())?;
         let work = work.to_str().context("folder name")?;
-        let plan = map.plan_start(top, Agent::Codex, work, None)?;
+        let plan = map.plan_start(top, Agent::Codex, work, None, None)?;
         map.record_start(top, plan, PANE, None)?;
 
-        let refused = map.plan_start(top, Agent::Codex, work, None);
+        let refused = map.plan_start(top, Agent::Codex, work, None, None);
 
         assert!(refused.is_err_and(|error| error.to_string().contains("first prompt")));
-        assert!(map.plan_start(top, Agent::Antigravity, work, None).is_ok());
-        assert!(map.plan_start(top, Agent::Claude, work, None).is_ok());
+        assert!(map.plan_start(top, Agent::Antigravity, work, None, None).is_ok());
+        assert!(map.plan_start(top, Agent::Claude, work, None, None).is_ok());
         Ok(())
     }
 
@@ -646,8 +790,13 @@ mod tests {
         let mut earlier = map(folder.path())?;
         let top = earlier.add_domain("Top", None)?;
         let work = fs::canonicalize(folder.path())?;
-        let plan =
-            earlier.plan_start(top, Agent::Codex, work.to_str().context("folder name")?, None)?;
+        let plan = earlier.plan_start(
+            top,
+            Agent::Codex,
+            work.to_str().context("folder name")?,
+            None,
+            None,
+        )?;
         earlier.record_start(top, plan, PANE, None)?;
         earlier.store.assign(top, &SessionKey { agent: Agent::Claude, id: LISTED.into() })?;
         drop(earlier);
@@ -696,6 +845,44 @@ mod tests {
         assert!(refused.is_err_and(|error| error.to_string().contains("loop")));
         assert_eq!(snapshot(&map)?["links"], json!([[1, 2]]));
         assert!(ask(&mut map, "explode", json!({})).is_err());
+        Ok(())
+    }
+    #[test]
+    fn a_session_started_on_a_host_is_kept_by_deck_until_it_leaves_its_last_domain() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut map = map(folder.path())?;
+        let top = map.add_domain("System", None)?;
+        let host = Host { name: "lab".into(), address: "me@lab".into(), ..Host::default() };
+
+        // Only Claude Code takes the ID Deck chooses, which is all Deck can follow there.
+        assert!(map.plan_start(top, Agent::Codex, "~/work", None, Some(&host)).is_err());
+        let plan = map.plan_start(top, Agent::Claude, "~/work", Some("Kernel"), Some(&host))?;
+        assert!(plan.launch.args.iter().any(|arg| arg == "me@lab"));
+        let key = plan.key.clone();
+        map.record_start(top, plan, PANE, Some("Kernel"))?;
+        // Closing its pane leaves it be, though Claude Code on this machine never lists it.
+        map.settle(PANE)?;
+
+        let snapshot = map.snapshot()?;
+        let kept =
+            snapshot.sessions.iter().find(|session| session.key == key).context("not listed")?;
+        assert_eq!((kept.title.as_str(), kept.host.as_deref()), ("Kernel", Some("lab")));
+        assert_eq!((kept.folder.as_deref(), kept.domains.as_slice()), (Some("~/work"), &[top][..]));
+        assert!(snapshot.missing.is_empty());
+
+        // The host's own title is taken until the person names the session in Deck.
+        map.retitle(&key, "Fix the scheduler", false)?;
+        assert_eq!(
+            map.session(&key).map(|session| session.title.as_str()),
+            Some("Fix the scheduler")
+        );
+        map.handle(Request::RenameSession { session: key.clone(), title: "Mine".into() })?;
+        map.retitle(&key, "Fix the scheduler", false)?;
+        assert_eq!(map.session(&key).map(|session| session.title.as_str()), Some("Mine"));
+
+        let after = map.handle(Request::Unassign { domain: top, session: key.clone() })?;
+        assert!(after.sessions.iter().all(|session| session.key != key));
+        assert!(map.store.remote_sessions()?.is_empty());
         Ok(())
     }
 }

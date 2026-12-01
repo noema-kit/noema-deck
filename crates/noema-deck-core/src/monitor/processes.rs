@@ -50,21 +50,21 @@ pub struct Process {
     pub pane: Option<PaneId>,
 }
 
-/// One line of `ps`.
+/// One line of `ps`, or a process as a host's own records describe it.
 #[derive(Debug, PartialEq)]
-struct Row {
-    pid: u32,
-    parent: u32,
-    user: String,
-    memory: u64,
-    partial: bool,
+pub(crate) struct Row {
+    pub(crate) pid: u32,
+    pub(crate) parent: u32,
+    pub(crate) user: String,
+    pub(crate) memory: u64,
+    pub(crate) partial: bool,
     /// The processor time used so far, in seconds.
-    spent: f64,
-    name: String,
+    pub(crate) spent: f64,
+    pub(crate) name: String,
 }
 
 impl Row {
-    fn parse(line: &str) -> Option<Self> {
+    pub(crate) fn parse(line: &str) -> Option<Self> {
         let mut rest = line;
         let mut field = || {
             let (field, after) = rest.trim_start().split_once(char::is_whitespace)?;
@@ -110,7 +110,7 @@ fn seconds(time: &str) -> Option<f64> {
 
 /// The processes, and the processor time each had used at the last reading.
 #[derive(Default)]
-pub(super) struct Processes {
+pub(crate) struct Processes {
     spent: HashMap<u32, f64>,
     /// When `ps` last answered. The time between two answers is what the
     /// processor time gained is a share of, however long the rest of a
@@ -142,7 +142,11 @@ impl Processes {
 
     /// Turns a reading into processes, each with the share of a processor it
     /// used over `elapsed`. A process not seen before has used none yet.
-    fn take(&mut self, rows: impl Iterator<Item = Row>, elapsed: Duration) -> Vec<Process> {
+    pub(crate) fn take(
+        &mut self,
+        rows: impl Iterator<Item = Row>,
+        elapsed: Duration,
+    ) -> Vec<Process> {
         let seconds = elapsed.as_secs_f64();
         let mut spent = HashMap::new();
         let mut processes: Vec<_> = rows

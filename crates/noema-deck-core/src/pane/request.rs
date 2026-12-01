@@ -33,6 +33,9 @@ pub enum Request {
         folder: String,
         /// A name for the session. Optional.
         name: Option<String>,
+        /// The host to start it on, over SSH, where `folder` then is.
+        #[serde(default)]
+        host: Option<String>,
         rows: u16,
         cols: u16,
         #[serde(default)]
@@ -45,6 +48,11 @@ pub enum Request {
         folder: String,
         #[serde(default)]
         beside: Option<PaneId>,
+        /// The host to open the shell on, over SSH: one Deck knows by name,
+        /// or an address. `folder` is then a folder there, or empty for the
+        /// one kept for the host.
+        #[serde(default)]
+        host: Option<String>,
         rows: u16,
         cols: u16,
         /// As for [`Request::Open`].
@@ -105,4 +113,7 @@ pub struct Reply {
     pub paths: Option<Vec<Option<String>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// Something to tell the person about the pane that opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }

@@ -15,8 +15,9 @@ use noema_deck_core::{
     Deck, Snapshot,
     files::{Reply as FilesReply, Request as FilesRequest, Target},
     fonts::{self, Font},
+    host::{Reply as HostReply, Request as HostRequest},
     map::Request as MapRequest,
-    monitor::Sample,
+    monitor::{Request as MonitorRequest, Sample},
     pane::{Reply as PaneReply, Request as PaneRequest},
     search::{Hit, Query},
     usage::{LimitsRequest, Plan, Report},
@@ -79,10 +80,16 @@ fn opened(opened: State<'_, Opened>) -> Vec<Target> {
     std::mem::take(&mut *opened.0.lock())
 }
 
+/// The hosts reached over SSH: which are connected, and whether one answers.
+#[tauri::command]
+async fn hosts(deck: State<'_, Arc<Deck>>, request: HostRequest) -> Result<HostReply, String> {
+    waiting(&deck, move |deck| deck.hosts(request)).await
+}
+
 /// What the machine is doing now.
 #[tauri::command]
-async fn monitor(deck: State<'_, Arc<Deck>>) -> Result<Sample, String> {
-    waiting(&deck, Deck::monitor).await
+async fn monitor(deck: State<'_, Arc<Deck>>, request: MonitorRequest) -> Result<Sample, String> {
+    waiting(&deck, move |deck| deck.monitor(&request)).await
 }
 
 /// Runs `work` on the runtime's threads for blocking work.
@@ -111,6 +118,8 @@ fn selftest_done(app: AppHandle, report: String, failed: bool) {
 fn main() -> Result<()> {
     // Deck starts this program again to keep each pane.
     noema_deck_core::pane::keep_if_asked();
+    // And `ssh` starts it to ask for a host's password.
+    noema_deck_core::host::answer_if_asked();
     let cli = Cli::parse();
     if let Some(command) = cli.command {
         return noema_deck_cli::run(cli.store.as_deref(), command);
@@ -150,6 +159,7 @@ fn main() -> Result<()> {
             limits,
             search,
             monitor,
+            hosts,
             files,
             opened,
             fonts,

@@ -10,7 +10,29 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
 use super::Store;
-use crate::{agent::Agent, session::SessionKey};
+use crate::{
+    agent::Agent,
+    host::{self, Host},
+    session::SessionKey,
+};
+
+/// A session on a host, as Deck keeps it: Deck started it there, and cannot
+/// read the host's records as it reads this machine's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteSession {
+    #[serde(flatten)]
+    pub key: SessionKey,
+    pub host: String,
+    pub title: String,
+    /// The folder it runs in, on the host.
+    pub folder: String,
+    /// When Deck last ran it, in Unix seconds.
+    pub updated: i64,
+    /// Whether the person named it in Deck, so the host's own title for it
+    /// no longer replaces Deck's.
+    #[serde(default)]
+    pub named: bool,
+}
 
 /// The panes open when Deck last stopped, so the next run can open them again.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -34,6 +56,9 @@ pub enum OpenPane {
     Shell {
         folder: String,
         name: Option<String>,
+        /// The host it runs on, reached over SSH. This machine when none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         keeper: Option<String>,
     },
@@ -276,6 +301,54 @@ impl Store {
         self.set_setting("open_panes", &serde_json::to_string(&panes)?)
     }
 
+    /// The sessions Deck started on hosts.
+    pub fn remote_sessions(&self) -> Result<Vec<RemoteSession>> {
+        let text = self.setting("remote_sessions")?;
+        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+    }
+
+    /// Keeps `session`, in place of what was kept of it before.
+    pub fn keep_remote(&self, session: RemoteSession) -> Result<()> {
+        let mut sessions = self.remote_sessions()?;
+        sessions.retain(|kept| kept.key != session.key);
+        sessions.push(session);
+        self.set_setting("remote_sessions", &serde_json::to_string(&sessions)?)
+    }
+
+    /// Keeps only the sessions on hosts that `keep` says to.
+    pub fn retain_remote(&self, keep: impl Fn(&RemoteSession) -> bool) -> Result<()> {
+        let mut sessions = self.remote_sessions()?;
+        let before = sessions.len();
+        sessions.retain(keep);
+        if sessions.len() == before {
+            return Ok(());
+        }
+        self.set_setting("remote_sessions", &serde_json::to_string(&sessions)?)
+    }
+
+    /// The hosts added in Deck, and the folder kept for each host of the
+    /// person's `ssh` config. What this Deck cannot read is none.
+    pub fn hosts(&self) -> Result<Vec<Host>> {
+        let text = self.setting("hosts")?;
+        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+    }
+
+    /// Keeps `host`, in place of the one called `was` when it was renamed.
+    pub fn save_host(&self, host: Host, was: Option<&str>) -> Result<()> {
+        let host = host::checked(host)?;
+        let mut hosts = self.hosts()?;
+        hosts.retain(|kept| kept.name != host.name && Some(kept.name.as_str()) != was);
+        hosts.push(host);
+        self.set_setting("hosts", &serde_json::to_string(&hosts)?)
+    }
+
+    /// Forgets what Deck keeps of the host called `name`.
+    pub fn remove_host(&self, name: &str) -> Result<()> {
+        let mut hosts = self.hosts()?;
+        hosts.retain(|kept| kept.name != name);
+        self.set_setting("hosts", &serde_json::to_string(&hosts)?)
+    }
+
     /// How Deck looks. What an older or newer Deck wrote and this one cannot
     /// read is the default.
     pub fn appearance(&self) -> Result<Appearance> {
@@ -349,8 +422,18 @@ mod tests {
         let session = SessionKey { agent: Agent::Claude, id: "a".into() };
         let open = vec![
             OpenPane::Session { session, keeper: Some("19ad-1".into()) },
-            OpenPane::Shell { folder: "~/work".into(), name: Some("Build".into()), keeper: None },
-            OpenPane::Shell { folder: "~".into(), name: None, keeper: None },
+            OpenPane::Shell {
+                folder: "~/work".into(),
+                name: Some("Build".into()),
+                host: None,
+                keeper: None,
+            },
+            OpenPane::Shell {
+                folder: "~".into(),
+                name: None,
+                host: Some("lab".into()),
+                keeper: None,
+            },
         ];
         // Two tabs beside a pane kept before Deck had tabs.
         let tabs = Layout::Tabs { tabs: vec![1, 2], front: 2 };

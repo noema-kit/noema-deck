@@ -1,6 +1,6 @@
 # Design
 
-Deck sorts Claude Code, Codex and Antigravity sessions by domain, runs them in tabbed terminal panes beside the files they work on, and shows what the machine is doing meanwhile. [Architecture](architecture.md) says how it is built.
+Deck sorts Claude Code, Codex and Antigravity sessions by domain, runs them in tabbed terminal panes beside the files they work on, on this machine or on a host over SSH, and shows what either is doing meanwhile. [Architecture](architecture.md) says how it is built.
 
 ## Principles
 
@@ -28,12 +28,12 @@ The session list runs down the left, and the map, the terminal or the monitor fi
 
 | Part | Content |
 | --- | --- |
-| Session list | New session, new shell and search; the open panes; then every domain as a folder holding its subdomains and its sessions, newest first, each marked with its agent. Both parts fold away. Your name and picture, and Settings, sit at the foot. |
+| Session list | New session, new shell and search; the open panes; the hosts; then every domain as a folder holding its subdomains and its sessions, newest first, each marked with its agent. Each part folds away. Your name and picture, and Settings, sit at the foot. |
 | Map | Domains and links, with pan and zoom. Size follows the session count, colour follows recency over three months. |
 | Domain panel | The selected domain's name, parents, subdomains and sessions. |
 | Terminal | Groups of tabs, tiled in rows and columns. Every tab keeps running, in front or not. |
 | Side panel | Beside the terminal: every change of the repository the active pane works in, and its files, open in tabs to read, edit or preview. |
-| Monitor | The machine's processors, memory, graphics, network and disks, the open panes and the processes. |
+| Monitor | The machine's processors, memory, graphics, network and disks, the open panes and the processes, or a host's. |
 
 - **Domain tree.** A domain is a folder, empty while it has no session. A session carries its agent's logo, Claude's, OpenAI's or Antigravity's, and its time; a running one shows its [state](#sessions) in the logo's corner. A shell carries a terminal window. A domain with two parents appears under both. A search unfolds everything and keeps what matches, by name or by [what was said](#sessions). Folding is remembered.
 - **Sizes.** The list, the panel and the dividers between panes drag by their edges and are remembered.
@@ -50,7 +50,7 @@ The session list runs down the left, and the map, the terminal or the monitor fi
 
 ## Sessions
 
-- **New session.** Choose an agent, a domain, a folder and an optional name. The session is assigned at once, and the agent is remembered for next time. Claude Code takes the name as `--name`. Codex and Antigravity choose the session's ID themselves, so Deck follows the first new session of that agent in that folder and names it once the agent has stored it. Each stores a session at its first prompt, so one closed before then is dropped, as is one still waiting when Deck quit. While one waits, another new session of that agent in that folder is refused, as Deck could not tell the two apart.
+- **New session.** Choose an agent, a domain, a folder and an optional name, and, when there are [hosts](#hosts), this Mac or one of them. The session is assigned at once, and the agent is remembered for next time. Claude Code takes the name as `--name`. Codex and Antigravity choose the session's ID themselves, so Deck follows the first new session of that agent in that folder and names it once the agent has stored it. Each stores a session at its first prompt, so one closed before then is dropped, as is one still waiting when Deck quit. While one waits, another new session of that agent in that folder is refused, as Deck could not tell the two apart.
 - **Add existing.** A picker over every agent's whole history, which can show one agent only.
 - **Search.** The list's search and the picker's find a session by its title, folder or agent as you type, and a moment later by what was said in it: what you typed and what the agent answered, in any letters' case. Such a session shows the first place the phrase was said beneath its title. What tools printed is not searched.
 - **Titles.** The agent's own title or name, else the first prompt, else, for Claude Code, the first command, such as `/login`.
@@ -89,9 +89,22 @@ Agents write files; the side panel shows them without leaving Deck, as Claude's 
 - A `noema-deck://open?path=…&line=…` address does the same from a page or another app. It can only show a file, never run or change one.
 - What another app opens shows without its repository's changes until **Compare with Git** is pressed, since a repository can name commands for Git to run.
 
+## Hosts
+
+A host is a machine reached over SSH. Deck runs your own `ssh` for all of it, so your keys, your agent, jump hosts and every option in `~/.ssh/config` apply. Deck keeps no key, and a password only when you give it one. Nothing is installed on a host.
+
+- **Which hosts.** Every host your `ssh` config names, without the patterns that stand for many, and those you add in Settings with a name, an address as `user@machine`, a port and a folder. A host added in Deck is deleted there, and Undo takes that back. One the config names is changed in the config: Deck keeps a folder and a password for it, and hides it from its lists when you ask, until you show it again.
+- **In the list.** Each host has a row: a click opens a shell there in a new tab, in its folder, and its mark shows while a connection is open. Its tools show the Monitor for it and a menu, which a right click opens too: a shell, a session, the Monitor, a test, editing, a copy to change, the `ssh` command to copy, disconnecting, and deleting or hiding.
+- **Connect in a few keys.** ⇧⌘K opens a palette of the hosts, filtered as you type. An address typed there, as `user@machine`, can be reached without keeping it.
+- **One connection.** The first `ssh` to a host opens a connection that the next ones share, and that stays ten minutes after its last use. So a second shell, a reading for the Monitor or a title read in the background starts at once and asks for no password again. A host that wants a new key accepted, or a password Deck does not keep, is first reached in a terminal, where `ssh` can ask.
+- **Passwords.** A host's password, given in its form, is kept in the macOS Keychain and nowhere else. Deck gives it to `ssh` when a connection opens, in a pane or in the background, so nothing asks for it. One the host refuses is said so and not offered again until you change it. The form shows that one is kept, never which, and forgets it.
+- **Shells.** A pane on a host shows its host in its tab and its strip. A new tab or a split beside it opens on the same host. It comes back when Deck starts again, by connecting again; what ran in it ended with the connection.
+- **Sessions.** New session offers each host. There Deck starts Claude Code, which takes the session ID Deck chooses; Codex and Antigravity choose theirs themselves, and Deck cannot read it on a host yet. Deck keeps the session's host, folder and title itself, so it sits in its domains like any other, opens again with `claude --resume` on its host, and takes the title Claude Code gives it there until you name it in Deck. It leaves Deck when it leaves its last domain; the host keeps it.
+- **Not on a host.** The side panel shows this machine's files, so a pane on a host has no Files or Changes, and its paths are not links. Search, usage and what a session wrote read this machine's records only. A program on a host stops when its connection drops: nothing there keeps it.
+
 ## Monitor
 
-The third view shows what the machine is doing, as an activity monitor does, and what Deck's own panes cost.
+The third view shows what the machine is doing, as an activity monitor does, and what Deck's own panes cost. With hosts, a menu at its top chooses this Mac or a host, whose readings come over SSH: the same cards and processes, without the panes. A Linux host tells of each processor and of NVIDIA graphics; a Mac reached over SSH tells how busy its processors are together.
 
 - **Cards.** Processors, with a bar for each one and the load; memory in use, with swap; the graphics processor; bytes received and sent; bytes read and written, with how full each volume is. Each draws the last two minutes, and a point under the pointer says what it was.
 - **Motion.** A reading is taken every two seconds, and each line glides one reading behind, so it moves steadily. With reduced motion asked for, a chart is drawn once a reading and stands still between.
@@ -111,6 +124,7 @@ Settings open with ⌘, or from the foot of the list, which shows your name and 
 | Appearance | Theme, colour mode (light, dark or follow the system) and interface font |
 | Terminal | Font, size and line height, with a preview |
 | Shortcuts | Every keyboard shortcut. Click a key, then press the new one. A key in use is refused, and Reset puts one back. |
+| Hosts | Every host, with where it is, whether it comes from your `ssh` config and whether a password is kept. Each row connects, tests, edits and deletes or hides, and its menu holds the rest. The page explains nothing at length: a label and a placeholder say what a field takes |
 | Usage | Overview: each agent's plan limits. Analytics: the tokens the agents used on this machine |
 | About | Version, source and licence |
 
@@ -134,3 +148,4 @@ Each reply counts once. Claude Code writes a reply in parts and copies earlier r
 - A prompt per domain, inherited by its subdomains
 - Skills, system load and memory per domain
 - Links between sessions: fork, reference and handoff
+- On hosts: Codex and Antigravity sessions, files and changes, and programs that outlive a dropped connection

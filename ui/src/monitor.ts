@@ -47,10 +47,11 @@ interface Point {
   values: number[];
 }
 
-/** What `app.ts` lends: the request, and the open panes by ID. */
+/** What `app.ts` lends: the request, for this machine or a host, the open panes by ID, and the hosts there are. */
 interface Lent {
-  sample(): Promise<Sample>;
+  sample(host: string | null): Promise<Sample>;
   pane(id: PaneId): OpenPane | null;
+  hosts(): string[];
 }
 
 /** The page's colours, as the charts draw them. */
@@ -61,6 +62,7 @@ let chosenView = false; // Whether the monitor is the view chosen, though the wi
 let showing = false; // Whether it is being read and drawn.
 let turn = 0; // Counts the times the view was shown, so a reading asked for before it left is dropped.
 let sample: Sample | null = null; // The last reading.
+let watched: string | null = null; // The host being read, over SSH, or null for this machine.
 let colors: Tones | null = null;
 const charts: Record<string, Chart> = {};
 const chosen = { sort: "cpu" as Column, query: "", more: false };
@@ -313,12 +315,13 @@ async function follow(mine: number) {
   while (showing && mine === turn) {
     const asked = performance.now();
     try {
-      const answer = await lent.sample();
+      const answer = await lent.sample(watched);
       if (!showing || mine !== turn) return;
       $("monitor-note").textContent = "";
       take(answer);
     } catch (error) {
-      $("monitor-note").textContent = `Could not read the machine: ${(error as Error).message}`;
+      if (!showing || mine !== turn) return;
+      $("monitor-note").textContent = watched ? (error as Error).message : `Could not read the machine: ${(error as Error).message}`;
     }
     await new Promise((resolve) => setTimeout(resolve, Math.max(200, EVERY - (performance.now() - asked))));
   }
@@ -376,7 +379,7 @@ function draw() {
   write($("monitor-host"), [host.system, `up ${uptime(host.uptime)}`].filter(Boolean).join(" · "));
 
   write($("cpu-figure"), percent(cpu.usage));
-  write($("cpu-model"), [host.cpu, `${cpu.cores.length} cores`].filter(Boolean).join(" · "));
+  write($("cpu-model"), [host.cpu, cpu.cores.length && `${cpu.cores.length} cores`].filter(Boolean).join(" · "));
   write($("cpu-load"), `Load ${cpu.load.map((load) => load.toFixed(2)).join("  ")}`);
   sized($("cpu-cores"), cpu.cores.length, () => el("i", {}, el("b"))).forEach((core, at) => {
     core.title = `Core ${at + 1}: ${percent(cpu.cores[at])}`;
@@ -539,11 +542,39 @@ export function setupMonitor(given: Lent) {
     chosen.more = !chosen.more;
     drawProcesses();
   });
+  $("monitor-where").addEventListener("change", () => watchHost($("monitor-where").value || null));
   // The charts move again as soon as motion is wanted again.
   still.addEventListener("change", () => frame(turn));
   // Nothing is read or drawn for a window nobody can see.
   document.addEventListener("visibilitychange", () => showMonitor(chosenView));
   restyleMonitor();
+}
+
+/** The machines the view can read: this one, and every host, of which the one read is chosen. */
+function drawWhere() {
+  const names = lent.hosts();
+  if (watched && !names.includes(watched)) names.push(watched);
+  const options = [el("option", { value: "", textContent: "This Mac" }), ...names.map((name) => el("option", { value: name, textContent: name }))];
+  $("monitor-where").replaceChildren(...options);
+  $("monitor-where").value = watched ?? "";
+  $("monitor-where").hidden = !names.length;
+}
+
+/**
+ * Reads `host` from now on, over SSH, or this machine when null. The charts
+ * start again, as one machine's readings say nothing of another's.
+ */
+export function watchHost(host: string | null) {
+  watched = host;
+  sample = null;
+  for (const chart of Object.values(charts)) chart.points = [];
+  $("monitor-body").classList.add("waiting");
+  $("monitor-note").textContent = host ? `Reaching ${host}…` : "";
+  drawWhere();
+  if (!showing) return;
+  turn += 1;
+  follow(turn);
+  frame(turn);
 }
 
 /** Shows or hides the view. While it shows, the machine is read every two seconds. */
@@ -559,6 +590,7 @@ export function showMonitor(shown: boolean) {
     return;
   }
   restyleMonitor();
+  drawWhere();
   follow(turn);
   frame(turn);
 }

@@ -38,7 +38,10 @@ pub fn run(store: Option<&Path>, command: Command) -> Result<()> {
         Command::Unassign { session, domain } => sessions::unassign(&mut map()?, &session, &domain),
         Command::Usage { limits: true, .. } => usage::limits(),
         Command::Usage { days, .. } => usage::print(days),
-        Command::Monitor { processes } => monitor::print(processes),
+        Command::Monitor { processes, host: None } => monitor::print(processes, None),
+        Command::Monitor { processes, host: Some(host) } => {
+            monitor::print(processes, Some(&map()?.host(&host)?))
+        }
         Command::Domain(command) => domains::run(&mut map()?, command),
         Command::Serve { port, ui } => serve::run(Deck::open(store)?, &ui, port),
     }

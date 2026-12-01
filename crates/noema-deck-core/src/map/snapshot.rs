@@ -9,6 +9,7 @@ use crate::{
     agent::Agent,
     domain::DomainId,
     folder,
+    host::{self, Host},
     session::{Session, SessionKey},
     store::{Appearance, OpenPanes, Profile, Shortcuts, Store},
 };
@@ -41,6 +42,9 @@ pub struct Snapshot {
     pub shortcuts: Shortcuts,
     /// Who uses this copy of Deck.
     pub profile: Profile,
+    /// The machines reached over SSH: those of the person's `ssh` config, and
+    /// those added in Deck.
+    pub hosts: Vec<Host>,
 }
 
 #[derive(Debug, Serialize)]
@@ -62,6 +66,9 @@ pub struct SessionView {
     pub title: String,
     pub folder: Option<String>,
     pub updated: i64,
+    /// The host it runs on, over SSH. Left out for a session on this machine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     /// The domains this session belongs to directly.
     pub domains: Vec<DomainId>,
 }
@@ -105,6 +112,7 @@ impl Snapshot {
                 title: session.title.clone(),
                 folder: session.folder.as_deref().map(folder::label),
                 updated: session.updated,
+                host: session.host.clone(),
                 domains: domains_of.remove(&session.key).unwrap_or_default(),
             })
             .collect();
@@ -126,6 +134,7 @@ impl Snapshot {
             appearance: store.appearance()?,
             shortcuts: store.shortcuts()?,
             profile: store.profile()?,
+            hosts: host::all(&store.hosts()?),
         })
     }
 }

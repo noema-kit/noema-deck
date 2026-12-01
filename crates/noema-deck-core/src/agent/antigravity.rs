@@ -89,7 +89,7 @@ pub fn sessions(home: &Path) -> Result<Vec<Session>> {
         let written = metadata.modified()?.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
         let written = i64::try_from(written.as_secs()).unwrap_or(0);
         let key = SessionKey { agent: Agent::Antigravity, id };
-        sessions.push(Session { key, title, folder, updated: written.max(modified) });
+        sessions.push(Session { key, title, folder, updated: written.max(modified), host: None });
     }
     Ok(sessions)
 }
@@ -520,8 +520,13 @@ mod tests {
     fn opening_resumes_and_starting_lets_agy_choose_the_id() -> Result<()> {
         let folder = tempfile::tempdir()?;
         let key = SessionKey { agent: Agent::Antigravity, id: FIRST.into() };
-        let session =
-            Session { key, title: "Any".into(), folder: Some(folder.path().into()), updated: 0 };
+        let session = Session {
+            key,
+            title: "Any".into(),
+            folder: Some(folder.path().into()),
+            updated: 0,
+            host: None,
+        };
 
         let launch = open(&session)?;
 

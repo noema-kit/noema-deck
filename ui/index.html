@@ -71,6 +71,16 @@
     <div id="list-body">
       <h3 id="open-head"><button class="fold" type="button" data-section="open" aria-expanded="true"><svg viewBox="0 0 16 16"><path d="M4.5 6.2l3.5 3.6 3.5-3.6"/></svg><span>Open</span><small></small></button></h3>
       <ul id="open-list"></ul>
+      <h3 id="hosts-head">
+        <button class="fold" type="button" data-section="hosts" aria-expanded="true"><svg viewBox="0 0 16 16"><path d="M4.5 6.2l3.5 3.6 3.5-3.6"/></svg><span>Hosts</span><small></small></button>
+        <button id="connect-host" type="button" title="Connect to a host" data-action="connect" aria-label="Connect to a host">
+          <svg viewBox="0 0 16 16"><path d="M9.2 2.5L4.5 9h3.2l-.9 4.5L11.5 7H8.3z"/></svg>
+        </button>
+        <button id="add-host" type="button" title="Add a host" aria-label="Add a host">
+          <svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg>
+        </button>
+      </h3>
+      <ul id="host-list" aria-label="Hosts"></ul>
       <h3 id="tree-head">
         <button class="fold" type="button" data-section="tree" aria-expanded="true"><svg viewBox="0 0 16 16"><path d="M4.5 6.2l3.5 3.6 3.5-3.6"/></svg><span>Domains</span><small></small></button>
         <button id="fold-tree" type="button" title="Unfold every domain" aria-label="Unfold every domain">
@@ -167,6 +177,7 @@
     <header data-tauri-drag-region>
       <span id="monitor-name" class="title"></span>
       <span id="monitor-host" class="sub"></span>
+      <select id="monitor-where" aria-label="Machine to read" title="Machine to read" hidden></select>
     </header>
     <div id="monitor-body" class="waiting">
       <p id="monitor-note" class="note" role="status"></p>
@@ -249,6 +260,7 @@
   <form id="starter" hidden>
     <div id="starter-agent" class="segmented" role="group" aria-label="Agent for the new session"></div>
     <select id="starter-domain" aria-label="Domain for the new session"></select>
+    <select id="starter-host" aria-label="Machine for the new session" hidden></select>
     <input id="starter-name" placeholder="Name (optional)" aria-label="Name for the new session" autocomplete="off" spellcheck="false">
     <input id="starter-folder" list="folders" placeholder="Folder, such as ~/project" aria-label="Folder for the new session" autocomplete="off" spellcheck="false">
     <datalist id="folders"></datalist>
@@ -284,6 +296,9 @@
         </button>
         <button type="button" data-page="shortcuts">
           <svg viewBox="0 0 16 16"><rect x="1.8" y="4" width="12.4" height="8" rx="1.6"/><path d="M4.5 6.6h.1M7 6.6h.1M9.5 6.6h.1M12 6.6h.01M5.5 9.4h5"/></svg>Shortcuts
+        </button>
+        <button type="button" data-page="hosts">
+          <svg viewBox="0 0 16 16"><rect x="2" y="2.8" width="12" height="4.4" rx="1.4"/><rect x="2" y="8.8" width="12" height="4.4" rx="1.4"/><path d="M4.6 5h.1M4.6 11h.1"/></svg>Hosts
         </button>
         <button type="button" data-page="usage">
           <svg viewBox="0 0 16 16"><path d="M2.5 13.5h11M4.5 11V8M8 11V3.5M11.5 11V6"/></svg>Usage
@@ -392,6 +407,27 @@
           <p id="key-note" class="note" role="status"></p>
         </section>
 
+        <section data-page="hosts" aria-label="Hosts" hidden>
+          <ul id="hosts-table" class="hosts"></ul>
+          <p id="hosts-none" class="note">No hosts yet.</p>
+          <div class="actions">
+            <button id="host-new" type="button">Add host</button>
+            <button id="hosts-hidden" type="button" class="plain" hidden></button>
+          </div>
+          <fieldset id="host-form" hidden>
+            <h4 id="host-form-title"></h4>
+            <label>Name<input id="host-name" placeholder="Lab" autocomplete="off" spellcheck="false"></label>
+            <label>Address<input id="host-address" placeholder="user@machine" autocomplete="off" spellcheck="false"></label>
+            <label>Port<input id="host-port" inputmode="numeric" placeholder="22" autocomplete="off"></label>
+            <label>Folder<input id="host-folder" placeholder="~/project" autocomplete="off" spellcheck="false"></label>
+            <label>Password<span class="secret"><input id="host-password" type="password" placeholder="Optional" autocomplete="new-password"><button id="host-forget" type="button" hidden>Forget</button></span></label>
+            <div class="actions">
+              <button id="host-save" type="button" class="primary">Save</button>
+              <button id="host-cancel" type="button">Cancel</button>
+            </div>
+          </fieldset>
+        </section>
+
         <section data-page="about" aria-label="About">
           <div class="about">
             <img src="icon.svg" alt="" width="56" height="56">
@@ -413,6 +449,18 @@
         <ul id="font-list" role="listbox"></ul>
       </div>
     </form>
+  </div>
+
+  <!-- A host in a few keys: the ones Deck knows, or an address as typed. -->
+  <div id="connect" hidden>
+    <div class="sheet palette" role="dialog" aria-label="Connect to a host">
+      <label class="row search">
+        <svg viewBox="0 0 16 16"><path d="M9.2 2.5L4.5 9h3.2l-.9 4.5L11.5 7H8.3z"/></svg>
+        <input id="connect-input" type="search" placeholder="Connect to a host, or type user@address" aria-label="Host" autocomplete="off" spellcheck="false">
+      </label>
+      <ul id="connect-list" role="listbox" aria-label="Hosts"></ul>
+      <p id="connect-note" class="note"></p>
+    </div>
   </div>
 
   <form id="namer" hidden>

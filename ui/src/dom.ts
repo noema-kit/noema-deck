@@ -18,8 +18,16 @@ interface Parts {
   "font-search": HTMLInputElement;
   "namer-input": HTMLInputElement;
   "files-filter": HTMLInputElement;
+  "connect-input": HTMLInputElement;
+  "host-name": HTMLInputElement;
+  "host-address": HTMLInputElement;
+  "host-port": HTMLInputElement;
+  "host-folder": HTMLInputElement;
+  "host-password": HTMLInputElement;
   "starter-domain": HTMLSelectElement;
+  "starter-host": HTMLSelectElement;
   "usage-agent": HTMLSelectElement;
+  "monitor-where": HTMLSelectElement;
   "picker-add": HTMLButtonElement;
   "limits-again": HTMLButtonElement;
   starter: HTMLFormElement;

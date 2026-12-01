@@ -32,6 +32,7 @@ export const ACTIONS: Action[] = [
   { id: "new_session", label: "New session", group: "Sessions", key: "mod+KeyN" },
   { id: "needs_you", label: "Next session that needs you", group: "Sessions", key: "alt+mod+KeyA" },
   { id: "new_shell", label: "New shell", group: "Terminal", key: "mod+KeyT" },
+  { id: "connect", label: "Connect to a host", group: "Terminal", key: "shift+mod+KeyK" },
   { id: "close_pane", label: "Close tab", group: "Terminal", key: "mod+KeyW" },
   // Their names in the store are older than tabs.
   { id: "next_open", label: "Next tab", group: "Terminal", key: "shift+mod+BracketRight" },

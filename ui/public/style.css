@@ -251,7 +251,9 @@ h3 { margin: 12px 14px 4px; color: var(--muted); font: 500 12px/1 var(--font-ui)
 
 #list h3 button:hover, #close-panel:hover, #close-settings:hover, .strip button:hover, .node .tools button:hover { background: var(--raised); color: var(--ink); }
 .strip .close:hover, .node .tools .close:hover { color: var(--danger); }
-button svg, .row svg, .node svg, svg.agent { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+button svg, .row svg, .node svg, .kind svg, svg.agent { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+/* Three dots are points, not lines, so they are drawn heavier. */
+svg.dots { stroke-width: 2.2; }
 
 /* Edges to drag: the session list's, the domain panel's, and those between panes. */
 #list-edge, #panel-edge, .divider { z-index: 1; flex: none; cursor: col-resize; touch-action: none; }
@@ -379,12 +381,14 @@ input:not([type="checkbox"]):focus-visible, select:focus-visible { outline: none
 .node.leaf .title { color: color-mix(in srgb, var(--ink) 78%, var(--muted)); }
 .node.leaf.current .title, .node.leaf:hover .title { color: var(--ink); }
 .node.leaf .kind svg { width: 15px; height: 15px; opacity: 0.8; }
-/* An agent's sign carries a mark in its corner: how its session is doing. */
+/* A sign carries a mark in its corner: an agent's, how its session is doing, and a host's, that a connection to it is open. */
 .kind { position: relative; }
 .kind .dot { position: absolute; right: -2px; bottom: 0; box-shadow: 0 0 0 1.5px var(--surface); }
 .kind .dot.idle { display: none; }
 .node .kind .dot { width: 7px; height: 7px; box-shadow: 0 0 0 1.5px var(--canvas); }
 .node.more { color: var(--muted); font-size: 13px; }
+/* A host says where it is, as far as there is room. */
+.node.host .meta { min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A domain a carried session would join. */
 .node.target { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-line); }
 
@@ -659,6 +663,8 @@ footer.actions { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line
 #monitor > header { display: flex; flex: none; align-items: baseline; gap: 10px; height: var(--top); padding: 11px 18px 0; white-space: nowrap; }
 body:not(.listed) #monitor > header { padding-left: calc(var(--lights) + var(--chrome) + 14px); }
 #monitor > header .title { font: 500 calc(15px * var(--display-size)) var(--font-display); pointer-events: none; }
+/* Which machine is read: this one, or a host. */
+#monitor-where { flex: none; width: auto; max-width: 220px; height: 26px; margin: 0 0 0 auto; padding: 0 8px; border-radius: 7px; font-size: 12.5px; }
 #monitor .sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; pointer-events: none; }
 #monitor-body { flex: 1; min-height: 0; padding: 6px 18px 28px; overflow-y: auto; }
 #monitor-note { margin: 0 0 10px; color: var(--danger); }
@@ -1117,12 +1123,60 @@ body.side-wide #side-edge { display: none; }
 
 #starter { display: grid; grid-template-columns: 1fr auto; gap: 6px; width: 352px; padding: 10px; }
 #starter select, #starter-name, #starter-agent { grid-column: 1 / -1; }
+#starter-agent button:disabled { opacity: 0.4; cursor: default; }
 #starter-agent { display: flex; }
 #starter-agent button, #picker-agent button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 #starter-agent button { flex: 1 1 auto; height: 28px; padding: 0 8px; white-space: nowrap; }
 
 #picker, #settings { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: var(--scrim); }
 
+/* The connect palette: a field near the top of the window, and the hosts under it. */
+#connect { position: fixed; inset: 0; z-index: 8; display: grid; align-content: start; justify-items: center; padding-top: 13vh; background: var(--scrim); }
+.sheet.palette { width: min(520px, 90vw); height: auto; max-height: min(430px, 70vh); padding: 6px; border-radius: 12px; }
+.palette .search { display: flex; flex: none; align-items: center; gap: 10px; height: 42px; padding: 0 10px; cursor: text; }
+.palette .search svg { flex: none; width: 18px; height: 18px; color: var(--muted); }
+.palette .search input { flex: 1; height: 38px; padding: 0; border: 0; background: none; font-size: 15px; }
+.palette .search input:focus-visible { border: 0; }
+#connect-list { min-height: 0; margin: 0; padding: 6px 0 0; overflow-y: auto; border-top: 1px solid var(--line); list-style: none; }
+#connect-list:empty { display: none; }
+.choice { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: 7px; cursor: pointer; }
+.choice:hover { background: var(--field); }
+.choice.on { background: var(--accent-wash); }
+.choice .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.choice .meta { flex: none; max-width: 50%; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.choice .kind, .field.host .kind { display: grid; flex: none; place-items: center; width: 18px; height: 18px; color: var(--muted); }
+.choice.typed .title { color: var(--accent); }
+#connect-note { margin: 0; padding: 12px 10px 10px; border-top: 1px solid var(--line); }
+
+/* Settings, Hosts: every host with where it is and what it last answered, and the form that keeps one. */
+.hosts { margin: 0; padding: 0; list-style: none; }
+.field.host { gap: 20px; }
+.field.host h4 { display: flex; align-items: center; gap: 8px; }
+.field.host .chip { height: 18px; font-size: 11px; font-weight: 400; line-height: 16px; }
+.field.host .actions { flex: none; gap: 2px; margin: 0; }
+.field.host .actions button:first-child { margin-right: 6px; }
+/* What a host can be asked for beside connecting: quiet squares, as in the list. */
+.field.host .actions .icon { display: grid; place-items: center; width: 30px; padding: 0; border-color: transparent; background: none; color: var(--muted); }
+.field.host .actions .icon:hover { background: var(--raised); color: var(--ink); }
+.field.host .actions .icon.delete:hover { color: var(--danger); }
+.field.host.out h4, .field.host.out .note { opacity: 0.55; }
+.field.host .note.reached { color: var(--live); }
+.field.host .note.refused { color: var(--danger); }
+#hosts-none { margin: 8px 0; }
+.actions .plain { margin-left: auto; border-color: transparent; background: none; color: var(--muted); }
+.side-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--line); }
+.side-menu .item.danger { color: var(--danger); }
+.settings section > .actions { margin: 16px 0 0; }
+#host-form { display: grid; grid-template-columns: 84px 1fr; gap: 10px 14px; align-items: center; min-width: 0; margin: 20px 0 0; padding: 16px 18px 18px; border: 1px solid var(--line); border-radius: 10px; }
+#host-form h4, #host-form .actions { grid-column: 1 / -1; }
+#host-form .actions { margin: 6px 0 0; }
+#host-form label { display: contents; color: var(--muted); font-size: 13px; }
+#host-form input { height: 34px; margin: 0; }
+#host-form .secret { display: flex; gap: 8px; min-width: 0; }
+#host-form .secret input { flex: 1; min-width: 0; }
+#host-form .secret button { flex: none; height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--muted); }
+#host-form .secret button:hover { border-color: var(--danger); color: var(--danger); }
+#host-form input:disabled { opacity: 0.6; }
 .sheet { display: flex; flex-direction: column; width: min(560px, 90vw); height: min(620px, 80vh); }
 #picker h2 { flex: none; padding: 16px 16px 10px; }
 #picker input { width: auto; margin: 0 16px 10px; }

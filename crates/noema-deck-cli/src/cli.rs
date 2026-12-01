@@ -75,6 +75,9 @@ pub enum Command {
         /// How many processes to list.
         #[arg(long, default_value_t = 10)]
         processes: usize,
+        /// A host to read over SSH instead: one Deck knows by name, or an address.
+        #[arg(long)]
+        host: Option<String>,
     },
     /// Edit and inspect domains.
     #[command(subcommand)]

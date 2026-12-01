@@ -7,9 +7,10 @@ import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type IBuffer, type ILink, type IMarker, Terminal } from "@xterm/xterm";
 import { $, button, type Child, dragging, el, keep, kept, targetOf } from "./dom";
+import { checkHosts, closeConnect, drawHosts, listedHosts, openConnect, setupHosts } from "./hosts";
 import { MapView } from "./map";
 import { actionFor, label as labelKeys, mac, setMoved } from "./keys";
-import { restyleMonitor, setupMonitor, showMonitor } from "./monitor";
+import { restyleMonitor, setupMonitor, showMonitor, watchHost } from "./monitor";
 import { setupProfile, showProfile } from "./profile";
 import { closeSettings, openSettings, setupSettings } from "./settings";
 import { KNOWN, Status, waits } from "./status";
@@ -17,7 +18,7 @@ import { focusFilter, followContext, inEditor, openTarget, restoreSide, saveDoc,
 import { setupUsage } from "./usage";
 import { apply, look, watch } from "./theme";
 import "./tip";
-import type { Agent, Direction, Domain, DomainId, FilesReply, Hit, Layout, MissingSession, PaneId, PaneReply, Session, SessionKey, Snapshot, Target } from "./types";
+import type { Agent, Direction, Domain, DomainId, FilesReply, Hit, HostsReply, Layout, MissingSession, PaneId, PaneReply, Session, SessionKey, Snapshot, Target } from "./types";
 import { type CompositionHelper, coreOf } from "./xterm";
 
 /** An open pane: a terminal that runs an agent on a session, or a shell. */
@@ -31,6 +32,7 @@ export interface Pane {
   folder: string | null | undefined;
   shell?: boolean;
   name?: string; // What a shell was renamed to.
+  host?: string; // The host it runs on, over SSH. This machine when none.
   node: HTMLElement; // Its terminal, which shows while its tab is in front.
   tab: HTMLElement; // Its tab in its group's strip.
   title: HTMLElement;
@@ -75,7 +77,7 @@ type Place = {
 type Held = { place: Place; top: number; data: string; timer: number; until: number };
 
 /** What a row shows of a session, or of a shell, which has only a title and a folder. */
-type Listed = Session | { title: string; folder: string | null | undefined; domains: DomainId[]; agent?: undefined; id?: undefined; updated?: undefined };
+type Listed = Session | { title: string; folder: string | null | undefined; domains: DomainId[]; host?: string; agent?: undefined; id?: undefined; updated?: undefined };
 
 /** A row of a list that `fillRows` keeps: what it shows, and how it is brought up to date. */
 type Row = HTMLElement & { shows?: string; mark?: () => void };
@@ -168,6 +170,11 @@ const ICONS = {
   code: "M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10",
   diff: "M5 2.5v7M5 9.5a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zM11 6.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6zM11 6.5c0 2.4-2.2 3.2-6 3.2",
   outline: "M3 4h.01M3 8h.01M3 12h.01M6 4h7M6 8h7M6 12h7",
+  host: "M3.4 2.8h9.2c.8 0 1.4.6 1.4 1.4v1.6c0 .8-.6 1.4-1.4 1.4H3.4c-.8 0-1.4-.6-1.4-1.4V4.2c0-.8.6-1.4 1.4-1.4zM3.4 8.8h9.2c.8 0 1.4.6 1.4 1.4v1.6c0 .8-.6 1.4-1.4 1.4H3.4c-.8 0-1.4-.6-1.4-1.4v-1.6c0-.8.6-1.4 1.4-1.4zM4.6 5h.1M4.6 11h.1",
+  monitor: "M1.8 8.5h2.6l1.7-4.5 3 8 1.7-3.5h3.4",
+  edit: "M3 13l.6-2.9 7.1-7.1a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2L5.9 12.4zM9.5 4.2l2.3 2.3",
+  trash: "M3 4.5h10M6.4 4.5V3.3c0-.4.4-.8.8-.8h1.6c.4 0 .8.4.8.8v1.2M4.4 4.5l.5 8c0 .6.5 1 1.1 1h4c.6 0 1.1-.4 1.1-1l.5-8M6.8 7v4M9.2 7v4",
+  more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
 };
 
 /** The agents a session can run in, by the name the core uses. */
@@ -186,26 +193,29 @@ const LOGOS: Partial<Record<Agent, string>> = {
  * first a button for every agent when `all` names it. `pick` gets the agent
  * clicked, or null for every agent.
  */
-function agentChoice(box: HTMLElement, chosen: Agent | null, pick: (agent: Agent | null) => void, all?: string) {
+function agentChoice(box: HTMLElement, chosen: Agent | null, pick: (agent: Agent | null) => void, all?: string, only?: Agent) {
   const choices: [Agent | null, string][] = [...(all ? [[null, all] as [null, string]] : []), ...(Object.entries(AGENTS) as [Agent, string][])];
   box.replaceChildren(...choices.map(([agent, name]) => {
     const option = el("button", { type: "button" }, ...(agent ? [agentMark(agent)] : []), name);
     option.classList.toggle("on", agent === chosen);
     option.setAttribute("aria-pressed", String(agent === chosen));
+    // With `only`, the others cannot be chosen, and say why under the pointer.
+    option.disabled = Boolean(only) && agent !== only;
+    if (option.disabled) option.title = `On a host, Deck starts ${AGENTS[only!]} sessions for now`;
     option.addEventListener("click", () => {
-      agentChoice(box, agent, pick, all);
+      agentChoice(box, agent, pick, all, only);
       pick(agent);
     });
     return option;
   }));
 }
 
-/** The logo of the agent a session runs in, or a terminal window for a shell. */
-function agentMark(agent?: Agent) {
+/** The logo of the agent a session runs in, or a terminal window for a shell, a machine for one on a host. */
+function agentMark(agent?: Agent, host?: string) {
   const artwork = agent && document.getElementById(`logo-${agent}`);
   const logo = agent && LOGOS[agent];
   if (!agent || (!artwork && !logo)) {
-    const mark = icon("shell");
+    const mark = icon(host ? "host" : "shell");
     mark.classList.add("agent", "shell");
     return mark;
   }
@@ -227,6 +237,7 @@ function icon(name: keyof typeof ICONS) {
   const path = svg("path");
   path.setAttribute("d", ICONS[name]);
   drawn.append(path);
+  if (name === "more") drawn.classList.add("dots");
   return drawn;
 }
 
@@ -525,12 +536,16 @@ function render() {
   }
 }
 
-/** What runs in a pane or behind a row, and where: `Claude Code · ~/work`. */
-const sourceOf = (agent: Agent | undefined, folder: string | null | undefined) => `${AGENTS[agent!] ?? "Shell"} · ${folder || "No folder"}`;
+/** Where a pane runs, for its strip: its folder, after its host when it is on one. */
+const whereOf = (host: string | undefined, folder: string | null | undefined) => (host ? `${host}:${folder || "~"}` : folder ?? "");
+
+/** What runs in a pane or behind a row, and where: `Claude Code on lab · ~/work`. */
+const sourceOf = (agent: Agent | undefined, host: string | undefined, folder: string | null | undefined) =>
+  `${AGENTS[agent!] ?? "Shell"}${host ? ` on ${host}` : ""} · ${folder || "No folder"}`;
 
 /** What a pane is called: its session's title, or the name given to its shell. */
 function paneName(pane: Pane): string {
-  return sessionByKey(pane.key)?.title ?? pane.name ?? (pane.shell ? "Shell" : "New session");
+  return sessionByKey(pane.key)?.title ?? pane.name ?? (pane.shell ? (pane.host ?? "Shell") : "New session");
 }
 
 /** The name a pane or a session goes by, and how a new one is given to it. */
@@ -620,7 +635,7 @@ function sessionNode(session: Listed, pane: Pane | undefined, depth: number, dom
   // The agent's sign, with a running session's state in its corner.
   const dot = el("span", { className: "dot idle" });
   pane?.dots.push(dot);
-  const kind = el("span", { className: "kind" }, agentMark(session.agent), dot);
+  const kind = el("span", { className: "kind" }, agentMark(session.agent, pane?.host), dot);
   const apply = renamer(pane, session.id ? session : undefined);
   const title = el("span", { className: "title", textContent: session.title });
   const meta = el("span", { className: "meta", textContent: session.updated ? ago(session.updated) : "" });
@@ -628,7 +643,7 @@ function sessionNode(session: Listed, pane: Pane | undefined, depth: number, dom
   // In the tree, an empty place where a domain's arrow would be keeps it in line with its sibling domains.
   const slot = domain === undefined ? null : el("span", { className: "mark" });
   const row = node("leaf", depth, slot, kind, title, meta, tools);
-  row.title = [session.title, sourceOf(session.agent, session.folder), apply && "Double-click to rename"].filter(Boolean).join("\n");
+  row.title = [session.title, sourceOf(session.agent, pane?.host ?? session.host, session.folder), apply && "Double-click to rename"].filter(Boolean).join("\n");
   // A row of the open list always has its pane, and a row of the tree a session its agent lists.
   const listed = session as Session;
   if (domain === undefined) tools.append(button("close", icon("close"), "Stop and close", () => stopPane(pane!)));
@@ -763,6 +778,7 @@ function renderList() {
   });
   const tree = treeOf();
   const rows = tree.roots.flatMap((root) => domainRows(tree, root, 0, `${root.id}`));
+  const hosts = drawHosts(state.snapshot.hosts ?? [], state.query);
 
   // Drawing the tree again replaces the row the keyboard was on, so the keyboard moves to the row drawn in its place.
   const held = document.activeElement?.closest?.<HTMLElement>("#tree .node")?.dataset.path;
@@ -771,7 +787,7 @@ function renderList() {
   revealing.clear();
   if (held) $("tree").querySelector<HTMLElement>(`[data-path="${held}"]`)?.focus();
   // A folded part keeps its heading, with how much it holds.
-  for (const [section, list, count] of [["open", "open-list", open.length], ["tree", "tree", domains.length]] as const) {
+  for (const [section, list, count] of [["open", "open-list", open.length], ["hosts", "host-list", hosts], ["tree", "tree", domains.length]] as const) {
     const folded = state.folded.has(section);
     const head = document.querySelector(`[data-section="${section}"]`)!;
     $(list).hidden = folded;
@@ -780,10 +796,11 @@ function renderList() {
     head.querySelector("small")!.textContent = folded && count ? String(count) : "";
   }
   $("open-head").hidden = !open.length;
+  $("hosts-head").hidden = !hosts && !!state.query.trim();
   $("tree-head").hidden = !rows.length && !!state.query.trim();
   let note = "";
   if (!domains.length) note = "Double-click the map, or press +, to add a domain.";
-  else if (!open.length && !rows.length) note = "Nothing matches.";
+  else if (!open.length && !rows.length && !hosts) note = "Nothing matches.";
   $("list-note").textContent = note;
 
   // The button unfolds every domain, or folds them all once every one is unfolded.
@@ -854,7 +871,7 @@ function tick() {
     }
     // Its tab says the same, and what it is, under the pointer.
     pane.mood.className = `dot ${mood}`;
-    const hint = [paneName(pane), waiting, sourceOf(pane.agent, pane.folder), renamer(pane) && "Double-click to rename"].filter(Boolean).join("\n");
+    const hint = [paneName(pane), waiting, sourceOf(pane.agent, pane.host, pane.folder), renamer(pane) && "Double-click to rename"].filter(Boolean).join("\n");
     if (hint !== pane.hint) pane.tab.title = pane.hint = hint;
     if (mood === "active") live.push(...(sessionByKey(pane.key)?.domains ?? []));
   }
@@ -880,6 +897,7 @@ $("list-search").addEventListener("focus", beginSearch);
 $("toggle-list").addEventListener("click", () => showList(!state.listed));
 $("new-session").addEventListener("click", () => openStarter($("new-session")));
 $("new-shell").addEventListener("click", () => openShell());
+$("connect-host").addEventListener("click", () => openConnect());
 
 // The domain panel
 
@@ -987,7 +1005,23 @@ $("nested").addEventListener("change", () => {
 
 // Starting a session: choose an agent, a domain and a folder
 
-const starting = { anchor: null as HTMLElement | null, agent: "claude" as Agent }; // What the starter opened from, and the agent chosen in it.
+const starting = { anchor: null as HTMLElement | null, agent: "claude" as Agent, folder: "~" }; // What the starter opened from, the agent chosen in it, and the folder it offers on this machine.
+
+/**
+ * Fits the starter to the machine chosen in it. On a host only Claude Code
+ * can be started, as Deck can follow only a session whose ID it chose, and
+ * the folder is one there: the one kept for the host, or its home.
+ */
+function fitStarter() {
+  const host = listedHosts().find((item) => item.name === $("starter-host").value);
+  if (host) starting.agent = "claude";
+  agentChoice($("starter-agent"), starting.agent, (agent) => (starting.agent = agent!), undefined, host ? "claude" : undefined);
+  $("starter-folder").value = host ? (host.folder ?? "~") : starting.folder;
+  $("starter-folder").placeholder = host ? `Folder on ${host.name}, such as ~/project` : "Folder, such as ~/project";
+  // The folders offered are this machine's.
+  host ? $("starter-folder").removeAttribute("list") : $("starter-folder").setAttribute("list", "folders");
+}
+$("starter-host").addEventListener("change", fitStarter);
 
 function openStarter(anchor: HTMLElement, domain?: DomainId | null) {
   if (!$("starter").hidden && starting.anchor === anchor) return closeStarter();
@@ -1000,10 +1034,15 @@ function openStarter(anchor: HTMLElement, domain?: DomainId | null) {
   $("starter-domain").value = String(domain ?? state.focus ?? current ?? byName[0].id);
   const folders = [...new Set(sessions.map((session) => session.folder).filter(Boolean))] as string[];
   $("folders").replaceChildren(...folders.map((value) => el("option", { value })));
-  $("starter-folder").value = last ?? folders[0] ?? "~";
+  starting.folder = last ?? folders[0] ?? "~";
   $("starter-name").value = "";
   starting.agent = state.snapshot.last_agent ?? "claude";
-  agentChoice($("starter-agent"), starting.agent, (agent) => (starting.agent = agent!));
+  // Where it runs: this machine, or a host, as the active pane is on one.
+  const hosts = listedHosts();
+  $("starter-host").replaceChildren(el("option", { value: "", textContent: "This Mac" }), ...hosts.map(({ name }) => el("option", { value: name, textContent: `On ${name}` })));
+  $("starter-host").value = hosts.some((host) => host.name === active?.host) && state.view === "shell" ? active!.host! : "";
+  $("starter-host").hidden = !hosts.length;
+  fitStarter();
 
   const box = anchor.getBoundingClientRect();
   $("starter").hidden = false;
@@ -1022,7 +1061,7 @@ $("starter").addEventListener("submit", (event) => {
   const folder = $("starter-folder").value.trim();
   if (!folder) return toast("Enter a folder for the session.");
   closeStarter();
-  startSession(Number($("starter-domain").value), folder, $("starter-name").value.trim() || null, starting.agent);
+  startSession(Number($("starter-domain").value), folder, $("starter-name").value.trim() || null, starting.agent, $("starter-host").value || undefined);
 });
 
 document.addEventListener("pointerdown", (event) => {
@@ -1588,7 +1627,7 @@ function arrange() {
     }
     for (const pane of shown) fitPane(pane);
     // The terminal takes the keys, unless they are being typed somewhere else.
-    const elsewhere = document.activeElement?.matches("input, select") || ["settings", "picker", "starter", "namer"].some((id) => !$(id).hidden);
+    const elsewhere = document.activeElement?.matches("input, select") || ["settings", "picker", "starter", "namer", "connect"].some((id) => !$(id).hidden);
     if (!elsewhere) active?.term.focus();
   }
   renderList();
@@ -1619,7 +1658,7 @@ function remember() {
   const kept = panes.filter((pane) => sessionByKey(pane.key) || pane.shell);
   const open = kept.map((pane) => {
     const session = sessionByKey(pane.key);
-    const item = session ? { kind: "session", session: refOf(session) } : { kind: "shell", folder: pane.folder, name: pane.name ?? null };
+    const item = session ? { kind: "session", session: refOf(session) } : { kind: "shell", folder: pane.folder, name: pane.name ?? null, ...(pane.host && { host: pane.host }) };
     return { ...item, keeper: pane.keeper };
   });
   // A group keeps the tabs that can open again, and goes when none can.
@@ -1649,8 +1688,9 @@ export async function reopen() {
   remembered = JSON.stringify(state.snapshot.panes);
   const opened = open.map((item) => {
     if (item.kind === "shell") {
-      const pane = Object.assign(addPane(item.name ?? "Shell", item.folder, null), { shell: true, name: item.name ?? undefined });
-      return { pane, command: "shell", args: { folder: item.folder, keeper: item.keeper } };
+      const host = item.host ?? undefined;
+      const pane = Object.assign(addPane(item.name ?? host ?? "Shell", item.folder, null, undefined, host), { shell: true, name: item.name ?? undefined });
+      return { pane, command: "shell", args: { folder: item.folder, keeper: item.keeper, host } };
     }
     const session = sessionByKey(keyOf(item.session));
     if (!session) return null;
@@ -1673,9 +1713,9 @@ export async function reopen() {
   }
 }
 
-/** The text on screen in one of the shown panes, for the self-test. */
-export function screenText(at = 0) {
-  const buffer = shown[at]?.term.buffer.active;
+/** The text a pane's terminal holds, for the self-test: the pane given, or one of those shown, by its place. */
+export function screenText(of: Pane | number = 0) {
+  const buffer = (typeof of === "number" ? shown[of] : of)?.term.buffer.active;
   if (!buffer) return "";
   const lines = Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)?.translateToString(true) ?? "");
   return lines.join("\n");
@@ -1697,8 +1737,8 @@ function showPane(pane: Pane, spot: Spot = "tab") {
   tick();
 }
 
-/** A new pane for a session. */
-const paneFor = (session: Session) => addPane(session.title, session.folder, keyOf(session));
+/** A new pane for a session, on its host if it has one. */
+const paneFor = (session: Session) => addPane(session.title, session.folder, keyOf(session), undefined, session.host);
 
 async function openSession(session: Session, spot: Spot = "tab") {
   const open = panes.find((pane) => pane.key === keyOf(session));
@@ -1744,7 +1784,7 @@ async function followPane(pane: Pane) {
 
 /** What `pane` works in: an agent's session folder, with the session, or where a shell is now. */
 async function contextOf(pane: Pane | null) {
-  if (!pane) return null;
+  if (!pane || pane.host) return null;
   const session = sessionByKey(pane.key);
   if (session?.folder) return { root: session.folder, session: refOf(session) };
   if (pane.id === null) return null;
@@ -1798,24 +1838,27 @@ function split(dir: Direction) {
  * Opens the user's own shell in a new tab, under `name` if given: in
  * `folder`, or else where the active pane works now, as a new tab in
  * Terminal starts where the last one is, or where the last session ran.
+ * Beside a pane on a host it opens on that host, as it does given a `host`,
+ * by a name Deck knows or an address.
  */
-async function openShell(folder?: string | null, how: Direction | "tab" = "tab", name?: string) {
-  const beside = folder ? null : active?.id ?? null;
-  folder ??= active?.folder ?? state.snapshot.last_folder ?? "~";
-  const pane = Object.assign(addPane(name ?? "Shell", folder, null), { shell: true, name });
+async function openShell(folder?: string | null, how: Direction | "tab" = "tab", name?: string, host = folder ? undefined : active?.host) {
+  const beside = folder || host ? null : active?.id ?? null;
+  // On a host, no folder asks for the one kept for it, or its home.
+  folder ??= host ? "" : active?.folder ?? state.snapshot.last_folder ?? "~";
+  const pane = Object.assign(addPane(name ?? host ?? "Shell", folder, null, undefined, host), { shell: true, name });
   showPane(pane, how);
-  const reply = await launch(pane, "shell", { folder, beside });
+  const reply = await launch(pane, "shell", { folder, beside, host });
   if (!reply) return;
   pane.folder = reply.folder ?? folder;
-  pane.sub.textContent = pane.folder;
+  pane.sub.textContent = whereOf(host, pane.folder);
   follow(pane);
 }
 
 /** Starts a new session with `agent` in a domain, under `name` if one is given, and opens it in a pane. */
-async function startSession(domain: DomainId, folder: string, name: string | null, agent: Agent = "claude") {
-  const pane = addPane(name ?? "New session", folder, null, agent);
+async function startSession(domain: DomainId, folder: string, name: string | null, agent: Agent = "claude", host?: string) {
+  const pane = addPane(name ?? "New session", folder, null, agent, host);
   showPane(pane);
-  const reply = await launch(pane, "start", { domain, agent, folder, name });
+  const reply = await launch(pane, "start", { domain, agent, folder, name, host });
   if (!reply) return;
   pane.key = keyOf(reply.session!);
   follow(pane);
@@ -1833,7 +1876,8 @@ async function launch(pane: Pane, command: string, args: object) {
       paneCall("close", { pane: reply.pane }).catch(() => {});
       return null;
     }
-    Object.assign(pane, { id: reply.pane, keeper: reply.keeper ?? null, born: Date.now(), light });
+    Object.assign(pane, { id: reply.pane, keeper: reply.keeper ?? null, born: Date.now(), light: pane.host ? undefined : light });
+    if (reply.note) toast(reply.note);
     // A keeper found again sends what it kept. The questions in it were
     // answered long ago, and the answers would now reach the program as typing.
     if (reply.data != null) {
@@ -1849,14 +1893,14 @@ async function launch(pane: Pane, command: string, args: object) {
   }
 }
 
-function addPane(name: string, folder: string | null | undefined, key: string | null, agent = key?.split("/")[0] as Agent | undefined) {
-  const mark = agentMark(agent);
+function addPane(name: string, folder: string | null | undefined, key: string | null, agent = key?.split("/")[0] as Agent | undefined, host?: string) {
+  const mark = agentMark(agent, host);
   mark.setAttribute("aria-label", AGENTS[agent!] ?? "Shell");
   const title = el("span", { className: "title", textContent: name });
-  const sub = el("span", { className: "sub", textContent: folder ?? "" });
+  const sub = el("span", { className: "sub", textContent: whereOf(host, folder) });
   const body = el("div", { className: "term" });
   // Its parts are made one after another below, as each needs the pane to act on.
-  const pane = { serial: ++serials, id: null, key, keeper: null, agent, folder, title, dots: [], ended: false, heard: Date.now(), sent: Promise.resolve(), wheel: 0 } as unknown as Pane;
+  const pane = { serial: ++serials, id: null, key, keeper: null, agent, folder, host, title, dots: [], ended: false, heard: Date.now(), sent: Promise.resolve(), wheel: 0 } as unknown as Pane;
   pane.status = new Status();
   pane.locate = button("", icon("locate"), "Show on the map", () => locate(pane));
   pane.again = button("", icon("again"), "Run again", () => restart(pane));
@@ -1866,6 +1910,8 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
   };
   pane.sides.changes.dataset.action = "changes";
   pane.sides.files.dataset.action = "files";
+  // The side panel shows this machine's files, and a host's are not on it.
+  for (const side of Object.values(pane.sides)) side.hidden = Boolean(host);
   pane.sub = sub;
   pane.tools = el("span", { className: "tools" }, sub, pane.locate, pane.again, pane.sides.changes, pane.sides.files);
   // Its tab: the agent's sign with how it is doing in its corner, its name, and a button to close it.
@@ -2167,7 +2213,7 @@ async function textLinks(pane: Pane, row: number): Promise<ILink[]> {
     return { text: found, start: match.index, end: match.index + found.length };
   };
   const web = [...text.matchAll(WEB_LINK)].map(trim);
-  const paths = [...text.matchAll(PATH_LINK)].map(trim).filter((path) => path.text && !web.some((link) => path.start < link.end && link.start < path.end));
+  const paths = pane.host ? [] : [...text.matchAll(PATH_LINK)].map(trim).filter((path) => path.text && !web.some((link) => path.start < link.end && link.start < path.end));
   const named = paths.length ? await located(pane, paths.map((path) => path.text)) : () => null;
   return [...web, ...paths.filter((path) => named(path.text))]
     .map(({ text, start, end }) => {
@@ -2244,6 +2290,7 @@ function followLink(pane: Pane, event: MouseEvent) {
  * names none.
  */
 function fileOf(pane: Pane, text: string) {
+  if (pane.host) return null; // Its files are not on this machine.
   const address = text.startsWith("file://");
   const path = address ? decodeURIComponent(text.replace(/^file:\/\/[^/]*/, "").split(/[?#]/)[0]) : pane.located?.get(text)?.path;
   if (!path || /\.app\/?$/.test(path)) return null;
@@ -2348,6 +2395,7 @@ async function follow(pane: Pane) {
     // Closing a pane ends its last read, which then has nothing to show.
     if (!panes.includes(pane)) return;
     if (reply.data) {
+      if (pane.host && pane.heard <= pane.born) checkHosts(); // Its first words: the connection is open.
       pane.heard = Date.now();
       if (!seen(pane) && pane.heard - pane.born > timing.settle) pane.unseen = true;
       // A busy machine can bring a program's new drawing after the hold let go.
@@ -2360,6 +2408,7 @@ async function follow(pane: Pane) {
       }
     }
     if (reply.exited) {
+      if (pane.host) checkHosts();
       showRedraw(pane);
       // A process that ends at once most likely failed, and what it printed says why.
       if (Date.now() - pane.born > timing.linger) return closePane(pane);
@@ -2481,11 +2530,11 @@ function goBack(term: Terminal, place: Place) {
   core._renderService?.refreshRows(0, term.rows - 1, true);
 }
 
-const closed: Pick<Pane, "key" | "shell" | "folder" | "name">[] = []; // What the panes closed by hand ran, the last closed last, so they can open again.
+const closed: Pick<Pane, "key" | "shell" | "folder" | "name" | "host">[] = []; // What the panes closed by hand ran, the last closed last, so they can open again.
 
 /** Stops and closes `pane` at the person's word, and remembers what it ran. */
 function stopPane(pane: Pane) {
-  if (sessionByKey(pane.key) || pane.shell) closed.push({ key: pane.key, shell: pane.shell, folder: pane.folder, name: pane.name });
+  if (sessionByKey(pane.key) || pane.shell) closed.push({ key: pane.key, shell: pane.shell, folder: pane.folder, name: pane.name, host: pane.host });
   if (closed.length > 20) closed.shift();
   closePane(pane);
 }
@@ -2494,7 +2543,7 @@ function stopPane(pane: Pane) {
 function reopenClosed(): unknown {
   const last = closed.pop();
   if (!last) return;
-  if (last.shell) return openShell(last.folder, "tab", last.name);
+  if (last.shell) return openShell(last.folder, "tab", last.name, last.host);
   const session = sessionByKey(last.key);
   return session ? openSession(session) : reopenClosed();
 }
@@ -2538,7 +2587,7 @@ function closePane(pane: Pane) {
 async function restart(pane: Pane) {
   const session = sessionByKey(pane.key);
   if (!panes.includes(pane) || (!session && !pane.shell)) return;
-  const fresh = Object.assign(addPane(paneName(pane), pane.folder, pane.key, pane.agent), { shell: pane.shell, name: pane.name });
+  const fresh = Object.assign(addPane(paneName(pane), pane.folder, pane.key, pane.agent, pane.host), { shell: pane.shell, name: pane.name });
   fresh.sub.textContent = pane.sub.textContent; // Where a shell has moved to since it started.
   // The new pane takes the old one's tab place before the old one closes.
   const group = leafOf(pane)?.leaf;
@@ -2550,7 +2599,7 @@ async function restart(pane: Pane) {
   closePane(pane);
   const reply = session
     ? await launch(fresh, "open", { session: refOf(session) })
-    : await launch(fresh, "shell", { folder: pane.folder });
+    : await launch(fresh, "shell", { folder: pane.folder, host: pane.host });
   if (reply) follow(fresh);
 }
 
@@ -2618,6 +2667,7 @@ const SHORTCUTS: Record<string, () => unknown> = {
   previous_open: () => goToTab(-1),
   needs_you: () => goToWaiting(),
   new_shell: () => openShell(),
+  connect: () => openConnect(),
   // A program on the alternate screen draws all of it, and keeps what it drew.
   clear: () => active?.term.buffer.active.type === "normal" && active.term.clear(),
   find: () => state.view === "shell" && active && openFind(active),
@@ -2679,6 +2729,7 @@ document.addEventListener(
 
 /** Closes the sheet or popup in front, if one is open. True when one was. */
 function closeFront() {
+  if (closeConnect()) return true;
   if (!$("settings").hidden) closeSettings();
   else if (!$("picker").hidden) closePicker();
   else if (!$("starter").hidden) closeStarter();
@@ -2758,12 +2809,36 @@ setupUsage({
   },
 });
 setupMonitor({
-  sample: () => send("monitor", {}),
+  sample: (host) => send("monitor", { host }),
+  hosts: () => listedHosts().map((host) => host.name),
   // An open pane by the ID the core gave it, as the lists show it.
   pane: (id) => {
     const pane = panes.find((item) => item.id === id);
-    return pane ? { id, name: paneName(pane), mark: () => agentMark(pane.agent), show: () => showPane(pane) } : null;
+    return pane ? { id, name: paneName(pane), mark: () => agentMark(pane.agent, pane.host), show: () => showPane(pane) } : null;
   },
+});
+setupHosts({
+  ask: (command, args) => send<HostsReply>("hosts", { command, args }),
+  keep: (command, args) => run(command, args),
+  connect: (host) => {
+    closeSettings();
+    return openShell(undefined, "tab", undefined, host);
+  },
+  monitor: (host) => {
+    closeSettings();
+    show("monitor");
+    watchHost(host);
+  },
+  session: (host) => {
+    closeSettings();
+    openStarter($("new-session"));
+    $("starter-host").value = host;
+    fitStarter();
+  },
+  settings: () => openSettings("hosts"),
+  inSettings: () => !$("settings").hidden,
+  tell: toast,
+  icon,
 });
 setupSide({
   files: (command, args) => send<FilesReply>("files", { command, args }),

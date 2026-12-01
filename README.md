@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A map for your Claude Code, Codex and Antigravity sessions.</b><br>
-  Sort them by domain, see what you work on, and run each one in tabs and tiles.
+  Sort them by domain, see what you work on, and run each one in tabs and tiles, here or on a host over SSH.
 </p>
 
 <p align="center">
@@ -37,8 +37,9 @@ Claude Code, Codex and Antigravity keep every session, but as flat histories, on
 - **Your real sessions.** Deck opens each session in its agent's own interface and stores only which domains it belongs to. No copies, and no chat window of its own.
 - **Search what was said.** Find a session by its title, or by anything you or the agent said in it, across all three agents.
 - **Tabs and tiles.** Run sessions and shells in tabs, side by side: drop a tab on a pane to join its tabs or on its edge to split it, and find them all where you left them next time. Each tab shows whether its agent works, waits for you or has finished, and an agent at work when Deck quits finishes the job.
+- **Hosts over SSH.** The machines your `ssh` config names, and any you add: a shell there in a click or a few keys, Claude Code sessions that run there and stay on the map, and the Monitor for that host. Deck uses your own `ssh`, keeps a password only in the macOS Keychain, and installs nothing on a host.
 - **Files and changes.** Beside the terminal, every change the active session's repository holds, against any base or worktree, and its files in tabs to read, edit or preview as Markdown. ⌘-click a path an agent prints to open it there, at its line; the Finder and `noema-deck open` open files in Deck too.
-- **Activity monitor.** Processors, memory, graphics, disks and network over the last two minutes, the busiest processes, and what each open pane's processes add up to.
+- **Activity monitor.** Processors, memory, graphics, disks and network over the last two minutes, the busiest processes, and what each open pane's processes add up to, for this Mac or a host.
 - **Usage and profile.** Each agent's plan limits, tokens by day, model and session, and a year of activity, read from the agents' own records.
 - **Made to fit.** Light and dark, a Galaxy theme, any installed font, zoom, and shortcuts you can rebind.
 - **Scriptable.** The same program lists, searches, opens, renames and assigns sessions, counts tokens and reads the machine, from a shell.
@@ -96,7 +97,7 @@ cargo run -- --help         # the command-line tool
 
 1. **Add a domain.** Double-click the map. Typing a folder path instead imports the folder's tree.
 2. **Add sessions.** Start a **New session** in a domain with any of the three agents, or bring in past ones with **Add existing**.
-3. **Work.** Click a session to open it in a tab, or press ⌘N for a new one and ⌘T for a shell. ⇧⌘] and ⇧⌘[ go through a pane's tabs, ⌘D splits the pane, ⌥⌘ and an arrow move between panes, ⌘-click opens a link or a file, ⇧⌘E and ⇧⌘G, or a pane's own buttons, show its files and changes, ⌘P goes to a file, ⌘F finds text, and ⌘1, ⌘2 and ⌘3 switch between map, terminal and monitor. ⌘/ lists every shortcut.
+3. **Work.** Click a session to open it in a tab, or press ⌘N for a new one and ⌘T for a shell. ⇧⌘] and ⇧⌘[ go through a pane's tabs, ⌘D splits the pane, ⌥⌘ and an arrow move between panes, ⇧⌘K connects to a host, ⌘-click opens a link or a file, ⇧⌘E and ⇧⌘G, or a pane's own buttons, show its files and changes, ⌘P goes to a file, ⌘F finds text, and ⌘1, ⌘2 and ⌘3 switch between map, terminal and monitor. ⌘/ lists every shortcut.
 
 ## How it works
 

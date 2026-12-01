@@ -197,7 +197,7 @@ pub fn clean_title(title: &str) -> Option<String> {
 }
 
 /// The executable `variable` names, else `program` wherever the `PATH` finds it.
-fn program(variable: &str, program: &str) -> String {
+pub(crate) fn program(variable: &str, program: &str) -> String {
     let named = std::env::var(variable).ok().filter(|program| !program.is_empty());
     named.unwrap_or_else(|| program.into())
 }

@@ -4,6 +4,7 @@ use serde::Deserialize;
 
 use crate::{
     domain::DomainId,
+    host::{Host, Secret},
     session::SessionKey,
     store::{Appearance, OpenPanes, Profile, Shortcuts},
 };
@@ -82,5 +83,22 @@ pub enum Request {
     /// Change the name and picture on the Profile page.
     SetProfile {
         profile: Profile,
+    },
+    /// Keep a host reached over SSH, in place of the one called `was` when
+    /// it was renamed. For a host of the person's `ssh` config, only its
+    /// folder, its password and whether it is hidden are kept. A `password`
+    /// goes to the Keychain, an empty one is forgotten, and none leaves the
+    /// one kept as it is.
+    SaveHost {
+        host: Host,
+        #[serde(default)]
+        was: Option<String>,
+        #[serde(default)]
+        password: Option<Secret>,
+    },
+    /// Forget a host added in Deck, or what is kept for one of the config's,
+    /// and its password with it.
+    RemoveHost {
+        name: String,
     },
 }

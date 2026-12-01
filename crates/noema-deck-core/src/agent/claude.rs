@@ -107,7 +107,22 @@ pub fn open(session: &Session) -> Result<Launch> {
     let id = &session.key.id;
     let folder = session.folder.clone().with_context(|| format!("Session {id} has no folder"))?;
     ensure!(folder.is_dir(), "Folder {} of session {id} no longer exists", folder.display());
-    Ok(Launch { folder, program: program(), args: vec!["--resume".into(), id.clone()] })
+    Ok(Launch { folder, program: program(), args: resume_args(id) })
+}
+
+/// What Claude Code is given to reopen the session `id`.
+pub(crate) fn resume_args(id: &str) -> Vec<String> {
+    vec!["--resume".into(), id.into()]
+}
+
+/// What Claude Code is given to start a session under `id`, and under `name`
+/// when one is given.
+pub(crate) fn start_args(id: &str, name: Option<&str>) -> Vec<String> {
+    let mut args = vec!["--session-id".into(), id.into()];
+    if let Some(name) = name.and_then(clean_title) {
+        args.extend(["--name".into(), name]);
+    }
+    args
 }
 
 /// The command that starts a new session in `folder` under an ID the caller
@@ -115,11 +130,7 @@ pub fn open(session: &Session) -> Result<Launch> {
 /// and under `name` when one is given.
 pub fn start(id: &str, folder: &Path, name: Option<&str>) -> Result<Launch> {
     ensure!(folder.is_dir(), "{} is not a folder", folder.display());
-    let mut args = vec!["--session-id".into(), id.into()];
-    if let Some(name) = name.and_then(clean_title) {
-        args.extend(["--name".into(), name]);
-    }
-    Ok(Launch { folder: folder.into(), program: program(), args })
+    Ok(Launch { folder: folder.into(), program: program(), args: start_args(id, name) })
 }
 
 /// Fits `launch` to a pane, whose terminal is light or dark. A person whose
@@ -168,6 +179,19 @@ fn session_id(transcript: &Path) -> Option<&str> {
     }
     let id = transcript.file_stem()?.to_str()?;
     is_uuid(id).then_some(id)
+}
+
+/// The title in the lines of a transcript that name it: the last name the
+/// person gave, else the last Claude Code gave. A host prints these lines of
+/// a session it keeps.
+#[must_use]
+pub fn title_in(lines: &str) -> Option<String> {
+    let records: Vec<Record> =
+        lines.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
+    let last = |title: fn(&Record) -> Option<&String>| {
+        records.iter().rev().find_map(title).and_then(|title| clean_title(title))
+    };
+    last(|record| record.custom_title.as_ref()).or_else(|| last(|record| record.ai_title.as_ref()))
 }
 
 /// The transcript fields Deck reads. Each appears on only some record types.
@@ -257,7 +281,7 @@ fn read_session(transcript: &Path, id: &str, modified: SystemTime) -> Result<Ses
         })
         .unwrap_or_else(|| "Untitled".into());
     let key = SessionKey { agent: Agent::Claude, id: id.into() };
-    Ok(Session { key, title, folder, updated })
+    Ok(Session { key, title, folder, updated, host: None })
 }
 
 #[cfg(test)]
@@ -471,8 +495,13 @@ mod tests {
     fn opening_resumes_the_session_in_its_folder() -> Result<()> {
         let folder = tempfile::tempdir()?;
         let key = SessionKey { agent: Agent::Claude, id: FIRST.into() };
-        let mut session =
-            Session { key, title: "Any".into(), folder: Some(folder.path().into()), updated: 0 };
+        let mut session = Session {
+            key,
+            title: "Any".into(),
+            folder: Some(folder.path().into()),
+            updated: 0,
+            host: None,
+        };
 
         let launch = open(&session)?;
 

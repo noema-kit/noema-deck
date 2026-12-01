@@ -1,11 +1,18 @@
 //! The `monitor` command.
 
 use anyhow::Result;
-use noema_deck_core::monitor::Monitor;
+use noema_deck_core::{
+    host::{Host, monitor::Watch},
+    monitor::Monitor,
+};
 
-/// Prints what the machine is doing, and the `count` busiest processes.
-pub fn print(count: usize) -> Result<()> {
-    let sample = Monitor::new()?.sample(&[])?;
+/// Prints what the machine is doing, or `host` over SSH, and the `count`
+/// busiest processes.
+pub fn print(count: usize, host: Option<&Host>) -> Result<()> {
+    let sample = match host {
+        Some(host) => Watch::default().sample(host)?,
+        None => Monitor::new()?.sample(&[])?,
+    };
     let (host, memory) = (&sample.host, &sample.memory);
     let (days, hours) = (host.uptime / 86400, host.uptime % 86400 / 3600);
     println!("{} · {} · {} · up {days}d {hours}h", host.name, host.cpu, host.system);

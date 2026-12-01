@@ -13,20 +13,29 @@ use std::{
 };
 
 use anyhow::Result;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sysinfo::{DiskRefreshKind, Disks, Gpus, Networks, System};
 
 pub use self::processes::Process;
-use self::processes::{Processes, attribute};
+use self::processes::attribute;
+pub(crate) use self::processes::{Processes, Row};
 use crate::pane::PaneId;
+
+/// Which machine to read: this one, or a host reached over SSH, by the name
+/// Deck knows it by or its address.
+#[derive(Debug, Default, Deserialize)]
+pub struct Request {
+    #[serde(default)]
+    pub host: Option<String>,
+}
 
 /// A reading older than this is not built on: an average since then would
 /// pass for what the machine is doing now.
-const STALE: Duration = Duration::from_secs(10);
+pub(crate) const STALE: Duration = Duration::from_secs(10);
 /// The shortest time a reading covers: how long a fresh start measures before
 /// it answers, and how long a reading asked for too soon waits. Over less,
 /// the hundredths of a second `ps` counts in make a process's share coarse.
-const PRIME: Duration = Duration::from_millis(500);
+pub(crate) const PRIME: Duration = Duration::from_millis(500);
 
 /// What the machine is doing, as of one reading.
 #[derive(Debug, Serialize)]
@@ -68,7 +77,7 @@ pub struct Cpu {
 /// Memory in bytes. Used is what programs hold, what the system itself keeps
 /// and what it has compressed, as Activity Monitor counts it. Files kept at
 /// hand, which the system gives up when asked, do not count.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Memory {
     pub total: u64,
     pub used: u64,

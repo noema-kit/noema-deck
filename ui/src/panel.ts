@@ -176,11 +176,14 @@ export function menuItem(label: string, act: () => unknown, options: { on?: bool
 }
 
 export const menuHeading = (text: string) => el("div", { className: "heading", textContent: text });
+/** A line between two groups of a menu's items. */
+export const menuRule = () => el("hr");
+/** Copies `text`, and says so. */
+export const copy = (text: string) => navigator.clipboard?.writeText(text).then(() => shared.lent.toast(`Copied ${text}`));
 
 /** What a right click on a file or folder offers: opening it, finding it, and copying where it is. */
 export function fileMenu(row: HTMLElement, path: string, event: MouseEvent, open?: () => unknown) {
   event.preventDefault();
-  const copy = (text: string) => navigator.clipboard?.writeText(text).then(() => shared.lent.toast(`Copied ${text}`));
   const root = shared.context?.root;
   const relative = root && inside(path, root) && path !== root ? path.slice(slash(root).length + 1) : null;
   menu(row, [

@@ -1,14 +1,13 @@
 # Architecture
 
-- **Tabs.** The page keeps the open panes as a tree: a group of tabs, or a split of parts in a row or a column, each with its share of the room. Every open pane is a tab of one group, and only the one in front is shown. The tree is kept in the store with each group's tabs and the one in front, so the next run tiles them as they were; a pane alone, as Deck kept it before it had tabs, is read as a group of one. The page builds its groups again only when a tab joins, leaves or moves; bringing another tab forward only shows and hides.
 How Deck is built. [Design](design.md) says what it does.
 
 ## Crates
 
 ```mermaid
 flowchart LR
-    UI["ui/: map, lists, terminals, side panel, monitor and settings"] -->|map, pane, files, usage, limits, search, monitor| APP["noema-deck: desktop window"]
-    UI -->|/map, /pane, /files, /usage, /limits, /search, /monitor| CLI["noema-deck-cli: commands and local server"]
+    UI["ui/: map, lists, terminals, side panel, monitor and settings"] -->|map, pane, files, usage, limits, search, monitor, hosts| APP["noema-deck: desktop window"]
+    UI -->|/map, /pane, /files, /usage, /limits, /search, /monitor, /hosts| CLI["noema-deck-cli: commands and local server"]
     APP --> CLI
     APP --> CORE["noema-deck-core"]
     CLI --> CORE
@@ -16,6 +15,7 @@ flowchart LR
     CORE --> A["Claude Code, Codex and Antigravity: session files and CLIs"]
     CORE --> K["Keepers: one process per pane, on a pseudoterminal"]
     CORE --> G["Files and git"]
+    CORE --> H["Hosts: the person's own ssh"]
 ```
 
 | Part | Role |
@@ -23,7 +23,7 @@ flowchart LR
 | `noema-deck-core` | Everything Deck knows and does. No window, no arguments, no printing. |
 | `noema-deck-cli` | The commands, what they print, and a local server that gives the interface to a browser. |
 | `noema-deck` | The Tauri window. Given a command, it hands it to the CLI library, so one program is both the app and the command-line tool. |
-| `ui/` | HTML, CSS and TypeScript with no framework, which Vite builds into `ui/dist`. In `ui/src`, `app.ts` sends requests and fills the lists, `map.ts` runs the map and hands its drawing to the theme's painter, `theme.ts` and `settings.ts` put on and change the look, `status.ts` reads what the programs in panes say they are doing, `side.ts` runs the side panel, with `changes.ts` and `browse.ts` for its two sections and `panel.ts` for what they share, `editor.ts` its editor, and `markdown.ts` its Markdown with `extend.ts` for what Obsidian and Pandoc add, `math.ts` for TeX and `diagram.ts` for Mermaid, each loaded when first needed, `monitor.ts` draws the Monitor view, `usage.ts` draws the Usage and Profile pages of Settings, `profile.ts` keeps the name and picture, `keys.ts` holds the shortcuts, `types.ts` mirrors what the core answers, and `xterm.ts` names the parts of xterm.js that it does not publish. `ui/public` holds what is served as written. Each theme is a folder in `ui/themes/`. |
+| `ui/` | HTML, CSS and TypeScript with no framework, which Vite builds into `ui/dist`. In `ui/src`, `app.ts` sends requests and fills the lists, `map.ts` runs the map and hands its drawing to the theme's painter, `theme.ts` and `settings.ts` put on and change the look, `status.ts` reads what the programs in panes say they are doing, `side.ts` runs the side panel, with `changes.ts` and `browse.ts` for its two sections and `panel.ts` for what they share, `editor.ts` its editor, and `markdown.ts` its Markdown with `extend.ts` for what Obsidian and Pandoc add, `math.ts` for TeX and `diagram.ts` for Mermaid, each loaded when first needed, `monitor.ts` draws the Monitor view, `hosts.ts` the hosts in the list, the palette that connects to one and their page of Settings, `usage.ts` draws the Usage and Profile pages of Settings, `profile.ts` keeps the name and picture, `keys.ts` holds the shortcuts, `types.ts` mirrors what the core answers, and `xterm.ts` names the parts of xterm.js that it does not publish. `ui/public` holds what is served as written. Each theme is a folder in `ui/themes/`. |
 
 ## Core modules
 
@@ -40,6 +40,7 @@ flowchart LR
 | `files`, `files::git`, `files::written`, `files::target` | Folders, files to read and save, every file's name and where text occurs, a repository's changes against a base, its worktrees, the files a session's agent wrote, and what other programs ask the window to show. |
 | `records` | The agents' files, each read once and again only when it changes, on every core. `usage` and `search` both read through it. |
 | `monitor`, `monitor::processes` | What the machine is doing: processors, memory, graphics, disks and network, every process, and what each pane's processes add up to. |
+| `host`, `host::monitor` | The machines reached over SSH: the hosts of the person's `ssh` config and those added in Deck, the commands that open a shell or run an agent there, scripts asked of a host in the background, and a host's readings for the Monitor. |
 | `fonts` | The installed typefaces, read once: which share one width, and which draw prompt icons. |
 | `deck` | One running Deck: the map behind a lock, the panes, the usage as last read, and the machine's readings. |
 
@@ -58,7 +59,7 @@ sequenceDiagram
     M-->>UI: Snapshot: domains, links, sessions, missing
 ```
 
-Every rule lives in the core: a refused link, a domain's count, which sessions are missing. The window and the server pass the same routes through unchanged, `map`, `pane`, `files`, `usage`, `limits`, `search`, `monitor` and `fonts`, so the interface behaves the same in both. A snapshot equal to the one on screen is not drawn again. An agent whose records cannot be read, say mid-update, keeps the sessions last read, so the others stay listed and Deck still starts.
+Every rule lives in the core: a refused link, a domain's count, which sessions are missing. The window and the server pass the same routes through unchanged, `map`, `pane`, `files`, `usage`, `limits`, `search`, `monitor`, `hosts` and `fonts`, so the interface behaves the same in both. A snapshot equal to the one on screen is not drawn again. An agent whose records cannot be read, say mid-update, keeps the sessions last read, so the others stay listed and Deck still starts.
 
 ## Interface
 
@@ -87,7 +88,7 @@ One SQLite file in the per-user application data directory, beside `limits.json`
 | `domain` | `id`, `name`, `x`, `y` |
 | `link` | `parent`, `child` |
 | `assignment` | `domain`, `agent`, `session` |
-| `setting` | `name`, `value`: the last folder, the panes to reopen with their keepers and layout tree, the appearance, the shortcuts moved to other keys, and the profile's name and picture |
+| `setting` | `name`, `value`: the last folder, the panes to reopen with their keepers and layout tree, the appearance, the shortcuts moved to other keys, the profile's name and picture, the hosts added in Deck, and the sessions Deck started on hosts |
 
 `PRAGMA user_version` counts the upgrade steps a store has had. Opening runs the ones it lacks, and refuses a store from a newer Deck.
 
@@ -95,6 +96,7 @@ One SQLite file in the per-user application data directory, beside `limits.json`
 
 A pane runs one command on a pseudoterminal: an agent on a session, or the user's login shell. A keeper holds the pseudoterminal, so the command can outlive Deck.
 
+- **Tabs.** The page keeps the open panes as a tree: a group of tabs, or a split of parts in a row or a column, each with its share of the room. Every open pane is a tab of one group, and only the one in front is shown. The tree is kept in the store with each group's tabs and the one in front, so the next run tiles them as they were; a pane alone, as Deck kept it before it had tabs, is read as a group of one. The page builds its groups again only when a tab joins, leaves or moves; bringing another tab forward only shows and hides.
 - **Keepers.** A keeper is Deck's own program started again with `--keep`, in a process group of its own, so a Control-C where Deck was started stops Deck alone. It runs the command and listens on a socket in `keep/` beside the store, a folder only the user can open, since whoever reaches a keeper can type into what it runs. Deck connects at once and stays connected; frames carry what is typed, the terminal's size and the word to stop one way, and what the program prints the other. Typing waits in a queue in the keeper, so a program that stops reading holds up neither a new size nor a stop.
 - **Deck away.** When Deck quits or crashes, its connections close and the keeper reads on, so the program never waits on a full terminal. It stops the program once that is done: an agent when its last report says idle, done or failed, or when it reports nothing and has printed nothing for a minute, or says it works and has printed nothing for ten; a shell when it has the terminal back, at its prompt. One blocked on the person waits on. Until Deck first connects, the keeper waits up to thirty seconds before counting it away.
 - **Found again.** Each pane is kept for the next run with its keeper's name. At the next start Deck connects to each keeper still there and the page draws what it kept: the first 64 KB the program printed, which set the terminal up, and the last 4 MB. The answers xterm.js gives to the questions in it are dropped, as the program had them long ago and would take them for typing. A keeper that has gone leaves the pane to start again on its session, as before keepers.
@@ -113,6 +115,20 @@ A pane runs one command on a pseudoterminal: an agent on a session, or the user'
 - **Find.** ⌘F opens a bar over the pane that finds with xterm.js's search add-on, ignoring case unless the text has a capital. Its marks are decorations, which xterm.js counts as proposed API, in solid colours mixed from the theme's accent and the terminal's ground; the add-on keeps marks it drew for the same text, so a change of colours clears them first.
 - **Input methods.** Under an input method, as when typing Chinese, WebKit hands a character typed with ⇧, such as + or ？, to the page before its key. xterm.js 6.0.0 dropped it, and 6.1 sends it. Other text a key added, xterm.js reads once a timer fires: the character of a key that composes nothing, such as a digit, and the words a composition committed with the sign that ended them. Text that came after the timer and before the key was let go would be lost, so the page notes what xterm.js read and sends what came later. That order was made with events in the self-test, and not seen from a real input method.
 - **Drawing.** Each terminal is xterm.js drawing through WebGL, and through plain elements when WebGL is unavailable. Its grapheme add-on gives each character the cells agents count for it: two for an emoji, and no more for several signs that draw as one. The page answers a program's question about light and dark (mode 2031) itself.
+
+## Hosts
+
+A host is reached with the person's own `ssh`, or `NOEMA_DECK_SSH` in tests, and nothing is installed on it.
+
+- **Which hosts.** `~/.ssh/config` and the files it includes, to four deep, are read at each snapshot: every `Host` pattern without `*`, `?` or `!` is a host, shown with its block's `HostName`, `User` and `Port`. `Match` blocks are passed over. Deck gives `ssh` the alias and lets it resolve the rest. Hosts added in Deck are kept in the store with an address and a port. For a host of the config the store keeps a folder, whether a password is kept, and whether the person hid it; the snapshot holds hidden hosts too, marked, so Settings can show them again. A name that is not a host is taken as an address, so one can be reached before it is kept. A name or an address `ssh` would read as an option is refused, and the address comes after `--`.
+- **One connection.** Every `ssh` Deck runs for a host carries `ControlMaster=auto`, `ControlPath=~/.ssh/deck-%C` and `ControlPersist=600`, so the first opens a connection the others share and that stays ten minutes after its last use, with `ServerAliveInterval=30`. The sockets lie in `~/.ssh`, which only the person can open, and whose path is short enough for a socket's name. `ssh -O check` tells whether a host's connection is open.
+- **In a pane.** A shell is `ssh -t`, given a command only when it starts in a folder. An agent is `ssh -t` with a command. Either command is one word, `exec sh -c '…' deck <folder> …`, so whatever shell the person uses there reads only quoted words, and the script is `sh`'s: it changes folder, where a leading `~` is the home there, and becomes the person's own shell, as a login shell, and for an agent an interactive one, so the agent is found as it is in a terminal there. The pane is kept with its host and reopened by connecting again.
+- **In the background.** A script is given to the host's `sh` on its input, with `BatchMode=yes` and eight seconds to connect, so it never asks the person for anything. A host that wants a new key accepted, or a password Deck does not keep, answers with an error that says to open a terminal on it first; once that terminal's connection is open, the background shares it. The answer is taken when `ssh` exits, not when its pipes close, as the connection it leaves open may hold them.
+- **Passwords.** `host/secret.rs` keeps a host's password in the macOS Keychain, under the service `Noema Deck SSH` and the host's name, through `/usr/bin/security`, or `NOEMA_DECK_SECURITY` in tests. The command that adds it is written to the tool's input, as a command's arguments are open to every program, and the password goes as hex, which the tool gives back as written; given a password with other letters, it answers in hex of its own. The store keeps only that there is one, and the interface is told no more. For such a host `ssh` runs with `NumberOfPasswordPrompts=1`, `SSH_ASKPASS` set to Deck's own program and `SSH_ASKPASS_REQUIRE=force`, so it asks Deck, started again with the host's name in `NOEMA_DECK_ASKED`, and that answers from the Keychain only a question that ends in `password:`. Whether to trust a new host, or a key's passphrase, gets no answer, which `ssh` takes as a no. Before a pane opens on the host, the core opens the shared connection this way, so the pane's own `ssh` finds it open and asks nothing; when that fails, the pane's `ssh` asks as before. A password the host refuses is offered to it no more until it is changed, as a host may shut out an address after a few wrong ones and the monitor asks every two seconds.
+- **Sessions.** Deck cannot read a host's records as it reads this machine's, so it starts there only Claude Code, with `--session-id`, and keeps the session's host, folder, title and last use in the store. The map lists these beside the agents' own, and lets one go when it leaves its last domain. Opening one runs `claude --resume` on its host. When its pane opens and when it closes, a script reads the `custom-title` and `ai-title` records of its transcript there, and Deck takes that title unless the person named the session in Deck.
+- **Readings.** The `monitor` route takes a host. One script prints the host's counters, each part under a line that names it: on Linux `/proc/stat`, `loadavg`, `meminfo`, `net/dev`, `diskstats` and every process's `stat`, with `df`, `ps` for the users and `nvidia-smi` when there is one; on macOS `sysctl`, `vm_stat`, `netstat -ib`, `ioreg`, `df` and `ps`. The core keeps the last reading of each host and answers with the same `Sample` as for this machine: rates are what moved between two readings, a processor's share is its time not idle, and a process's share is the processor time it gained. Memory in use on Linux is the total less what the kernel calls available. Interfaces a container or a bridge makes, a drive's partitions and loop devices are left out. macOS keeps no count of each processor's time, so a Mac's processors are as busy as its processes together. The first reading, and one more than ten seconds after the last, is taken twice half a second apart.
+
+The Linux part was checked against text written to the formats of `/proc`, and the macOS part by running the script on the machine this was written on. Neither was read from a real host over a real connection.
 
 ## Files
 
@@ -193,7 +209,7 @@ Antigravity's steps were read from conversations that held no reply, so the fiel
 
 ## Monitor
 
-The `monitor` route answers with a `Sample`: the machine as of one reading. Nothing is read until the view asks, which it does every two seconds while it shows.
+The `monitor` route answers with a `Sample`: the machine as of one reading, or a [host](#hosts)'s. Nothing is read until the view asks, which it does every two seconds while it shows.
 
 | Part | Read from |
 | --- | --- |

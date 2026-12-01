@@ -82,7 +82,7 @@ impl Listing {
             let since_epoch = stamp.0.duration_since(UNIX_EPOCH).ok();
             let updated = since_epoch.and_then(|age| i64::try_from(age.as_secs()).ok());
             let key = SessionKey { agent: Agent::Codex, id };
-            Some(Session { key, title, folder, updated: updated.unwrap_or(0) })
+            Some(Session { key, title, folder, updated: updated.unwrap_or(0), host: None })
         });
         // A rollout being compressed is briefly there twice.
         Ok(latest(sessions))
@@ -416,8 +416,13 @@ mod tests {
     fn opening_resumes_and_starting_lets_codex_choose_the_id() -> Result<()> {
         let folder = tempfile::tempdir()?;
         let key = SessionKey { agent: Agent::Codex, id: FIRST.into() };
-        let session =
-            Session { key, title: "Any".into(), folder: Some(folder.path().into()), updated: 0 };
+        let session = Session {
+            key,
+            title: "Any".into(),
+            folder: Some(folder.path().into()),
+            updated: 0,
+            host: None,
+        };
 
         let launch = open(&session)?;
 
