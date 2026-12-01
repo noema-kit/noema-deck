@@ -19,6 +19,7 @@ Each theme is a folder under `ui/themes/`, named by its ID. The build takes in e
 | `name`, `description` | Shown in Settings, under Appearance. |
 | `modes` | `["light", "dark"]`, or one of them. A theme with one mode keeps to it whatever the person chose. |
 | `swatch` | Per mode, four colours for the theme's card: map, plate, a domain and the accent. |
+| `clear` | Optional. `true` has terminals paint no ground of their own, so what the theme's CSS draws on `#shell`, behind every pane, shows through their text. `terminal.background` is still given, as six-digit hex: contrast and the marks of a search are measured against it. |
 | `terminal` | Per mode, an xterm.js theme: `background`, `foreground`, `cursor`, `selectionBackground` and the sixteen ANSI colours. The side panel's editor colours code with the same colours, each darkened or lightened toward `--ink` until it reads on `--surface`. |
 
 ### `theme.css`

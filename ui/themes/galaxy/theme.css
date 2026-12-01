@@ -52,8 +52,28 @@
 }
 
 /* The plates share one sky, fixed to the window, so the stars run on from the
-   list to the panel to a sheet. The terminals stay plain for reading. */
+   list to the panel to a sheet. */
 #list, #panel, #monitor, #side, #side .change-head, .sheet, .settings > header {
   background: url("sky.svg") 0 0 / 640px 640px fixed, var(--surface);
+}
+/* The terminals, which paint no ground of their own here (`clear` in the
+   manifest), lie over the same sky, and there it twinkles: two layers of the
+   stars, one set aside from the other, each fainter than on a plate so that
+   text stays the brightest thing, and each brightening and dimming at its own
+   slow pace. The steps are too small to see, and nothing is drawn between them. */
+#shell::before, #shell::after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: url("sky.svg") 0 0 / 640px 640px fixed;
+  opacity: 0.5;
+  content: "";
+  pointer-events: none;
+  animation: twinkle 7s steps(21) infinite alternate;
+}
+#shell::after { background-position: 310px 170px; animation-duration: 11s; animation-delay: -4s; }
+@keyframes twinkle {
+  from { opacity: 0.2; }
+  to { opacity: 0.75; }
 }
 #settings-nav { background: url("sky.svg") 0 0 / 640px 640px fixed, var(--canvas); }

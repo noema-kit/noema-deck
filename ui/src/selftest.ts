@@ -9,6 +9,7 @@ import { shared } from "./panel";
 import { sideTiming } from "./side";
 import { EditorView } from "@codemirror/view";
 import type { ILink, Terminal } from "@xterm/xterm";
+import { look } from "./theme";
 import { turnText } from "./turn";
 import type { FilesReply, Snapshot } from "./types";
 import { coreOf } from "./xterm";
@@ -1219,12 +1220,17 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     card("galaxy").click();
     await until("the Galaxy theme", () => root.dataset.theme === "galaxy" && kept().theme === "galaxy");
     expect(root.dataset.mode === "dark" && $("mode-note").textContent, "Galaxy did not keep to its dark mode");
+    // Galaxy's terminals paint no ground, and its sky lies behind them. Noema's paint their own.
+    const sky = () => getComputedStyle($("shell"), "::before").backgroundImage.includes("sky.svg");
+    const terminals = () => `${look.terminal!.allowTransparency ? "clear" : "solid"} ${look.terminal!.theme.background}`;
+    expect(terminals() === "clear #07080e00" && sky(), `in Galaxy the terminals were ${terminals()}`);
     card("noema").click();
     one('[data-mode="light"]', $("mode-choice")).click();
     await until("Noema in light", () => root.dataset.theme === "noema" && root.dataset.mode === "light");
     await until("the light mode kept", () => kept().theme === "noema" && kept().mode === "light");
     const ground = getComputedStyle(document.body).backgroundColor;
     expect(ground === "rgb(244, 243, 239)", `the page's ground is ${ground}`);
+    expect(terminals() === "solid #fafaf8" && !sky(), `in Noema the terminals were ${terminals()}`);
     // Fonts are chosen from those installed, which macOS always has Menlo among.
     one('[data-page="terminal"]', $("settings-nav")).click();
     expect(page("appearance").hidden && !page("terminal").hidden, "the Terminal page did not show");

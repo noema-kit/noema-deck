@@ -6,7 +6,7 @@
 
 import { $, targetOf } from "./dom";
 import { ACTIONS, display, keyOf, pressed, setMoved } from "./keys";
-import { apply, look, modeOf, type Theme, themes, watch } from "./theme";
+import { apply, groundOf, look, modeOf, type Theme, themes, watch } from "./theme";
 import type { Appearance, Font, Mode, Shortcuts } from "./types";
 import { showPage as drawPage } from "./usage";
 
@@ -171,7 +171,7 @@ function fill() {
     fontFamily: terminal.fontFamily,
     fontSize: `${terminal.fontSize}px`,
     lineHeight: terminal.lineHeight,
-    background: terminal.theme.background,
+    background: groundOf(look),
     color: terminal.theme.foreground,
   });
   const colours = terminal.theme as Record<string, string>;

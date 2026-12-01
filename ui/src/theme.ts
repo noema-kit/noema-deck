@@ -19,6 +19,8 @@ interface Manifest {
   modes: Shade[];
   swatch: Record<Shade, string[]>;
   terminal: Record<Shade, ITheme>;
+  /** Whether terminals paint no ground of their own, so what the theme draws behind them shows through their text. */
+  clear?: boolean;
 }
 
 export interface Theme extends Manifest {
@@ -28,6 +30,7 @@ export interface Theme extends Manifest {
 /** How every terminal is drawn, as xterm.js takes it. */
 interface TerminalLook {
   theme: ITheme;
+  allowTransparency: boolean;
   minimumContrastRatio: number;
   fontFamily: string;
   fontSize: number;
@@ -68,6 +71,9 @@ let turn = 0; // The latest change asked for, so an older one that finishes late
 /** Calls `watcher` with the look each time it changes. */
 export const watch = (watcher: (look: Look) => void) => watchers.push(watcher);
 
+/** The colour behind a look's terminals, solid, also where the terminals themselves paint none. */
+export const groundOf = (shown: { theme: Theme | null; mode: Shade | null }) => (shown.mode ? shown.theme?.terminal[shown.mode].background : undefined);
+
 /** The mode a theme is shown in: the one asked for, or the theme's own when it has only one. */
 export function modeOf(theme: Theme, mode: Mode): Shade {
   const wanted = mode === "system" ? (dark.matches ? "dark" : "light") : mode;
@@ -107,8 +113,13 @@ export async function apply(appearance: Appearance) {
   const mono = getComputedStyle(root).getPropertyValue("--font-mono").trim();
   await document.fonts.load(`${appearance.terminal_size}px ${mono}`).catch(() => {});
   if (mine !== turn) return;
+  const own = theme.terminal[mode];
+  const clear = Boolean(theme.clear) && /^#[0-9a-f]{6}$/i.test(own.background ?? "");
   const terminal = {
-    theme: theme.terminal[mode],
+    // A theme that draws behind its terminals has them paint no ground. The
+    // colour stays, at no strength, for what is measured against it.
+    theme: clear ? { ...own, background: `${own.background}00` } : own,
+    allowTransparency: clear,
     // On a light ground, text a prompt colours too close to it is shifted
     // until it reads, as VS Code does. A dark ground shows a program's own
     // colours as they are, so an editor's colour scheme stays true.

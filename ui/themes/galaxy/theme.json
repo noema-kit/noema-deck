@@ -2,6 +2,7 @@
   "name": "Galaxy",
   "description": "A night sky: each domain a star of light over glowing gas, coloured by how recently it was worked on.",
   "modes": ["dark"],
+  "clear": true,
   "swatch": {
     "dark": ["#04050a", "#07080e", "#dde5ff", "#e3c89b"]
   },

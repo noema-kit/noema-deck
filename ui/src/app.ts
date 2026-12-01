@@ -17,7 +17,7 @@ import { closeSettings, openSettings, setupSettings } from "./settings";
 import { KNOWN, Status, waits } from "./status";
 import { focusFilter, followContext, inEditor, openTarget, restoreSide, saveDoc, sectionShown, setupSide, showSection, sideKey, toggleSection, toggleSide } from "./side";
 import { setupUsage } from "./usage";
-import { apply, look, themes, watch } from "./theme";
+import { apply, groundOf, look, themes, watch } from "./theme";
 import "./tip";
 import type { Agent, Direction, Domain, DomainId, FilesReply, Hit, HostsReply, Layout, MissingSession, PaneId, PaneReply, Session, SessionKey, Snapshot, Target } from "./types";
 import { turnCells, turnedPalette, turnText } from "./turn";
@@ -2327,7 +2327,7 @@ function seekIn(pane: Pane, by: number, incremental = false) {
  * text stays readable. xterm.js takes only solid colours here.
  */
 function findColours() {
-  const ground = look.terminal?.theme?.background;
+  const ground = groundOf(look);
   const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
   const solid = (colour?: string) => /^#[0-9a-f]{6}$/i.test(colour ?? "");
   const [from, to] = solid(ground) && solid(accent) ? [ground!, accent] : ["#000000", "#808080"];
