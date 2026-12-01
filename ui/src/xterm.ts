@@ -14,6 +14,18 @@ export interface CompositionHelper {
   _finalizeComposition(...args: unknown[]): void;
 }
 
+/** The colours of a cell's text and of its ground, as xterm.js keeps them. */
+interface Colours {
+  fg: number;
+  bg: number;
+}
+
+/** One of a terminal's two screens: its rows, each a run of cells, and the colours a saved cursor keeps. */
+interface Screen {
+  lines: { length: number; get(row: number): { _data?: Uint32Array } | undefined };
+  savedCurAttrData?: Colours;
+}
+
 interface Core {
   screenElement: HTMLElement;
   /** Whether a key is down that has not been let go. */
@@ -31,8 +43,10 @@ interface Core {
     /** Every drawing, even the one a change of size makes, which the terminal's own event leaves out. */
     onRender(listener: () => void): { dispose(): void };
   };
-  /** The buffer's own scrolling, which leaves the viewport to follow. */
-  _bufferService?: { isUserScrolling: boolean; scrollLines(amount: number): void };
+  /** The buffer's own scrolling, which leaves the viewport to follow, and both screens with what each holds. */
+  _bufferService?: { isUserScrolling: boolean; scrollLines(amount: number): void; buffers?: { normal: Screen; alt: Screen } };
+  /** The colours the next text takes. */
+  _inputHandler?: { _curAttrData?: Colours };
   /** Brings the scrollbar, which a wheel scrolls from, in step with the buffer. */
   _viewport?: { _sync(): void };
   _mouseCoordsService: {

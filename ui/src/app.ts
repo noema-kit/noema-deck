@@ -16,9 +16,10 @@ import { closeSettings, openSettings, setupSettings } from "./settings";
 import { KNOWN, Status, waits } from "./status";
 import { focusFilter, followContext, inEditor, openTarget, restoreSide, saveDoc, sectionShown, setupSide, showSection, sideKey, toggleSection, toggleSide } from "./side";
 import { setupUsage } from "./usage";
-import { apply, look, watch } from "./theme";
+import { apply, look, themes, watch } from "./theme";
 import "./tip";
 import type { Agent, Direction, Domain, DomainId, FilesReply, Hit, HostsReply, Layout, MissingSession, PaneId, PaneReply, Session, SessionKey, Snapshot, Target } from "./types";
+import { turnCells, turnedPalette, turnText } from "./turn";
 import { type CompositionHelper, coreOf } from "./xterm";
 
 /** An open pane: a terminal that runs an agent on a session, or a shell. */
@@ -59,6 +60,8 @@ export interface Pane {
   fresh?: boolean; // Whether it finished out of sight.
   hears?: boolean; // Whether its program asked to hear of light and dark.
   light?: boolean; // Whether it started in light mode.
+  turned?: boolean; // Whether its colours are turned over for the other mode.
+  cut?: string; // The start of a colour sequence its program has yet to finish.
   located?: Map<string, { path: string | null; at: number }>; // What the paths in its text name.
   held?: Held; // What its program drew since its size changed, kept off the screen.
   resized?: number; // When its size last changed.
@@ -1606,9 +1609,9 @@ function arrange() {
     }
   }
   for (const pane of panes) {
-    const kept = reopens(pane); // Its agent kept the other mode's colours, and can start again.
+    const kept = reopens(pane); // Its agent kept the other mode's colours, and can start again in its own for this one.
     pane.again.hidden = !pane.ended && !kept;
-    pane.again.title = kept ? `Reopen in ${look.mode} colours` : "Run again";
+    pane.again.title = kept ? `Reopen in the agent's own ${look.mode} colours` : "Run again";
     pane.again.setAttribute("aria-label", pane.again.title);
     pane.locate.hidden = !sessionByKey(pane.key)?.domains.length;
   }
@@ -1882,7 +1885,7 @@ async function launch(pane: Pane, command: string, args: object) {
     // answered long ago, and the answers would now reach the program as typing.
     if (reply.data != null) {
       pane.replaying = true;
-      pane.term.write(reply.data, () => (pane.replaying = false));
+      pane.term.write(asDrawn(pane, reply.data), () => (pane.replaying = false));
     }
     rememberSoon();
     return reply;
@@ -2400,11 +2403,12 @@ async function follow(pane: Pane) {
       if (!seen(pane) && pane.heard - pane.born > timing.settle) pane.unseen = true;
       // A busy machine can bring a program's new drawing after the hold let go.
       if (!pane.held && pane.heard - (pane.resized ?? 0) < REDRAW.late && reply.data.includes("\x1b[3J")) holdRedraw(pane, placeOf(pane.term));
+      const data = asDrawn(pane, reply.data);
       if (pane.held) {
-        pane.held.data += reply.data;
+        pane.held.data += data;
         waitRedraw(pane, REDRAW.quiet);
       } else {
-        pane.term.write(reply.data);
+        pane.term.write(data);
       }
     }
     if (reply.exited) {
@@ -2606,35 +2610,49 @@ async function restart(pane: Pane) {
 /** Agents that take a light or dark theme when they start, and keep it. */
 const THEMED = new Set<Agent | undefined>(["claude", "antigravity"]);
 
-/** Whether a pane's agent still draws in the colours of the mode it started in, which Deck has since left. */
-const stale = (pane: Pane, mode = look.mode) =>
-  THEMED.has(pane.agent) && pane.light !== undefined && pane.light !== (mode === "light") && !pane.hears && !pane.ended;
+/** Whether a pane's agent draws in the colours of the mode it started in, which Deck has since left. */
+const foreign = (pane: Pane) => THEMED.has(pane.agent) && pane.light !== undefined && pane.light !== (look.mode === "light") && !pane.hears;
 
 /**
- * Whether such a pane can start again on its session. A session its agent
- * has not stored yet could not be found again.
+ * Whether such a pane can start again on its session, to take its agent's own
+ * colours for the mode. A session its agent has not stored yet could not be
+ * found again.
  */
-const reopens = (pane: Pane, mode?: typeof look.mode) =>
-  stale(pane, mode) && Boolean(sessionByKey(pane.key)) && !state.snapshot.waiting.some((session) => keyOf(session) === pane.key);
+const reopens = (pane: Pane) =>
+  foreign(pane) && !pane.ended && Boolean(sessionByKey(pane.key)) && !state.snapshot.waiting.some((session) => keyOf(session) === pane.key);
 
 /**
- * How a pane's terminal is drawn. An agent that keeps the other mode's
- * colours writes dark text on what is now a dark ground, or light on light,
- * so its text is shifted until it reads, as on a light ground. Its colours
- * are right again once it is reopened.
+ * How a pane's terminal is drawn. An agent that draws for the other mode
+ * would write dark text on what is now a dark ground, or pale plates on it.
+ * So its pane shows that mode's sixteen colours turned over, as the colours
+ * the agent names in full are, and text still too faint is shifted until it
+ * reads. A theme with one mode borrows the other's sixteen from the first theme.
  */
-const dressOf = (pane: Pane) => (stale(pane) ? { ...look.terminal, minimumContrastRatio: 4.5 } : look.terminal);
+function dressOf(pane: Pane) {
+  if (!foreign(pane)) return look.terminal;
+  const mode = pane.light ? "light" : "dark";
+  const own = look.theme?.terminal[mode] ?? [...themes.values()][0].terminal[mode] ?? {};
+  return { ...look.terminal, theme: { ...look.terminal?.theme, ...turnedPalette(own) }, minimumContrastRatio: 4.5 };
+}
 
 /**
- * Offers to reopen the agents that cannot follow Deck turning light or dark,
- * so they start again on their sessions in the new theme. A reply on its way
- * or a question waiting would be cut short, so the person chooses when.
+ * Dresses a pane's terminal for the look. An agent that keeps the other
+ * mode's colours goes on working: what it has drawn is turned over, and
+ * turned back once the look is its own again.
  */
-function offerReopen(mode: typeof look.mode) {
-  const kept = panes.filter((pane) => reopens(pane, mode));
-  if (!kept.length) return;
-  const old = mode === "light" ? "dark" : "light";
-  toast(`Open agents keep their ${old} colours`, { label: "Reopen", act: () => kept.forEach(restart) });
+function dress(pane: Pane) {
+  Object.assign(pane.term.options, dressOf(pane));
+  if (foreign(pane) === Boolean(pane.turned)) return;
+  pane.turned = !pane.turned;
+  turnCells(pane.term);
+}
+
+/** What reaches a pane's terminal of what its program wrote: as written, or with its colours turned over for the other mode. */
+function asDrawn(pane: Pane, data: string) {
+  const whole = (pane.cut ?? "") + data;
+  const { text, rest } = pane.turned ? turnText(whole) : { text: whole, rest: "" };
+  pane.cut = rest;
+  return text;
 }
 
 function locate(pane: Pane) {
@@ -2778,17 +2796,16 @@ let shownMode: typeof look.mode = null; // Light or dark, as the terminals were 
 watch(({ painter, mode }) => {
   map.paintWith(painter);
   for (const pane of panes) {
-    Object.assign(pane.term.options, dressOf(pane));
+    dress(pane);
     // The graphics card keeps each glyph drawn in its colours, which a new
     // palette or contrast leaves stale until they are drawn again.
     pane.term.clearTextureAtlas();
     fitPane(pane);
     if (pane.hears && shownMode && mode !== shownMode && pane.id !== null && !pane.ended) type(pane, scheme());
   }
-  if (shownMode && mode !== shownMode) offerReopen(mode);
   shownMode = mode;
   restyleMonitor();
-  // A pane whose agent kept the old colours gains its button to reopen it, and one that is in step again loses it.
+  // A pane whose agent kept the old colours gains its button to reopen it in its own, and one that is in step again loses it.
   arrange();
 });
 setupSettings({

@@ -9,6 +9,7 @@ import { shared } from "./panel";
 import { sideTiming } from "./side";
 import { EditorView } from "@codemirror/view";
 import type { ILink, Terminal } from "@xterm/xterm";
+import { turnText } from "./turn";
 import type { FilesReply, Snapshot } from "./types";
 import { coreOf } from "./xterm";
 
@@ -1290,7 +1291,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     }
     expect(!key("0", { metaKey: true, shiftKey: true }), "⇧⌘0 ran nothing");
   }],
-  ["an agent that keeps its theme is offered a reopen, and comes back in place in the new one", async () => {
+  ["an agent that keeps its theme has its colours turned over for the new mode, and back, and can reopen in its own", async () => {
     const mode = async (name: string) => {
       one(`[data-mode="${name}"]`, $("mode-choice")).click();
       await until(`the ${name} mode`, () => state.snapshot.appearance!.mode === name);
@@ -1300,16 +1301,54 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("Alpha's agent", () => terminal().includes("fake agent --resume"));
     expect(terminal().includes('"theme":"light"'), `the agent was not given the light theme: ${terminal()}`);
     const [first] = panes;
+    // The agent writes a word in a colour of its own on one of the 256, as it would for a light ground.
+    const say = (word: string) => send("pane", { command: "write", args: { pane: first.id, data: `\x1b[38;2;10;20;30;48;5;255m${word}\x1b[0m\r` } });
+    const colours = (word: string) => {
+      const buffer = first.term.buffer.active;
+      for (let row = buffer.length - 1; row >= 0; row -= 1) {
+        const line = buffer.getLine(row)!;
+        const text = line.translateToString(true);
+        if (!text.startsWith("got ") || !text.includes(word)) continue;
+        const cell = line.getCell(text.indexOf(word))!;
+        return `${cell.isFgRGB() && cell.getFgColor().toString(16)} on ${cell.isBgRGB() ? cell.getBgColor().toString(16) : cell.getBgColor()}`;
+      }
+      return null;
+    };
+    await say("ink");
+    await until("the agent's colours", () => colours("ink") === "a141e on 255").catch((error) => {
+      throw new Error(`${error.message}: ${colours("ink")}`);
+    });
+    const palette = () => first.term.options.theme!;
+    const lightBlack = palette().black;
+
+    // On a dark ground the same word is pale on deep, at once, with the agent still running.
     await mode("dark");
-    await until("the offer to reopen", () => toast().includes("keep their light colours"));
-    // Until it is reopened, its dark text is kept readable on the dark ground, and its pane offers the reopening too.
-    expect(first.term.options.minimumContrastRatio === 4.5, "the agent's light colours were left unreadable");
-    expect(!first.again.hidden && first.again.title === "Reopen in dark colours", "the pane did not offer to reopen");
-    one("button", $("toast")).click();
+    await until("the colours turned over", () => colours("ink") === "e1ebf5 on 111111").catch((error) => {
+      throw new Error(`${error.message}: ${colours("ink")}`);
+    });
+    expect(first.term.options.minimumContrastRatio === 4.5, "text too faint to read was left so");
+    expect(palette().black === "#bdc6d3" && lightBlack === "#2c3542", `the light mode's black, ${lightBlack}, was drawn as ${palette().black}`);
+    expect(!toast().includes("colours"), `the page said "${toast()}"`);
+    // What it writes from now on is turned as it comes, even a sequence that comes in two pieces.
+    await say("more");
+    await until("its new text turned over", () => colours("more") === "e1ebf5 on 111111");
+    const piece = turnText("a\x1b[38;2;10;20");
+    const whole = turnText(`${piece.rest};30;48:5:255;31;48;5;7mb`).text;
+    expect(piece.text === "a" && whole === "\x1b[38;2;225;235;245;48:2::17:17:17;31;48;5;7mb", `a sequence in two pieces came to ${JSON.stringify(whole)}`);
+
+    // Back in the light, every colour is the agent's own again.
+    await mode("light");
+    await until("the colours back", () => colours("ink") === "a141e on eeeeee" && colours("more") === "a141e on eeeeee");
+    expect(palette().black === lightBlack && first.again.hidden, "the pane was still treated as out of step");
+
+    // Its pane offers the agent's own dark colours, which take a reopening in place.
+    await mode("dark");
+    await until("the offer to reopen", () => !first.again.hidden && first.again.title === "Reopen in the agent's own dark colours");
+    first.again.click();
     await until("Alpha again", () => !panes.includes(first) && terminal().includes("fake agent --resume"));
     expect(!terminal().includes("theme"), "the agent kept the light theme");
     expect(onScreen() === 1 && panes.length === 1, `${panes.length} panes were open`);
-    expect(panes[0].term.options.minimumContrastRatio === 1 && panes[0].again.hidden, "the reopened agent was still treated as out of step");
+    expect(panes[0].term.options.minimumContrastRatio === 1 && panes[0].again.hidden && !panes[0].turned, "the reopened agent was still treated as out of step");
     await mode("system");
     one(".close", panes[0].tab).click();
     await until("the map", () => $("shell").hidden);
