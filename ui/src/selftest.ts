@@ -1558,6 +1558,44 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the host deleted", () => !vault() && toast() === "Deleted Vault");
     $("close-settings").click();
   }],
+  ["the list's parts move by a drag and from their menu, and one taken out comes back", async () => {
+    const order = () => all("#list-body .part").filter((node) => !node.hidden).map((node) => node.dataset.part).join();
+    const rightClick = (node: Element) => node.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 200 }));
+    expect(order() === "open,hosts,tree", `the parts were ${order()}`);
+    // Domains' heading, dragged to above Hosts, shows where it would land and lands there.
+    const [from, hosts] = [centre(one(".fold", $("tree-head"))), $("hosts-head").getBoundingClientRect()];
+    pointer(one(".fold", $("tree-head")), "pointerdown", from);
+    pointer(document.body, "pointermove", [from[0], from[1] - 10]);
+    pointer(document.body, "pointermove", [from[0], hosts.top]);
+    expect(one('.part[data-part="hosts"]').classList.contains("before") && one('.part[data-part="tree"]').classList.contains("moving"), "the drag showed no place to land");
+    pointer(document.body, "pointerup", [from[0], hosts.top]);
+    expect(order() === "open,tree,hosts" && !document.querySelector(".part.before, .part.moving"), `after the drag the parts were ${order()}`);
+    const top = (id: "tree" | "host-list") => $(id).getBoundingClientRect().top;
+    // It glides to its place.
+    await until("the domains above the hosts", () => top("tree") < top("host-list"));
+
+    // A press that goes nowhere still folds a part.
+    one(".fold", $("hosts-head")).click();
+    expect($("host-list").hidden, "a click on the heading did not fold its part");
+    one(".fold", $("hosts-head")).click();
+    expect(!$("host-list").hidden, "a second click did not unfold it");
+
+    // The heading's menu moves the part too, and takes it out.
+    rightClick($("hosts-head"));
+    expect(offered().startsWith("Move up,") && offered().endsWith("Open,Domains,Hosts,Reset"), `the menu offered ${offered()}`);
+    choose("Move up");
+    expect(order() === "open,hosts,tree", `after the menu the parts were ${order()}`);
+    // The button on the heading opens the same menu.
+    one(".more", $("hosts-head")).click();
+    expect(offered().includes("Move down") && offered().endsWith("Open,Hosts,Domains"), `the heading's button offered ${offered()}`);
+    choose("Hosts");
+    expect(order() === "open,tree" && !$("parts-hidden").hidden && $("parts-hidden").textContent === "1 hidden", `with Hosts taken out the parts were ${order()}`);
+    // It comes back from the line that says one is out.
+    $("parts-hidden").click();
+    expect(one('.side-menu .item[aria-checked="false"] .label').textContent === "Hosts", "the menu did not show Hosts as taken out");
+    choose("Hosts");
+    expect(order() === "open,hosts,tree" && $("parts-hidden").hidden, `with Hosts back the parts were ${order()}`);
+  }],
   ["the monitor reads a host over ssh, and comes back to this machine", async () => {
     one('[data-host="lab"] [title="Monitor"]', $("host-list")).click();
     await until("the host's reading", () => $("monitor-where").value === "lab" && !$("monitor-body").classList.contains("waiting") && $("monitor-name").textContent, 20000);

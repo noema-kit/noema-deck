@@ -63,7 +63,7 @@ Every rule lives in the core: a refused link, a domain's count, which sessions a
 
 ## Interface
 
-- **Local storage** holds only layout choices, such as panel widths and folded domains. The panes to reopen, the appearance and the shortcuts go to the store, so they follow the store and not the web view.
+- **Local storage** holds only layout choices, such as panel widths, folded domains, and the order of the list's parts with those taken out. The panes to reopen, the appearance and the shortcuts go to the store, so they follow the store and not the web view.
 - **Session rows** out of sight are not laid out, and the browser knows a row's height only while the row stays in its list. A redraw therefore keeps every row that shows the same and makes only the others, or the rows above a reader would shrink to a guess and the list would slide under them.
 - **Look.** The appearance comes in the snapshot and is changed by a request, like everything else. `theme.ts` loads the theme's style sheet and takes its painter, sets the mode and typefaces on the page, and restyles the map and every terminal. `boot.js` runs before the page is drawn and puts on the last run's look from local storage, so the window does not flash the default.
 - **Tooltips.** In the desktop window WebKit shows an element's title late and far from the pointer, so `tip.ts` shows titles on a card of its own. A title leaves its element only while the card stands in for it, so code that reads titles still finds them.

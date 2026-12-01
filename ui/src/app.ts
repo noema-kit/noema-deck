@@ -11,6 +11,7 @@ import { checkHosts, closeConnect, drawHosts, listedHosts, openConnect, setupHos
 import { MapView } from "./map";
 import { actionFor, label as labelKeys, mac, setMoved } from "./keys";
 import { restyleMonitor, setupMonitor, showMonitor, watchHost } from "./monitor";
+import { menu, menuItem, menuRule } from "./panel";
 import { setupProfile, showProfile } from "./profile";
 import { closeSettings, openSettings, setupSettings } from "./settings";
 import { KNOWN, Status, waits } from "./status";
@@ -180,6 +181,11 @@ const ICONS = {
   more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
 };
 
+/** The list's parts, in the order they come in until a person moves them. */
+const PARTS = ["open", "hosts", "tree"] as const;
+type Part = (typeof PARTS)[number];
+const PART_NAMES: Record<Part, string> = { open: "Open", hosts: "Hosts", tree: "Domains" };
+
 /** The agents a session can run in, by the name the core uses. */
 const AGENTS: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 
@@ -264,6 +270,8 @@ export const state = {
   unfolded: new Set<string>(),
   more: new Set<string>(), // Paths whose domain shows every one of its sessions.
   folded: new Set<string>(), // Parts of the list folded away: "open", "tree".
+  // The list's parts in the person's order, and those they took out.
+  parts: { order: [...PARTS] as Part[], hidden: new Set<Part>() },
 };
 
 let drawn = ""; // The snapshot on screen, as the text it arrived in.
@@ -824,6 +832,135 @@ for (const head of document.querySelectorAll<HTMLElement>("#list h3 .fold")) {
     renderList();
   });
 }
+
+// The list's parts: what is open, the hosts and the domains. A person puts
+// them in the order they like, by dragging a heading or from its menu, and
+// takes out a part they do not use.
+const partNodes = Object.fromEntries(PARTS.map((part) => [part, document.querySelector<HTMLElement>(`#list-body [data-part="${part}"]`)!])) as Record<Part, HTMLElement>;
+const partNode = (part: Part) => partNodes[part];
+
+/** The parts as kept: in their order, a part this Deck added since at the end, and those taken out. */
+function partsFrom(text: string | null) {
+  const saved: { order?: unknown; hidden?: unknown } = JSON.parse(text ?? "{}") ?? {};
+  const known = (list: unknown) => (Array.isArray(list) ? list.filter((item): item is Part => PARTS.includes(item)) : []);
+  return { order: [...new Set([...known(saved.order), ...PARTS])], hidden: new Set(known(saved.hidden)) };
+}
+
+/** Puts the parts in their order, without those taken out, and says how many those are. A part that changes place glides there. */
+function arrangeParts() {
+  const nodes = state.parts.order.map(partNode);
+  const before = nodes.map((node) => (node.hidden ? null : node.getBoundingClientRect().top));
+  for (const [at, node] of nodes.entries()) {
+    node.hidden = state.parts.hidden.has(state.parts.order[at]);
+    $("parts-hidden").before(node);
+  }
+  $("parts-hidden").hidden = !state.parts.hidden.size;
+  $("parts-hidden").textContent = `${state.parts.hidden.size} hidden`;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const [at, node] of nodes.entries()) {
+    const moved = node.hidden || before[at] === null ? 0 : before[at] - node.getBoundingClientRect().top;
+    if (moved) node.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], { duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+  }
+}
+
+/** Changes the parts' order or which are taken out, and keeps that for the next run. */
+function setParts(change: (parts: typeof state.parts) => void) {
+  change(state.parts);
+  keep("parts", JSON.stringify({ order: state.parts.order, hidden: [...state.parts.hidden] }));
+  arrangeParts();
+}
+
+/** Moves a part to stand before the part `before`, or last. */
+function movePart(part: Part, before: Part | null) {
+  setParts((parts) => {
+    const order = parts.order.filter((item) => item !== part);
+    order.splice(before ? order.indexOf(before) : order.length, 0, part);
+    parts.order = order;
+  });
+}
+
+/** The parts in sight, in their order: not taken out, and not empty of everything, as Open is with nothing open. */
+const partsInSight = () => state.parts.order.filter((part) => partNode(part).offsetHeight > 0);
+
+/** What can be done with the list's parts, as a menu: move the one under the pointer, take any out or bring it back, and put all as they were. */
+function offerParts(anchor: HTMLElement, point?: { x: number; y: number }, part?: Part) {
+  const seen = partsInSight();
+  const at = part ? seen.indexOf(part) : -1;
+  const up = at > 0 ? menuItem("Move up", () => movePart(part!, seen[at - 1])) : null;
+  const down = at >= 0 && at < seen.length - 1 ? menuItem("Move down", () => movePart(part!, seen[at + 2] ?? null)) : null;
+  const toggle = (item: Part) => setParts((parts) => void (parts.hidden.delete(item) || parts.hidden.add(item)));
+  const changed = state.parts.hidden.size > 0 || state.parts.order.join() !== PARTS.join();
+  const reset = () => setParts((parts) => Object.assign(parts, { order: [...PARTS], hidden: new Set<Part>() }));
+  menu(
+    anchor,
+    [
+      up,
+      down,
+      up || down ? menuRule() : null,
+      ...state.parts.order.map((item) => menuItem(PART_NAMES[item], () => toggle(item), { on: !state.parts.hidden.has(item) })),
+      changed ? menuRule() : null,
+      changed ? menuItem("Reset", reset) : null,
+    ],
+    point,
+  );
+}
+
+let dropping = false; // Whether a part was dropped just now, by a press that must not fold it too.
+for (const part of PARTS) {
+  const node = partNode(part);
+  const head = node.querySelector("h3")!;
+  head.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    offerParts(head, { x: event.clientX, y: event.clientY }, part);
+  });
+  const more = head.querySelector<HTMLElement>(".more")!;
+  more.addEventListener("click", () => offerParts(more, undefined, part));
+  // A heading dragged up or down moves its part. A press that goes nowhere is a click, which folds it.
+  head.addEventListener("pointerdown", (pressed) => {
+    if (pressed.button !== 0 || targetOf(pressed).closest("button:not(.fold)")) return;
+    const held = new AbortController();
+    let lands: Part | null | undefined; // The part it would stand before, null for last, and undefined until it is dragged.
+    const mark = (target?: Part | null) => {
+      const last = partsInSight().filter((item) => item !== part).at(-1);
+      for (const item of PARTS) {
+        partNode(item).classList.toggle("before", item === target);
+        partNode(item).classList.toggle("after", target === null && item === last);
+      }
+    };
+    const move = (event: PointerEvent) => {
+      if (lands === undefined && Math.abs(event.clientY - pressed.clientY) < 6) return;
+      if (lands === undefined) {
+        head.setPointerCapture(event.pointerId);
+        node.classList.add("moving");
+        document.body.classList.add("sorting");
+      }
+      // It lands before the first other part whose middle is below the pointer.
+      const below = (item: Part) => event.clientY < (partNode(item).getBoundingClientRect().top + partNode(item).getBoundingClientRect().bottom) / 2;
+      lands = partsInSight().find((item) => item !== part && below(item)) ?? null;
+      mark(lands);
+    };
+    const stop = (event: PointerEvent) => {
+      held.abort();
+      node.classList.remove("moving");
+      document.body.classList.remove("sorting");
+      mark();
+      if (lands === undefined) return;
+      // The click of this press comes next, before anything waiting does.
+      dropping = true;
+      setTimeout(() => (dropping = false));
+      if (event.type === "pointerup") movePart(part, lands);
+    };
+    for (const type of ["pointermove", "pointerup", "pointercancel"] as const) document.addEventListener(type, type === "pointermove" ? move : stop, { signal: held.signal });
+  });
+  // The click that ends a drag is not one on the heading.
+  head.addEventListener("click", (event) => dropping && event.stopPropagation(), true);
+}
+$("parts-hidden").addEventListener("click", () => offerParts($("parts-hidden")));
+$("list-body").addEventListener("contextmenu", (event) => {
+  if (event.target !== $("list-body") && event.target !== $("list-note")) return;
+  event.preventDefault();
+  offerParts($("list-body"), { x: event.clientX, y: event.clientY });
+});
 
 $("list-body").addEventListener("scroll", () => $("list-body").classList.toggle("scrolled", $("list-body").scrollTop > 0), { passive: true });
 
@@ -2875,6 +3012,8 @@ showList(kept("list") !== "hidden");
 try {
   state.unfolded = new Set(JSON.parse(kept("tree") ?? "[]"));
   state.folded = new Set(JSON.parse(kept("sections") ?? "[]"));
+  state.parts = partsFrom(kept("parts"));
+  arrangeParts();
 } catch {
   // A list kept by an older run starts as it is.
 }

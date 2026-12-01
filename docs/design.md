@@ -28,7 +28,7 @@ The session list runs down the left, and the map, the terminal or the monitor fi
 
 | Part | Content |
 | --- | --- |
-| Session list | New session, new shell and search; the open panes; the hosts; then every domain as a folder holding its subdomains and its sessions, newest first, each marked with its agent. Each part folds away. Your name and picture, and Settings, sit at the foot. |
+| Session list | New session, new shell and search; the open panes; the hosts; then every domain as a folder holding its subdomains and its sessions, newest first, each marked with its agent. Each of these three parts folds away at a click on its heading, moves when its heading is dragged above or below another, and is taken out of the list or brought back from its menu, which the heading's button and a right click open. The list keeps the order, and says how many parts are out. Your name and picture, and Settings, sit at the foot. |
 | Map | Domains and links, with pan and zoom. Size follows the session count, colour follows recency over three months. |
 | Domain panel | The selected domain's name, parents, subdomains and sessions. |
 | Terminal | Groups of tabs, tiled in rows and columns. Every tab keeps running, in front or not. |

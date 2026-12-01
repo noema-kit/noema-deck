@@ -313,6 +313,16 @@ input:not([type="checkbox"]):focus-visible, select:focus-visible { outline: none
 #list-body.scrolled { border-top-color: var(--line); }
 #list ul { margin: 0; padding: 0 8px; list-style: none; }
 #list-note { margin: 6px 16px; }
+/* The list's parts. A heading dragged up or down moves its part: a line shows
+   where it would land, and it glides there. */
+.part { position: relative; display: flow-root; }
+.part.moving { opacity: 0.45; }
+.part.before::before, .part.after::after { position: absolute; right: 14px; left: 14px; height: 2px; border-radius: 1px; background: var(--accent); content: ""; pointer-events: none; }
+.part.before::before { top: 6px; }
+.part.after::after { bottom: -7px; }
+body.sorting, body.sorting * { cursor: grabbing !important; }
+#parts-hidden { display: block; margin: 14px 14px 0; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; }
+#parts-hidden:hover { color: var(--ink); }
 #list h3 { display: flex; align-items: center; gap: 2px; height: 28px; margin: 16px 8px 4px 8px; }
 /* A part's heading folds it away, as a section of a file tree does. */
 #list h3 .fold { display: flex; flex: 1; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; opacity: 1; width: auto; }
@@ -324,7 +334,7 @@ input:not([type="checkbox"]):focus-visible, select:focus-visible { outline: none
 #list h3 > button:not(.fold) { width: 24px; height: 24px; opacity: 0; }
 #list h3:hover > button, #list h3 > button:focus-visible { opacity: 1; }
 #list h3 > button:not(.fold) svg { width: 15px; height: 15px; }
-#list h3.folded > button:not(.fold) { display: none; }
+#list h3.folded > button:not(.fold, .more) { display: none; }
 
 /* One row: an open session, a domain, or a session in a domain. As in a file
    tree, a domain is a folder and its sessions are the files in it: a domain
