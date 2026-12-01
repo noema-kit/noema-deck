@@ -38,8 +38,12 @@ export interface MissingSession extends SessionKey {
 /** A pane kept for the next run: a session, or a shell in a folder, with its keeper, which may still run it. */
 export type OpenPane = ({ kind: "session"; session: SessionKey } | { kind: "shell"; folder: string; name: string | null }) & { keeper?: string | null };
 export type Direction = "row" | "column";
-/** How kept panes tile: a pane by its place in `open`, or a split of parts. */
-export type Layout = number | { dir: Direction; items: Layout[]; sizes: number[] };
+/**
+ * How kept panes tile: a group of tabs, each a pane by its place in `open`,
+ * with the one in front; a pane alone, as Deck kept it before it had tabs;
+ * or a split of parts.
+ */
+export type Layout = number | { tabs: number[]; front: number } | { dir: Direction; items: Layout[]; sizes: number[] };
 
 export interface OpenPanes {
   open: OpenPane[];

@@ -17,7 +17,7 @@ import { focusFilter, followContext, inEditor, openTarget, restoreSide, saveDoc,
 import { setupUsage } from "./usage";
 import { apply, look, watch } from "./theme";
 import "./tip";
-import type { Agent, Direction, Domain, DomainId, FilesReply, Hit, MissingSession, PaneId, PaneReply, Session, SessionKey, Snapshot, Target } from "./types";
+import type { Agent, Direction, Domain, DomainId, FilesReply, Hit, Layout, MissingSession, PaneId, PaneReply, Session, SessionKey, Snapshot, Target } from "./types";
 import { type CompositionHelper, coreOf } from "./xterm";
 
 /** An open pane: a terminal that runs an agent on a session, or a shell. */
@@ -31,13 +31,15 @@ export interface Pane {
   folder: string | null | undefined;
   shell?: boolean;
   name?: string; // What a shell was renamed to.
-  node: HTMLElement;
+  node: HTMLElement; // Its terminal, which shows while its tab is in front.
+  tab: HTMLElement; // Its tab in its group's strip.
   title: HTMLElement;
+  mood: HTMLElement; // The mark on its tab that shows how it is doing.
+  hint?: string; // What its tab says under the pointer.
+  tools: HTMLElement; // Its folder and its own buttons, which its group's strip shows while it is in front.
   sub: HTMLElement;
-  gap: HTMLElement;
   locate: HTMLElement;
   again: HTMLElement;
-  hide: HTMLElement;
   sides: Record<"changes" | "files", HTMLElement>; // Its buttons that show the side panel's sections for it.
   dots: HTMLElement[]; // Its marks in the lists, which show how it is doing.
   term: Terminal;
@@ -81,13 +83,24 @@ type Wanted = [shows: string, make: () => Row];
 
 /** A tiling: one part, or a split of tilings side by side ("row") or one above another ("column"). */
 type Tiling<Part> = Part | { dir: Direction; items: Tiling<Part>[]; sizes: number[] };
-/** How the panes on screen tile. A split turns into a pane in place, and back, so each says what the other holds. */
-type Leaf = { pane: Pane; dir?: undefined; items?: undefined; sizes?: undefined };
-type Split = { pane?: undefined; dir: Direction; items: Tile[]; sizes: number[] };
+/**
+ * How the open panes tile. Each place on screen holds a group of tabs, of
+ * which the one in front shows. A split turns into a group in place, and
+ * back, so each says what the other holds.
+ */
+type Leaf = { tabs: Pane[]; front: Pane; box?: Box; dir?: undefined; items?: undefined; sizes?: undefined };
+type Split = { tabs?: undefined; front?: undefined; box?: undefined; dir: Direction; items: Tile[]; sizes: number[] };
 type Tile = Leaf | Split;
+/** A group on the page: its box, the empty part of its strip, and where the strip shows the front tab's tools. */
+type Box = { node: HTMLElement; gap: HTMLElement; slot: HTMLElement };
+/** A group as kept for the next run: its panes by their place among the open ones. */
+type Kept = { tabs: number[]; front: number };
 
-/** Where a pane goes on screen: in the active one's place, beside or below it, or beside another. */
-type Spot = Direction | "replace" | { how?: Direction | "replace"; before?: boolean; target?: Pane | null };
+/**
+ * Where a pane goes on screen: a tab in the active pane's group, a group of
+ * its own beside or below it, or either by another pane, the tab at place `at`.
+ */
+type Spot = Direction | "tab" | { how?: Direction | "tab"; before?: boolean; target?: Pane | null; at?: number };
 type Rect = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
 
 /** What is carried: a session, a pane, or `assignOnly` a session that only a domain takes. */
@@ -103,8 +116,9 @@ interface Drop {
   row?: HTMLElement;
   rect?: Rect;
   target?: Pane;
-  how?: Direction | "replace";
+  how?: Direction | "tab";
   before?: boolean;
+  at?: number;
 }
 
 /** The snapshot on the page. Until the core first answers, it holds only empty lists. */
@@ -135,7 +149,6 @@ const SHOWN = 8; // Sessions a domain in the list shows before it offers the res
 // Icons are drawn here, sixteen units square, so a button needs no word.
 const ICONS = {
   close: "M4 4l8 8M12 4l-8 8",
-  hide: "M4 11.5h8",
   right: "M2.5 3.5h11v9h-11zM8 3.5v9",
   down: "M2.5 3.5h11v9h-11zM2.5 8h11",
   again: "M12.4 8.6a4.5 4.5 0 1 1-1.2-3.7M12.6 2.6v2.7H9.9",
@@ -512,6 +525,9 @@ function render() {
   }
 }
 
+/** What runs in a pane or behind a row, and where: `Claude Code · ~/work`. */
+const sourceOf = (agent: Agent | undefined, folder: string | null | undefined) => `${AGENTS[agent!] ?? "Shell"} · ${folder || "No folder"}`;
+
 /** What a pane is called: its session's title, or the name given to its shell. */
 function paneName(pane: Pane): string {
   return sessionByKey(pane.key)?.title ?? pane.name ?? (pane.shell ? "Shell" : "New session");
@@ -612,8 +628,7 @@ function sessionNode(session: Listed, pane: Pane | undefined, depth: number, dom
   // In the tree, an empty place where a domain's arrow would be keeps it in line with its sibling domains.
   const slot = domain === undefined ? null : el("span", { className: "mark" });
   const row = node("leaf", depth, slot, kind, title, meta, tools);
-  const source = AGENTS[session.agent!] ?? "Shell";
-  row.title = [session.title, `${source} · ${session.folder ?? "No folder"}`, apply && "Double-click to rename"].filter(Boolean).join("\n");
+  row.title = [session.title, sourceOf(session.agent, session.folder), apply && "Double-click to rename"].filter(Boolean).join("\n");
   // A row of the open list always has its pane, and a row of the tree a session its agent lists.
   const listed = session as Session;
   if (domain === undefined) tools.append(button("close", icon("close"), "Stop and close", () => stopPane(pane!)));
@@ -832,10 +847,15 @@ function tick() {
     if (seen(pane)) pane.unseen = pane.fresh = false;
     const mood = moodOf(pane, now);
     moods.add(mood);
+    const waiting = mood === "blocked" ? waits(pane.status.now!) : "";
     for (const dot of pane.dots ?? []) {
       dot.className = `dot ${mood}`;
-      dot.parentElement!.title = mood === "blocked" ? waits(pane.status.now!) : "";
+      dot.parentElement!.title = waiting;
     }
+    // Its tab says the same, and what it is, under the pointer.
+    pane.mood.className = `dot ${mood}`;
+    const hint = [paneName(pane), waiting, sourceOf(pane.agent, pane.folder), renamer(pane) && "Double-click to rename"].filter(Boolean).join("\n");
+    if (hint !== pane.hint) pane.tab.title = pane.hint = hint;
     if (mood === "active") live.push(...(sessionByKey(pane.key)?.domains ?? []));
   }
   // The terminal's button says that a session waits, else that one finished out of sight.
@@ -1276,13 +1296,25 @@ function dropAt(x: number, y: number): Drop | null {
   }
   const box = $("shell").getBoundingClientRect();
   if (assignOnly || !inside(box, x, y)) return null;
-  const target = shown.find((item) => inside(item.node.getBoundingClientRect(), x, y));
-  if (!target) return { rect: box };
-  if (target === pane) return null;
-  const rect = target.node.getBoundingClientRect();
+  const group = groups(layout).find((item) => inside(item.box!.node.getBoundingClientRect(), x, y));
+  if (!group) return { rect: box };
+  // The group's other tabs say where it is, as the carried one leaves its place.
+  const others = group.tabs.filter((item) => item !== pane);
+  const target = others.includes(group.front) ? group.front : others[0];
+  if (!target) return null;
+  // On the strip, the tab goes between the two the pointer is nearest.
+  const strip = group.box!.node.firstElementChild!.getBoundingClientRect();
+  if (inside(strip, x, y)) {
+    const middles = others.map((item) => item.tab.getBoundingClientRect()).map((tab) => (tab.left + tab.right) / 2);
+    const at = middles.filter((middle) => middle < x).length;
+    const edge = at < others.length ? others[at].tab.getBoundingClientRect().left : (others.at(-1)!.tab.getBoundingClientRect().right + 2);
+    return { target, how: "tab", at, rect: { left: edge - 5, right: edge + 5, top: strip.top + 2, bottom: strip.bottom - 2 } };
+  }
+  const rect = group.front.node.getBoundingClientRect();
   const [across, down] = [(x - rect.left) / rect.width, (y - rect.top) / rect.height];
   const nearest = Object.entries({ left: across, right: 1 - across, top: down, bottom: 1 - down }).sort((p, q) => p[1] - q[1])[0];
-  if (nearest[1] > EDGE) return { target, how: "replace", rect };
+  // The middle makes it a tab of the group, which it may already be.
+  if (nearest[1] > EDGE) return others.length < group.tabs.length ? null : { target, how: "tab", rect };
   const side = nearest[0] as "left" | "right" | "top" | "bottom";
   const how = side === "left" || side === "right" ? "row" : "column";
   const before = side === "left" || side === "top";
@@ -1337,7 +1369,7 @@ document.addEventListener("pointerup", () => {
   const { drop, what } = done;
   if (!drop) return;
   if (drop.domain !== undefined) return run("assign", { domain: drop.domain, sessions: [refOf(what.session!)] });
-  const spot: Spot = drop.target ? { how: drop.how, before: drop.before, target: drop.target } : "replace";
+  const spot: Spot = drop.target ? { how: drop.how, before: drop.before, target: drop.target, at: drop.at } : "tab";
   const pane = what.pane ?? panes.find((item) => item.key === keyOf(what.session!));
   if (pane) showPane(pane, spot);
   else openSession(what.session!, spot);
@@ -1346,18 +1378,19 @@ document.addEventListener("pointerup", () => {
 // Terminals: each runs the agent's own interface for one session, or a shell
 
 export const panes: Pane[] = []; // Every open pane, in the order opened.
-const shown: Pane[] = []; // The panes on screen, in reading order. Kept to match the layout.
+const shown: Pane[] = []; // The panes on screen, each the front tab of its group, in reading order. Kept to match the layout.
 let active: Pane | null = null; // The pane that last had the keyboard.
-let layout: Tile | null = null; // How the panes on screen tile.
+let layout: Tile | null = null; // How the open panes tile, in groups of tabs.
 let built = ""; // The layout now on the page, as text, so an unchanged one is not built again.
 let serials = 0; // Each pane's own number, which names it in that text.
 
-const leaves = (node: Tile | null): Pane[] => (!node ? [] : node.pane ? [node.pane] : node.items.flatMap(leaves));
+/** The groups of the layout, in reading order. */
+const groups = (node: Tile | null): Leaf[] => (!node ? [] : node.tabs ? [node] : node.items.flatMap(groups));
 
-/** The leaf holding `pane`, with the split it sits in and its place there. */
+/** The group holding `pane`, with the split it sits in and its place there. */
 function leafOf(pane: Pane | null, node: Tile | null = layout, parent: Split | null = null, index = 0): { leaf: Leaf; parent: Split | null; index: number } | null {
-  if (!node) return null;
-  if (node.pane) return node.pane === pane ? { leaf: node, parent, index } : null;
+  if (!node || !pane) return null;
+  if (node.tabs) return node.tabs.includes(pane) ? { leaf: node, parent, index } : null;
   for (const [at, item] of node.items.entries()) {
     const found = leafOf(pane, item, node, at);
     if (found) return found;
@@ -1365,53 +1398,68 @@ function leafOf(pane: Pane | null, node: Tile | null = layout, parent: Split | n
   return null;
 }
 
+/** Makes a part of the layout hold what `now` does, in place, so the split around it need not know. */
+function become(part: Tile, now: Tile) {
+  for (const name of Object.keys(part)) delete (part as Record<string, unknown>)[name];
+  Object.assign(part, now);
+}
+
 /**
- * Puts `pane` on screen: in place of `target`, by default the active pane, or
- * beside it ("row") or below it ("column"), or `before` it, to the left or above.
+ * Puts `pane` on screen: as a tab of `target`'s group, by default the active
+ * pane's, after the tab in front or at place `at`; or in a group of its own
+ * beside that group ("row") or below it ("column"), or `before` it, to the
+ * left or above.
  */
-function place(pane: Pane, how: Direction | "replace" = "replace", before = false, target: Pane | null = active) {
+function place(pane: Pane, how: Direction | "tab" = "tab", before = false, target: Pane | null = active, at?: number) {
   if (leafOf(pane)) return;
-  const spot = leafOf(target) ?? (layout && leafOf(leaves(layout)[0]));
+  const own: Leaf = { tabs: [pane], front: pane };
+  const spot = leafOf(target) ?? leafOf(groups(layout)[0]?.front ?? null);
   if (!spot) {
-    layout = { pane };
+    layout = own;
     return;
   }
   const { leaf, parent, index } = spot;
-  if (how === "replace") {
-    leaf.pane = pane;
+  if (how === "tab") {
+    leaf.tabs.splice(at ?? leaf.tabs.indexOf(leaf.front) + 1, 0, pane);
+    leaf.front = pane;
   } else if (parent?.dir === how) {
     const half = parent.sizes[index] / 2;
-    parent.items.splice(before ? index : index + 1, 0, { pane });
+    parent.items.splice(before ? index : index + 1, 0, own);
     parent.sizes.splice(index, 1, half, half);
   } else {
-    // The leaf becomes a split of its own pane and the new one.
-    const old = { pane: leaf.pane };
-    delete (leaf as Tile).pane;
-    Object.assign(leaf, { dir: how, items: before ? [{ pane }, old] : [old, { pane }], sizes: [1, 1] });
+    // The group becomes a split of itself and the new one.
+    const old: Leaf = { tabs: leaf.tabs, front: leaf.front };
+    become(leaf, { dir: how, items: before ? [own, old] : [old, own], sizes: [1, 1] });
   }
 }
 
-/** Takes `pane` off screen. A split left with one part becomes that part. */
+/**
+ * Takes `pane` out of its group. The tab after it comes to the front, as in
+ * a browser. A group left empty goes, and a split left with one part becomes
+ * that part.
+ */
 function unplace(pane: Pane) {
   const found = leafOf(pane);
   if (!found) return;
-  const { parent, index } = found;
+  const { leaf, parent, index } = found;
+  const at = leaf.tabs.indexOf(pane);
+  leaf.tabs.splice(at, 1);
+  if (leaf.tabs.length) {
+    if (leaf.front === pane) leaf.front = leaf.tabs[Math.min(at, leaf.tabs.length - 1)];
+    return;
+  }
   if (!parent) {
     layout = null;
     return;
   }
   parent.items.splice(index, 1);
   parent.sizes.splice(index, 1);
-  if (parent.items.length === 1) {
-    const [only] = parent.items;
-    for (const name of Object.keys(parent)) delete (parent as Record<string, unknown>)[name];
-    Object.assign(parent, only);
-  }
+  if (parent.items.length === 1) become(parent, parent.items[0]);
 }
 
 /** Builds the page for a part of the layout. */
 function build(node: Tile): HTMLElement {
-  if (node.pane) return node.pane.node;
+  if (node.tabs) return groupBox(node);
   const box = el("div", { className: `split ${node.dir}` });
   node.items.forEach((item, at) => {
     if (at) box.append(divider(node, at - 1));
@@ -1420,6 +1468,43 @@ function build(node: Tile): HTMLElement {
     box.append(part);
   });
   return box;
+}
+
+/**
+ * The page for a group: a strip with its tabs, a button for one more, the
+ * tools of the tab in front and the group's own, then its terminals, of
+ * which the one in front shows.
+ */
+function groupBox(leaf: Leaf) {
+  const act = (does: () => unknown) => () => {
+    active = leaf.front;
+    return does();
+  };
+  const add = button("add", icon("add"), "New shell", act(() => openShell()));
+  add.dataset.action = "new_shell";
+  const tabs = el("div", { className: "tabs" }, ...leaf.tabs.map((pane) => pane.tab));
+  tabs.setAttribute("role", "tablist");
+  // A wheel that turns down moves a full strip along, as in a browser.
+  tabs.addEventListener("wheel", (event) => (tabs.scrollLeft += event.deltaX || event.deltaY), { passive: true });
+  const gap = el("span", { className: "gap" });
+  const slot = el("span", { className: "slot" });
+  const right = button("", icon("right"), "Split right with a shell", act(() => split("row")));
+  const down = button("", icon("down"), "Split down with a shell", act(() => split("column")));
+  right.dataset.action = "split_right";
+  down.dataset.action = "split_down";
+  const strip = el("header", { className: "strip" }, tabs, add, gap, slot, el("i", { className: "rule" }), right, down);
+  const node = el("div", { className: "group" }, strip, ...leaf.tabs.map((pane) => pane.node));
+  leaf.box = { node, gap, slot };
+  return node;
+}
+
+/** Brings a tab into sight in its row, which scrolls once it is full. */
+function reveal(tab: HTMLElement) {
+  const row = tab.parentElement;
+  if (!row) return;
+  const [at, within] = [tab.getBoundingClientRect(), row.getBoundingClientRect()];
+  // Its start comes first: a tab wider than its row shows where its name begins.
+  row.scrollLeft += at.left < within.left || at.width > within.width ? at.left - within.left : Math.max(0, at.right - within.right);
 }
 
 /** The edge between two parts of a split, which drags to share the room between them. */
@@ -1445,28 +1530,43 @@ function divider(node: Split, at: number) {
   return handle;
 }
 
-/** The layout as text naming each pane, which says whether the page must be built again. */
-const shape = (node: Tile | null): string => (!node ? "" : node.pane ? `${node.pane.serial}` : `${node.dir}(${node.items.map(shape).join(",")})`);
+/**
+ * The layout as text naming each group's tabs, which says whether the page
+ * must be built again. Which tab is in front is not part of it: bringing
+ * another forward only shows and hides.
+ */
+const shape = (node: Tile | null): string =>
+  !node ? "" : node.tabs ? `[${node.tabs.map((pane) => pane.serial).join(" ")}]` : `${node.dir}(${node.items.map(shape).join(",")})`;
 
-/** Puts the terminals on screen as the layout tiles them, and keeps the rest running out of sight. */
+/** Puts the groups on screen as the layout tiles them, each showing the tab in front, and keeps the rest running behind it. */
 function arrange() {
-  shown.splice(0, shown.length, ...leaves(layout));
+  // A pane in no group, as one a failed layout left out, becomes a tab of the first.
+  for (const pane of panes) if (!leafOf(pane)) place(pane, "tab", false, groups(layout)[0]?.front ?? null);
+  const all = groups(layout);
+  shown.splice(0, shown.length, ...all.map((group) => group.front));
   const now = shape(layout);
   if (now !== built) {
     built = now;
-    // Every pane goes back to the terminal before the splits around them are built again.
-    for (const pane of panes) $("shell").append(pane.node);
-    for (const box of $("shell").querySelectorAll(":scope > .split")) box.remove();
+    // The new groups take their tabs and terminals out of the old ones, which then go.
+    const old = [...$("shell").querySelectorAll(":scope > .split, :scope > .group")];
     if (layout) {
       const root = build(layout);
       root.style.flex = "1 1 0";
       $("shell").append(root);
     }
+    for (const box of old) box.remove();
+  }
+  for (const group of all) {
+    group.box!.node.classList.toggle("active", group.tabs.includes(active!) && all.length > 1);
+    if (group.box!.slot.firstChild !== group.front.tools) group.box!.slot.replaceChildren(group.front.tools);
+    for (const pane of group.tabs) {
+      const front = pane === group.front;
+      pane.node.hidden = !front;
+      pane.tab.classList.toggle("front", front);
+      pane.tab.setAttribute("aria-selected", String(front));
+    }
   }
   for (const pane of panes) {
-    pane.node.hidden = !shown.includes(pane);
-    pane.node.classList.toggle("active", pane === active && shown.length > 1);
-    pane.hide.hidden = shown.length < 2;
     const kept = reopens(pane); // Its agent kept the other mode's colours, and can start again.
     pane.again.hidden = !pane.ended && !kept;
     pane.again.title = kept ? `Reopen in ${look.mode} colours` : "Run again";
@@ -1475,15 +1575,16 @@ function arrange() {
   }
   $("shell-empty").hidden = shown.length > 0;
   if (state.view === "shell") {
-    // The panes along the top stand in for a title bar: the empty part of
-    // their headers drags the window, and the one at the left makes room for
-    // the window's buttons while the list is hidden.
+    // The strips along the top stand in for a title bar: their empty part
+    // drags the window, and the one at the left makes room for the window's
+    // buttons while the list is hidden.
     const edge = $("shell").getBoundingClientRect();
-    for (const pane of shown) {
-      const box = pane.node.getBoundingClientRect();
-      const top = box.top - edge.top < 2;
-      pane.gap.toggleAttribute("data-tauri-drag-region", top);
-      pane.node.classList.toggle("corner", top && box.left - edge.left < 2);
+    for (const { box, front } of all) {
+      const at = box!.node.getBoundingClientRect();
+      const top = at.top - edge.top < 2;
+      box!.gap.toggleAttribute("data-tauri-drag-region", top);
+      box!.node.classList.toggle("corner", top && at.left - edge.left < 2);
+      reveal(front.tab);
     }
     for (const pane of shown) fitPane(pane);
     // The terminal takes the keys, unless they are being typed somewhere else.
@@ -1521,8 +1622,13 @@ function remember() {
     const item = session ? { kind: "session", session: refOf(session) } : { kind: "shell", folder: pane.folder, name: pane.name ?? null };
     return { ...item, keeper: pane.keeper };
   });
-  const save = (pane: Pane) => (kept.includes(pane) ? kept.indexOf(pane) : null);
-  const panesNow = { open, layout: retile<Leaf, number>(layout, (node: Tile) => node.pane && save(node.pane)) };
+  // A group keeps the tabs that can open again, and goes when none can.
+  const save = (group: Leaf): Kept | null => {
+    const tabs = group.tabs.filter((pane) => kept.includes(pane));
+    const front = tabs.includes(group.front) ? group.front : tabs[0];
+    return tabs.length ? { tabs: tabs.map((pane) => kept.indexOf(pane)), front: kept.indexOf(front) } : null;
+  };
+  const panesNow = { open, layout: retile<Leaf, Kept>(layout, (node: Tile) => node.tabs && save(node)) };
   const text = JSON.stringify(panesNow);
   if (text === remembered) return;
   remembered = text;
@@ -1548,14 +1654,18 @@ export async function reopen() {
     }
     const session = sessionByKey(keyOf(item.session));
     if (!session) return null;
-    const pane = addPane(session.title, session.folder, keyOf(session));
+    const pane = paneFor(session);
     // A session at work when Deck quit may still be: its keeper is found again.
     return { pane, command: "open", args: { session: refOf(session), keeper: item.keeper } };
   });
-  // Turns the saved layout back into panes, leaving out any that could not open.
-  const restore = (node: number) => (opened[node] ? { pane: opened[node].pane } : null);
-  layout = retile(saved, (node) => (typeof node === "number" ? restore(node) : undefined));
-  active = leaves(layout)[0] ?? null;
+  // Turns the saved layout back into groups, leaving out the panes that could
+  // not open. A pane alone, as Deck kept it before it had tabs, is a group of one.
+  const restore = ({ tabs, front }: Kept): Leaf | null => {
+    const found = tabs.flatMap((at) => opened[at]?.pane ?? []);
+    return found.length ? { tabs: found, front: opened[front]?.pane ?? found[0] } : null;
+  };
+  layout = retile<Layout, Leaf>(saved, (node) => (typeof node === "number" ? restore({ tabs: [node], front: node }) : "tabs" in node ? restore(node) : undefined));
+  active = groups(layout)[0]?.front ?? null;
   reopened = true;
   arrange();
   for (const { pane, command, args } of opened.filter((item) => item !== null)) {
@@ -1572,23 +1682,28 @@ export function screenText(at = 0) {
 }
 
 /**
- * Brings an open pane on screen: in the active pane's place, or at `spot`,
- * "row" or "column" beside or below the active pane, or `{ how, before,
- * target }`, which moves a pane already on screen.
+ * Brings a pane to the front. A new one becomes a tab of the active pane's
+ * group, or goes where `spot` says: "row" or "column" beside or below that
+ * group, or `{ how, before, target, at }`, which also moves a pane that
+ * already has a place.
  */
-function showPane(pane: Pane, spot: Spot = "replace") {
-  const { how, before = false, target = active }: Exclude<Spot, string> = typeof spot === "string" ? { how: spot } : spot;
+function showPane(pane: Pane, spot: Spot = "tab") {
+  const { how, before = false, target = active, at }: Exclude<Spot, string> = typeof spot === "string" ? { how: spot } : spot;
   if (typeof spot !== "string" && target !== pane) unplace(pane);
-  place(pane, how, before, target);
+  place(pane, how, before, target, at);
+  leafOf(pane)!.leaf.front = pane;
   active = pane;
   show("shell");
   tick();
 }
 
-async function openSession(session: Session, spot: Spot = "replace") {
+/** A new pane for a session. */
+const paneFor = (session: Session) => addPane(session.title, session.folder, keyOf(session));
+
+async function openSession(session: Session, spot: Spot = "tab") {
   const open = panes.find((pane) => pane.key === keyOf(session));
   if (open) return showPane(open, spot);
-  const pane = addPane(session.title, session.folder, keyOf(session));
+  const pane = paneFor(session);
   showPane(pane, spot); // A pane is measured only while it is on screen.
   if (await launch(pane, "open", { session: refOf(session) })) follow(pane);
 }
@@ -1597,7 +1712,8 @@ async function openSession(session: Session, spot: Spot = "replace") {
 function activate(pane: Pane) {
   const changed = active !== pane;
   active = pane;
-  for (const other of panes) other.node.classList.toggle("active", other === pane && shown.length > 1);
+  const all = groups(layout);
+  for (const group of all) group.box?.node.classList.toggle("active", group.tabs.includes(pane) && all.length > 1);
   if (changed) followPane(pane);
   markSides();
 }
@@ -1673,22 +1789,20 @@ function goToPane(by: number | "left" | "right" | "up" | "down") {
   to.term.focus();
 }
 
-/** Splits `from`, or the active pane, with a shell where it works now: to the right ("row") or below ("column"). */
-function split(dir: Direction, from: Pane | null = active) {
-  if (from && shown.includes(from)) active = from;
+/** Splits the active pane's group with a shell where that pane works now: to the right ("row") or below ("column"). */
+function split(dir: Direction) {
   openShell(undefined, dir);
 }
 
 /**
- * Opens the user's own shell in a pane, under `name` if given: in `folder`,
- * or else where the active pane works now, as a new tab in Terminal starts
- * where the last one is, or where the last session ran.
+ * Opens the user's own shell in a new tab, under `name` if given: in
+ * `folder`, or else where the active pane works now, as a new tab in
+ * Terminal starts where the last one is, or where the last session ran.
  */
-async function openShell(folder?: string | null, how: Direction | "replace" = "replace", name?: string) {
+async function openShell(folder?: string | null, how: Direction | "tab" = "tab", name?: string) {
   const beside = folder ? null : active?.id ?? null;
   folder ??= active?.folder ?? state.snapshot.last_folder ?? "~";
-  const pane = addPane(name ?? "Shell", folder, null);
-  Object.assign(pane, { shell: true, name });
+  const pane = Object.assign(addPane(name ?? "Shell", folder, null), { shell: true, name });
   showPane(pane, how);
   const reply = await launch(pane, "shell", { folder, beside });
   if (!reply) return;
@@ -1738,21 +1852,14 @@ async function launch(pane: Pane, command: string, args: object) {
 function addPane(name: string, folder: string | null | undefined, key: string | null, agent = key?.split("/")[0] as Agent | undefined) {
   const mark = agentMark(agent);
   mark.setAttribute("aria-label", AGENTS[agent!] ?? "Shell");
-  const title = el("span", { className: "title", textContent: name, title: "Double-click to rename" });
+  const title = el("span", { className: "title", textContent: name });
   const sub = el("span", { className: "sub", textContent: folder ?? "" });
   const body = el("div", { className: "term" });
-  const gap = el("span", { className: "gap" });
   // Its parts are made one after another below, as each needs the pane to act on.
-  const pane = { serial: ++serials, id: null, key, keeper: null, agent, folder, title, gap, dots: [], ended: false, heard: Date.now(), sent: Promise.resolve(), wheel: 0 } as unknown as Pane;
+  const pane = { serial: ++serials, id: null, key, keeper: null, agent, folder, title, dots: [], ended: false, heard: Date.now(), sent: Promise.resolve(), wheel: 0 } as unknown as Pane;
   pane.status = new Status();
   pane.locate = button("", icon("locate"), "Show on the map", () => locate(pane));
   pane.again = button("", icon("again"), "Run again", () => restart(pane));
-  const right = button("", icon("right"), "Split right with a shell", () => split("row", pane));
-  const down = button("", icon("down"), "Split down with a shell", () => split("column", pane));
-  right.dataset.action = "split_right";
-  down.dataset.action = "split_down";
-  pane.hide = button("", icon("hide"), "Hide, and keep running", () => hidePane(pane));
-  const close = button("close", icon("close"), "Stop and close", () => stopPane(pane));
   pane.sides = {
     changes: button("side-tool", icon("changes"), "Changes", () => sideFor(pane, "changes")),
     files: button("side-tool", icon("folder"), "Files", () => sideFor(pane, "files")),
@@ -1760,10 +1867,21 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
   pane.sides.changes.dataset.action = "changes";
   pane.sides.files.dataset.action = "files";
   pane.sub = sub;
-  const head = el("header", {}, mark, title, sub, gap, pane.locate, pane.again, pane.sides.changes, pane.sides.files, el("i", { className: "rule" }), right, down, pane.hide, close);
-  title.addEventListener("dblclick", () => rename(title, renamer(pane)));
-  carriable(head, () => ({ pane, session: sessionByKey(pane.key) }));
-  pane.node = el("div", { className: "pane" }, head, body);
+  pane.tools = el("span", { className: "tools" }, sub, pane.locate, pane.again, pane.sides.changes, pane.sides.files);
+  // Its tab: the agent's sign with how it is doing in its corner, its name, and a button to close it.
+  pane.mood = el("span", { className: "dot idle" });
+  const close = button("close", icon("close"), "Stop and close", () => stopPane(pane));
+  pane.tab = el("div", { className: "tab" }, el("span", { className: "kind" }, mark, pane.mood), title, close);
+  pane.tab.setAttribute("role", "tab");
+  // A press brings the tab forward at once, as in a browser, and may go on to
+  // carry it. The click that ends it gives the keys back to the terminal.
+  const onTab = (event: MouseEvent) => !targetOf(event).closest("button, input");
+  pane.tab.addEventListener("pointerdown", (event) => event.button === 0 && onTab(event) && (active !== pane || !shown.includes(pane)) && showPane(pane));
+  pane.tab.addEventListener("click", (event) => onTab(event) && pane.term.focus());
+  pane.tab.addEventListener("auxclick", (event) => event.button === 1 && stopPane(pane));
+  pane.tab.addEventListener("dblclick", (event) => onTab(event) && rename(title, renamer(pane)));
+  carriable(pane.tab, () => ({ pane, session: sessionByKey(pane.key) }));
+  pane.node = el("div", { className: "pane" }, body);
   $("shell").append(pane.node);
 
   // A mouse wheel glides through the scrollback; a trackpad already moves it smoothly.
@@ -1855,7 +1973,11 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
     return false;
   });
   pane.term.onResize(({ rows, cols }) => live() && paneCall("resize", { pane: pane.id, rows, cols }).catch(() => {}));
-  pane.watch = new ResizeObserver(() => state.view === "shell" && shown.includes(pane) && fitPane(pane));
+  pane.watch = new ResizeObserver(() => {
+    if (state.view !== "shell" || !shown.includes(pane)) return;
+    reveal(pane.tab);
+    fitPane(pane);
+  });
   pane.watch.observe(body);
   pane.node.addEventListener("focusin", () => active !== pane && activate(pane));
   panes.push(pane);
@@ -2372,16 +2494,16 @@ function stopPane(pane: Pane) {
 function reopenClosed(): unknown {
   const last = closed.pop();
   if (!last) return;
-  if (last.shell) return openShell(last.folder, "replace", last.name);
+  if (last.shell) return openShell(last.folder, "tab", last.name);
   const session = sessionByKey(last.key);
   return session ? openSession(session) : reopenClosed();
 }
 
-/** Brings the open pane `by` places after the active one, in the order of the Open list. */
-function goToOpen(by: number) {
-  if (!panes.length) return;
-  const at = panes.findIndex((pane) => pane === active);
-  showPane(at < 0 ? panes[by > 0 ? 0 : panes.length - 1] : panes[(at + by + panes.length) % panes.length]);
+/** Brings forward the tab `by` places after the one in front of the active group, round its ends. */
+function goToTab(by: number) {
+  const tabs = leafOf(active)?.leaf.tabs;
+  if (!tabs) return panes.length ? showPane(panes[0]) : undefined;
+  showPane(tabs[(tabs.indexOf(active!) + by + tabs.length) % tabs.length]);
 }
 
 /** Brings the next open session that waits for the person, else the next that finished out of sight. */
@@ -2402,19 +2524,12 @@ function closePane(pane: Pane) {
   }
   pane.watch.disconnect();
   pane.term.dispose();
-  pane.node.remove();
+  for (const part of [pane.node, pane.tab, pane.tools]) part.remove();
   panes.splice(panes.indexOf(pane), 1);
-  hidePane(pane);
-}
-
-/** Takes a pane off screen. Another open pane takes an empty screen, and the map takes over when none is left. */
-function hidePane(pane: Pane) {
+  // The tab that comes forward in its group takes the keys, and the map takes over when no pane is left.
+  const group = leafOf(pane)?.leaf;
   unplace(pane);
-  if (!layout && panes.length) {
-    const other = panes.find((item) => item !== pane);
-    if (other) layout = { pane: other };
-  }
-  if (active === pane || !leafOf(active)) active = leaves(layout)[0] ?? null;
+  if (active === pane) active = (group?.tabs.length ? group.front : groups(layout)[0]?.front) ?? null;
   if (!panes.length && state.view === "shell") show("map");
   else arrange();
 }
@@ -2423,9 +2538,14 @@ function hidePane(pane: Pane) {
 async function restart(pane: Pane) {
   const session = sessionByKey(pane.key);
   if (!panes.includes(pane) || (!session && !pane.shell)) return;
-  const fresh = Object.assign(addPane(paneName(pane), pane.folder, pane.key), { shell: pane.shell, name: pane.name });
-  const spot = leafOf(pane);
-  if (spot) spot.leaf.pane = fresh;
+  const fresh = Object.assign(addPane(paneName(pane), pane.folder, pane.key, pane.agent), { shell: pane.shell, name: pane.name });
+  fresh.sub.textContent = pane.sub.textContent; // Where a shell has moved to since it started.
+  // The new pane takes the old one's tab place before the old one closes.
+  const group = leafOf(pane)?.leaf;
+  if (group) {
+    group.tabs.splice(group.tabs.indexOf(pane), 0, fresh);
+    if (group.front === pane) group.front = fresh;
+  }
   if (active === pane) active = fresh;
   closePane(pane);
   const reply = session
@@ -2494,8 +2614,8 @@ const SHORTCUTS: Record<string, () => unknown> = {
   fit: () => fit(),
   list: () => showList(!state.listed),
   new_session: () => openStarter($("new-session")),
-  next_open: () => goToOpen(1),
-  previous_open: () => goToOpen(-1),
+  next_open: () => goToTab(1),
+  previous_open: () => goToTab(-1),
   needs_you: () => goToWaiting(),
   new_shell: () => openShell(),
   // A program on the alternate screen draws all of it, and keeps what it drew.

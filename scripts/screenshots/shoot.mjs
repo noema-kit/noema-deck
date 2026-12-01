@@ -77,7 +77,7 @@ for (const mode of ["light", "dark"]) {
   // Usage and the profile, in Settings.
   await run(`
     await deck.look("noema", "${mode}", "usage");
-    [...document.querySelectorAll(".tabs button")].find((button) => button.textContent === "Analytics").click();
+    [...document.querySelectorAll("#usage-tabs button")].find((button) => button.textContent === "Analytics").click();
     await deck.wait(900);
   `);
   await shot(`usage-${mode}`);
@@ -87,12 +87,12 @@ for (const mode of ["light", "dark"]) {
   // Tiled terminals: an editor, the history and the files.
   await run(`
     deck.$("close-settings").click(); await deck.wait(200);
-    for (const pane of [...deck.app.panes]) pane.node.querySelector(".close").click();
+    for (const pane of [...deck.app.panes]) pane.tab.querySelector(".close").click();
     await deck.wait(400);
     // The panes are laid out first, and each is typed in once its prompt shows.
     deck.$("new-shell").click(); await deck.wait(1200);
-    deck.app.panes[0].node.querySelector('[title^="Split right"]').click(); await deck.wait(1200);
-    deck.app.panes[1].node.querySelector('[title^="Split down"]').click(); await deck.wait(1200);
+    deck.app.panes[0].tab.closest(".group").querySelector('[title^="Split right"]').click(); await deck.wait(1200);
+    deck.app.panes[1].tab.closest(".group").querySelector('[title^="Split down"]').click(); await deck.wait(1200);
     const [editor, history, files] = deck.app.panes;
     const ready = (pane) => pane.id !== null && pane.term.buffer.active.getLine(pane.term.buffer.active.cursorY)?.translateToString().includes("❯");
     for (let tries = 0; tries < 100 && ![editor, history, files].every(ready); tries++) await deck.wait(100);
@@ -103,7 +103,7 @@ for (const mode of ["light", "dark"]) {
     editor.term.focus();
   `);
   await shot(`terminal-${mode}`);
-  await run(`for (const pane of [...deck.app.panes]) pane.node.querySelector(".close").click(); await deck.wait(400);`);
+  await run(`for (const pane of [...deck.app.panes]) pane.tab.querySelector(".close").click(); await deck.wait(400);`);
 }
 
 // Galaxy.

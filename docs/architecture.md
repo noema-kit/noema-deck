@@ -1,5 +1,6 @@
 # Architecture
 
+- **Tabs.** The page keeps the open panes as a tree: a group of tabs, or a split of parts in a row or a column, each with its share of the room. Every open pane is a tab of one group, and only the one in front is shown. The tree is kept in the store with each group's tabs and the one in front, so the next run tiles them as they were; a pane alone, as Deck kept it before it had tabs, is read as a group of one. The page builds its groups again only when a tab joins, leaves or moves; bringing another tab forward only shows and hides.
 How Deck is built. [Design](design.md) says what it does.
 
 ## Crates

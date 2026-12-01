@@ -17,7 +17,7 @@ use crate::{agent::Agent, session::SessionKey};
 pub struct OpenPanes {
     /// In the order they were opened.
     pub open: Vec<OpenPane>,
-    /// How the panes on screen were tiled. Absent when none was on screen.
+    /// How the panes were tiled, in groups of tabs. Absent when none was open.
     pub layout: Option<Layout>,
 }
 
@@ -39,14 +39,24 @@ pub enum OpenPane {
     },
 }
 
-/// Panes tiled on screen: one pane, by its place in [`OpenPanes::open`], or
-/// several side by side (`row`) or one above another (`column`), each taking
-/// its share of the room.
+/// Panes tiled on screen: a group of tabs, each a pane by its place in
+/// [`OpenPanes::open`], with the one in `front` showing; or several parts
+/// side by side (`row`) or one above another (`column`), each taking its
+/// share of the room.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Layout {
+    /// One pane alone, as Deck kept it before it had tabs.
     Pane(usize),
-    Split { dir: Direction, items: Vec<Layout>, sizes: Vec<f64> },
+    Tabs {
+        tabs: Vec<usize>,
+        front: usize,
+    },
+    Split {
+        dir: Direction,
+        items: Vec<Layout>,
+        sizes: Vec<f64>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,15 +67,18 @@ pub enum Direction {
 }
 
 impl Layout {
-    /// Whether every pane it names is open, at most once, and every split
-    /// holds two or more parts with a positive share each.
+    /// Whether every pane it names is open, at most once, every group holds
+    /// its front tab, and every split holds two or more parts with a positive
+    /// share each.
     fn fits(&self, open: usize, seen: &mut Vec<usize>) -> bool {
+        let mut fresh = |index: &usize| {
+            let fresh = *index < open && !seen.contains(index);
+            seen.push(*index);
+            fresh
+        };
         match self {
-            Self::Pane(index) => {
-                let fresh = *index < open && !seen.contains(index);
-                seen.push(*index);
-                fresh
-            }
+            Self::Pane(index) => fresh(index),
+            Self::Tabs { tabs, front } => tabs.contains(front) && tabs.iter().all(fresh),
             Self::Split { items, sizes, .. } => {
                 items.len() >= 2
                     && sizes.len() == items.len()
@@ -339,14 +352,11 @@ mod tests {
             OpenPane::Shell { folder: "~/work".into(), name: Some("Build".into()), keeper: None },
             OpenPane::Shell { folder: "~".into(), name: None, keeper: None },
         ];
-        let below = Layout::Split {
-            dir: Direction::Column,
-            items: vec![Layout::Pane(1), Layout::Pane(2)],
-            sizes: vec![0.5, 0.5],
-        };
+        // Two tabs beside a pane kept before Deck had tabs.
+        let tabs = Layout::Tabs { tabs: vec![1, 2], front: 2 };
         let layout = Layout::Split {
             dir: Direction::Row,
-            items: vec![Layout::Pane(0), below],
+            items: vec![Layout::Pane(0), tabs],
             sizes: vec![0.6, 0.4],
         };
         let panes = OpenPanes { open, layout: Some(layout) };
@@ -359,7 +369,13 @@ mod tests {
             items: vec![Layout::Pane(0), Layout::Pane(0)],
             sizes: vec![1.0, 1.0],
         };
-        for wrong in [Layout::Pane(3), twice] {
+        let frontless = Layout::Tabs { tabs: vec![0, 1], front: 2 };
+        let shared = Layout::Split {
+            dir: Direction::Row,
+            items: vec![Layout::Tabs { tabs: vec![0, 1], front: 0 }, Layout::Pane(1)],
+            sizes: vec![1.0, 1.0],
+        };
+        for wrong in [Layout::Pane(3), twice, frontless, shared] {
             store.set_open_panes(OpenPanes { layout: Some(wrong), ..panes.clone() })?;
             assert_eq!(store.open_panes()?.layout, None);
         }

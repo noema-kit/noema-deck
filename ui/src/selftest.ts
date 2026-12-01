@@ -189,7 +189,8 @@ const files = (command: string, args: object) => send<FilesReply>("files", { com
 const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
   ["the agent's history stays out of the session list", async () => {
     await until("five sessions", () => state.snapshot.sessions.length === 5);
-    expect(!titles("list-body").length, `the list showed ${titles("list-body")}`);
+    const listed = [...titles("open-list"), ...titles("tree")];
+    expect(!listed.length, `the list showed ${listed}`);
   }],
   ["double-clicking empty space adds a root domain", async () => {
     await addRootDomain("System", 0.4, 0.3);
@@ -323,6 +324,10 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const box = $("shell").getBoundingClientRect();
     expect(box.top === 0 && box.bottom === innerHeight && box.right === innerWidth, "the terminal left a margin");
     expect($("top").getBoundingClientRect().height === 0, "the map's strip stayed over the terminal");
+    // Its tab and the buttons beside it sit in the middle of their strip, level with the view switch.
+    const level = centre($("views"))[1];
+    const off = all(".strip .tab, .strip button").filter((node) => node.offsetParent && Math.abs(centre(node)[1] - level) > 1);
+    expect(!off.length, `${off.length} of the strip's parts sat off its middle, the first by ${off.length && centre(off[0])[1] - level}px`);
     // Whatever room a pane has, every row and column stays in sight, clear of
     // the scroll bar, and the last row sits at the pane's foot. A fit that
     // took the room around the text for room for text would cut the text off
@@ -392,7 +397,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one("button", pane()!).click();
     expect(!$("shell").hidden && $("monitor").hidden, "the pane's row did not open it");
   }],
-  ["a session carried to a pane's right edge opens beside it, and hiding one keeps it running", async () => {
+  ["a session carried to a pane's right edge opens beside it, and carried onto the pane becomes a tab there", async () => {
     const alpha = one(".pane:not([hidden])").getBoundingClientRect();
     await carryTo(leaf("Beta"), [alpha.right - 20, alpha.top + alpha.height / 2]);
     await until("two terminals", () => onScreen() === 2);
@@ -412,8 +417,12 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect($("shell").getBoundingClientRect().left === 300, "the list kept its width");
     setWidth("list");
 
-    one('.pane:not([hidden]) [title^="Hide"]').click();
-    expect(onScreen() === 1, `${onScreen()} terminals were on screen`);
+    // Dropped on the middle of Alpha's pane, Beta joins its group as the tab in front, and Alpha runs on behind it.
+    const [alphaPane, betaPane] = ["Alpha", "Beta"].map((title) => panes.find((pane) => pane.title.textContent === title)!);
+    await carryTo(betaPane.tab, centre(alphaPane.node));
+    expect(onScreen() === 1 && all(".group").length === 1, `${onScreen()} terminals were on screen in ${all(".group").length} groups`);
+    expect(all(".tab .title").map((node) => node.textContent).join() === "Alpha,Beta", `the tabs were ${all(".tab .title").map((node) => node.textContent)}`);
+    expect(betaPane.tab.classList.contains("front") && alphaPane.node.hidden, "Beta did not come to the front of the group");
     expect(titles("open-list").length === 2, `open sessions were ${titles("open-list")}`);
   }],
   ["a session that writes out of sight is marked ready, and the open panes are kept", async () => {
@@ -424,17 +433,52 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("Alpha to be ready", () => row("open-list", "Alpha")?.querySelector(".dot.ready"));
     expect($("show-shell").classList.contains("ready"), "the terminal button showed nothing");
     const { open, layout } = (await snapshot()).panes;
-    expect(open.length === 2 && layout === 1, `the panes kept were ${JSON.stringify({ open, layout })}`);
+    expect(open.length === 2 && JSON.stringify(layout) === '{"tabs":[0,1],"front":1}', `the panes kept were ${JSON.stringify({ open, layout })}`);
   }],
-  ["keys bring the session that needs you, and each open session in turn", async () => {
+  ["keys bring the session that needs you, and each tab of a group in turn", async () => {
     const [alpha, beta] = ["Alpha", "Beta"].map((title) => panes.find((pane) => pane.title.textContent === title)!);
     const onTop = () => panes.find((pane) => !pane.node.hidden);
     expect(!key("a", { altKey: true, metaKey: true }), "⌥⌘A ran nothing");
     expect(onTop() === alpha && onScreen() === 1, "⌥⌘A did not bring Alpha, which finished out of sight, in Beta's place");
     key("]", { code: "BracketRight", shiftKey: true, metaKey: true });
-    expect(onTop() === beta && alpha.node.hidden, "⇧⌘] did not bring the next open session");
+    expect(onTop() === beta && alpha.node.hidden, "⇧⌘] did not bring the next tab");
     key("[", { code: "BracketLeft", shiftKey: true, metaKey: true });
-    expect(onTop() === alpha, "⇧⌘[ did not bring the previous open session");
+    expect(onTop() === alpha, "⇧⌘[ did not bring the previous tab");
+  }],
+  ["a tab comes forward at a press, moves along its strip when carried, and says how its session is doing", async () => {
+    const [alpha, beta] = ["Alpha", "Beta"].map((title) => panes.find((pane) => pane.title.textContent === title)!);
+    pointer(beta.tab, "pointerdown", centre(beta.tab));
+    pointer(document.body, "pointerup", centre(beta.tab));
+    expect(!beta.node.hidden && alpha.node.hidden && beta.tab.classList.contains("front"), "a press on Beta's tab did not bring it forward");
+    expect(one(".slot .sub").textContent === beta.sub.textContent, "the strip did not show the folder of the tab in front");
+    const first = alpha.tab.getBoundingClientRect();
+    await carryTo(beta.tab, [first.left + 6, first.top + first.height / 2]);
+    const order = () => all(".tab .title").map((node) => node.textContent).join();
+    expect(order() === "Beta,Alpha" && !beta.node.hidden, `the tabs were ${order()}`);
+    await until("the order kept", async () => JSON.stringify((await snapshot()).panes.layout) === '{"tabs":[1,0],"front":1}');
+    // What a session does out of sight shows on its tab.
+    await send("pane", { command: "write", args: { pane: alpha.id, data: "ping\r" } });
+    await until("Alpha's tab to be marked ready", () => alpha.tab.querySelector(".dot.ready"));
+    expect(alpha.tab.title.startsWith("Alpha\n"), `Alpha's tab said ${JSON.stringify(alpha.tab.title)}`);
+    // With room, every tab shows its whole name.
+    const cut = () => all(".strip .tab .title").filter((node) => node.scrollWidth > node.clientWidth).map((node) => node.textContent);
+    const widths = () => all(".strip .tab").map((node) => Math.round(node.getBoundingClientRect().width)).join();
+    const wide = widths();
+    expect(!cut().length, `with room to spare, the tabs cut short were ${cut()}`);
+    // A strip too narrow for its tabs scrolls them: the one in front stays in sight, and so does the button for one more.
+    $("shell").style.right = `${innerWidth - $("shell").getBoundingClientRect().left - 200}px`;
+    pointer(alpha.tab, "pointerdown", centre(alpha.tab));
+    pointer(document.body, "pointerup", centre(alpha.tab));
+    const within = (node: Element, frame: Element) => {
+      const [at, box] = [node.getBoundingClientRect(), frame.getBoundingClientRect()];
+      return at.width > 0 && at.left >= box.left - 1 && at.right <= box.right + 1;
+    };
+    await until("the tab in front in sight", () => within(alpha.tab, one(".strip .tabs")) && within(one(".strip .add"), one(".strip")));
+    $("shell").style.right = "";
+    // With room again, the names are whole, and each tab as wide as it was with the other in front.
+    await until("the tabs at their own widths", () => widths() === wide && !cut().length).catch((error) => {
+      throw new Error(`${error.message}: they were ${wide}, and are ${widths()}, with ${cut()} cut short`);
+    });
   }],
   ["closing the last session returns to the map", async () => {
     for (const title of ["Alpha", "Beta"]) one(".close", row("open-list", title)!).click();
@@ -444,7 +488,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
   ["a shell opens below a session, and its pane closes when the shell exits", async () => {
     leaf("Alpha").click();
     await until("the agent", () => terminal().includes("fake agent --resume"));
-    one('.pane [title^="Split down"]').click();
+    one('.strip [title^="Split down"]').click();
     await until("two terminals", () => onScreen() === 2 && titles("open-list").includes("Shell"));
     const [above, below] = all(".pane:not([hidden])").map((node) => node.getBoundingClientRect());
     expect(below.top >= above.bottom && below.left === above.left, "the shell did not open below");
@@ -459,7 +503,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the shell's pane to close", () => onScreen() === 1 && titles("open-list").join() === "Alpha");
   }],
   ["a program that says what it is doing marks its pane, and one that waits for an answer stands out", async () => {
-    one('.pane:not([hidden]) [title^="Split down"]').click();
+    one('.strip [title^="Split down"]').click();
     await until("a shell below", () => onScreen() === 2 && titles("open-list").includes("Shell"));
     const input = all(".pane .xterm-helper-textarea")[1];
     const type = (data: string) => input.dispatchEvent(new InputEvent("input", { data, inputType: "insertText", bubbles: true }));
@@ -499,18 +543,18 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the shell's pane to close", () => onScreen() === 1);
   }],
   ["a split divides only its own pane, so panes tile in rows and columns", async () => {
-    one('.pane:not([hidden]) [title^="Split down"]').click();
+    one('.strip [title^="Split down"]').click();
     await until("a shell below", () => onScreen() === 2);
-    const shellPane = () => all(".pane:not([hidden])").find((node) => one(".title", node).textContent === "Shell");
-    one('[title^="Split right"]', shellPane()!).click();
+    const shellGroup = () => all(".group").find((node) => one(".tab.front .title", node).textContent === "Shell");
+    one('[title^="Split right"]', shellGroup()!).click();
     await until("a third pane", () => onScreen() === 3);
-    const [alpha, left, right] = all(".pane:not([hidden])").map((node) => node.getBoundingClientRect());
+    const [alpha, left, right] = all(".group").map((node) => node.getBoundingClientRect());
     expect(left.top >= alpha.bottom && right.top === left.top && right.left >= left.right, "the shells did not sit side by side below");
     expect(Math.abs(alpha.width - (right.right - left.left)) < 2, "the session above did not keep the full width");
     expect(document.querySelectorAll(".divider").length === 2, "expected an edge between each pair");
   }],
   ["keys move between the panes on screen, by place and in turn", async () => {
-    const visible = () => all(".pane:not([hidden])");
+    const visible = () => all(".group");
     const [alpha, left, right] = visible();
     const on = () => visible().find((node) => node.classList.contains("active"));
     const toward = (code: string) => key(code, { altKey: true, metaKey: true });
@@ -531,18 +575,17 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(on() === right, "⌥⌘→ moved past the right edge");
   }],
   ["a pane carried onto another's top edge moves above it", async () => {
-    const visible = () => all(".pane:not([hidden])");
-    const named = (text: string) => visible().find((node) => one(".title", node).textContent === text);
-    const [shell] = visible().filter((node) => one(".title", node).textContent === "Shell").slice(-1);
-    const alpha = named("Alpha")!.getBoundingClientRect();
-    await carryTo(one("header", shell), [alpha.left + alpha.width / 2, alpha.top + 12]);
+    const named = (text: string) => panes.filter((pane) => pane.title.textContent === text).at(-1)!;
+    const shell = named("Shell");
+    const alpha = named("Alpha").node.getBoundingClientRect();
+    await carryTo(shell.tab, [alpha.left + alpha.width / 2, alpha.top + 12]);
     expect(onScreen() === 3, `${onScreen()} terminals were on screen`);
-    const [moved, under] = [shell.getBoundingClientRect(), named("Alpha")!.getBoundingClientRect()];
+    const [moved, under] = [shell.node.getBoundingClientRect(), named("Alpha").node.getBoundingClientRect()];
     expect(moved.bottom <= under.top + 1 && Math.abs(moved.width - under.width) < 2, "the shell did not move above Alpha");
     expect($("drop").hidden, "the drop outline stayed");
   }],
   ["a shell is renamed by a double click on its title", async () => {
-    const title = all(".pane:not([hidden]) .title").find((node) => node.textContent === "Shell")!;
+    const title = all(".tab .title").find((node) => node.textContent === "Shell")!;
     title.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     const input = one("input", title);
     input.value = "Logs";
@@ -605,7 +648,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
       expect(got === "什么？", `words ended by a ？ that came ${when} were sent as ${JSON.stringify(got)}`);
     }
     heard.dispose();
-    one(".close", pane.node).click();
+    one(".close", pane.tab).click();
     await until("the map", () => $("shell").hidden && !panes.includes(pane));
   }],
   ["⌘-click opens a path or a web address in a pane's text, also under a program with the mouse", async () => {
@@ -634,7 +677,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     // The opener's stand-in notes what it was given, and the shell shows it.
     type(`printf '\\033[?1000l\\033[?1006l' && clear && until [ -s '${folder}/opened' ]; do sleep 0.1; done && cat '${folder}/opened'\r`);
     await until("the path opened", () => lines().some((line) => line.endsWith("/topics/os/kernel")));
-    one(".close", newest().node).click();
+    one(".close", newest().tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
   ["a pane's Changes button shows every change against its last commit, and one can be put back and brought back", async () => {
@@ -648,7 +691,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const notes = `${repo}/notes.md`;
     const onDisk = async () => (await files("read", { path: notes })).file?.text;
 
-    one(".side-tool[data-action=changes]", newest().node).click();
+    one(".side-tool[data-action=changes]", newest().tools).click();
     const heads = () => all(".change-head", $("changes-list")).map((head) => `${head.dataset.kind} ${head.querySelector(".name")!.textContent} ${head.querySelector(".counts")!.textContent}`);
     await until("the changes", () => heads().join() === "modified notes.md +1−1,untracked new.md +1").catch((error) => {
       throw new Error(`${error.message}: [${heads().join()}] picker ${$("changes-picker").textContent}`);
@@ -683,7 +726,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const repo = (await files("changes", { folder: `${state.snapshot.sessions.find((session) => session.folder)?.folder}/repo` })).changes!.root!;
     const notes = `${repo}/notes.md`;
     const onDisk = async () => (await files("read", { path: notes })).file?.text;
-    one(".side-tool[data-action=files]", pane.node).click();
+    one(".side-tool[data-action=files]", pane.tools).click();
     // Everything in a section's top row shares one middle, as the buttons do.
     const middle = (node: Element) => {
       const box = node.getBoundingClientRect();
@@ -769,9 +812,9 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const { changes } = await files("changes", { folder: repo, session: { agent: alpha.agent, id: alpha.id } });
     expect(changes?.written?.join() === "notes.md", `Alpha wrote ${changes?.written}`);
 
-    while (document.querySelector(".tab")) one(".tab [aria-label=Close]", $("files-tabs")).click();
+    while ($("files-tabs").querySelector(".tab")) one(".tab [aria-label=Close]", $("files-tabs")).click();
     $("files-close").click();
-    one(".close", pane.node).click();
+    one(".close", pane.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
   ["a pane takes a Mac's editing keys, ⌘K clears it, ⌘T and ⌘D open where it works, and dropped files come as paths", async () => {
@@ -920,7 +963,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("no match for a capital", () => count.textContent === "No results");
     press({ key: "Escape" });
     expect(pane.find.node.hidden && document.activeElement === term.textarea, "⎋ did not put the bar away and give the keys back");
-    one(".close", pane.node).click();
+    one(".close", pane.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
   ["a reader keeps their place while hiding the list wraps the lines again and makes a program draw again", async () => {
@@ -981,7 +1024,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
       }
       sizes.disconnect();
       draws.dispose();
-      one(".close", pane.node).click();
+      one(".close", pane.tab).click();
       await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
     }
     // A shell at its prompt draws nothing at a new width. xterm.js left its
@@ -1007,7 +1050,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
       await sleep(300);
       expect(up === 3 && buffer.viewportY === foot, `when ${when}, three lines up went ${up}, and three down left the view ${foot - buffer.viewportY} above the foot`);
     }
-    one(".close", pane.node).click();
+    one(".close", pane.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
   ["a pane found again after Deck quit shows what its keeper kept, without answering the questions in it", async () => {
@@ -1034,7 +1077,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(!text(again).includes(`${answered}^[`), `the question was answered again: ${JSON.stringify(text(again))}`);
     again.term.textarea!.dispatchEvent(new InputEvent("input", { data: "live\r", inputType: "insertText", bubbles: true }));
     await until("the program to hear the pane again", () => text(again).split("live").length > 2);
-    one(".close", again.node).click();
+    one(".close", again.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
   ["a program that draws its own screen scrolls as far as the wheel turns, and ⌘W and ⇧⌘T close and reopen", async () => {
@@ -1087,7 +1130,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(titles("domain-sessions").includes("Named start"), `sessions were ${titles("domain-sessions")}`);
   }],
   ["a new session that never got a prompt leaves its domain", async () => {
-    one(".pane .close").click();
+    one(".tab .close").click();
     await until("the session to leave", () => count("Memory") === 2 && titles("domain-sessions").length === 2);
     expect((await snapshot()).missing.length === 0, "it was left as a missing session");
   }],
@@ -1100,7 +1143,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     $("starter").requestSubmit();
     await until("Codex's first line", () => terminal().includes("fake codex"));
     const pane = newest();
-    expect(pane.node.querySelector("header svg.agent.codex"), "the pane did not show Codex's sign");
+    expect(pane.tab.querySelector("svg.agent.codex"), "the pane did not show Codex's sign");
     await until("the session in Memory", () => count("Memory") === 3);
     // The window coming back reads the sessions again, as a timer also does.
     window.dispatchEvent(new Event("focus"));
@@ -1110,7 +1153,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(state.snapshot.last_agent === "codex", "the agent chosen was not kept");
     expect(leaf("Codex start").querySelector("svg.agent.codex"), "the list did not show Codex's sign");
     // Stored by Codex, it stays in its domain when its pane closes.
-    one(".close", pane.node).click();
+    one(".close", pane.tab).click();
     await until("the pane to close", () => !panes.includes(pane));
     await sleep(300);
     expect(count("Memory") === 3, "the stored session left its domain");
@@ -1124,13 +1167,13 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     $("starter").requestSubmit();
     await until("agy's first line", () => terminal().includes("fake agy"));
     const pane = newest();
-    expect(pane.node.querySelector("header svg.agent.antigravity"), "the pane did not show Antigravity's sign");
+    expect(pane.tab.querySelector("svg.agent.antigravity"), "the pane did not show Antigravity's sign");
     window.dispatchEvent(new Event("focus"));
     await until("the ID agy chose", () => pane.key === `antigravity/${chosen}`);
     const session = state.snapshot.sessions.find((item) => item.id === chosen);
     expect(session?.title === "Antigravity start", `the session was called ${session?.title}`);
     expect(leaf("Antigravity start").querySelector("svg.agent.antigravity"), "the list did not show Antigravity's sign");
-    one(".close", pane.node).click();
+    one(".close", pane.tab).click();
     await until("the pane to close", () => !panes.includes(pane));
     await sleep(300);
     expect(count("Memory") === 4, "the stored session left its domain");
@@ -1263,7 +1306,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(onScreen() === 1 && panes.length === 1, `${panes.length} panes were open`);
     expect(panes[0].term.options.minimumContrastRatio === 1 && panes[0].again.hidden, "the reopened agent was still treated as out of step");
     await mode("system");
-    one(".close", panes[0].node).click();
+    one(".close", panes[0].tab).click();
     await until("the map", () => $("shell").hidden);
   }],
   ["a session is renamed by a double click on its row, in the agent's own records", async () => {

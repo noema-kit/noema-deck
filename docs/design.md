@@ -1,6 +1,6 @@
 # Design
 
-Deck sorts Claude Code, Codex and Antigravity sessions by domain, runs them in terminal panes beside the files they work on, and shows what the machine is doing meanwhile. [Architecture](architecture.md) says how it is built.
+Deck sorts Claude Code, Codex and Antigravity sessions by domain, runs them in tabbed terminal panes beside the files they work on, and shows what the machine is doing meanwhile. [Architecture](architecture.md) says how it is built.
 
 ## Principles
 
@@ -31,7 +31,7 @@ The session list runs down the left, and the map, the terminal or the monitor fi
 | Session list | New session, new shell and search; the open panes; then every domain as a folder holding its subdomains and its sessions, newest first, each marked with its agent. Both parts fold away. Your name and picture, and Settings, sit at the foot. |
 | Map | Domains and links, with pan and zoom. Size follows the session count, colour follows recency over three months. |
 | Domain panel | The selected domain's name, parents, subdomains and sessions. |
-| Terminal | Panes tiled in rows and columns. Panes out of sight keep running. |
+| Terminal | Groups of tabs, tiled in rows and columns. Every tab keeps running, in front or not. |
 | Side panel | Beside the terminal: every change of the repository the active pane works in, and its files, open in tabs to read, edit or preview. |
 | Monitor | The machine's processors, memory, graphics, network and disks, the open panes and the processes. |
 
@@ -39,7 +39,7 @@ The session list runs down the left, and the map, the terminal or the monitor fi
 - **Sizes.** The list, the panel and the dividers between panes drag by their edges and are remembered.
 - **Tooltips.** Resting the pointer on a control shows what it does and its shortcut.
 - **Motion.** A view fades in, the panel slides in, a popup settles, and the rows a domain unfolds slide out from under it. Each takes under a fifth of a second, and none moves when the system asks for less motion.
-- **Keys.** As in Claude's and Codex's desktop apps, ⌘N starts a session, ⌘W closes the pane and ⇧⌘T opens it again, ⇧⌘] and ⇧⌘[ bring the next and previous open session into its place, and ⌥⌘A the next that needs you. ⌘/ lists every shortcut.
+- **Keys.** As in Claude's and Codex's desktop apps, ⌘N starts a session, ⌘W closes the tab and ⇧⌘T opens it again, ⇧⌘] and ⇧⌘[ bring forward the next and previous tab, and ⌥⌘A the next session that needs you. ⌘/ lists every shortcut.
 - **Zoom.** ⌘= and ⌘− draw the whole window larger or smaller, from 67% to 200%, and ⌘0 puts it back, as in Claude's desktop app. The zoom is remembered. In a browser, the browser zooms its own page.
 
 ## Map
@@ -61,10 +61,11 @@ The session list runs down the left, and the map, the terminal or the monitor fi
 
 ## Terminal
 
-- **Panes** run an agent on a session, or the login shell. A new shell or a split starts where the active pane works now. ⌥⌘ and an arrow move to the pane that way, and ⌘] and ⌘[ to the next and previous.
+- **Tabs.** A pane runs an agent on a session, or the login shell, and is a tab in a group. Each group has a strip: its tabs, a button for one more, then the folder and the tools of the tab in front. A tab carries its agent's logo with the session's [state](#sessions) in its corner, comes forward at a press, closes by its button or a middle click, and is renamed by a double click. A new session or shell opens as a tab beside the one in front, where that one works now. ⇧⌘] and ⇧⌘[ go through a group's tabs. A tab is as wide as its name, up to a limit, and as wide in front as behind, so nothing shifts when another comes forward. A strip too narrow for everything keeps its tabs: the folder goes first, then the buttons, then the tabs behind give way, the longer names more, down to their logos, while the one in front keeps its name; then the row scrolls, with the one in front kept in sight and the button for one more beside it.
+- **Groups** tile in rows and columns. ⌘D and ⇧⌘D split the active one with a shell. ⌥⌘ and an arrow move to the group that way, and ⌘] and ⌘[ to the next and previous.
 - **As in a Mac terminal**, ⌘← and ⌘→ go to the line's ends, ⌥← and ⌥→ a word along, ⌘⌫ deletes the line, ⇧⏎ breaks a line in an agent's prompt, an agent that asks hears ⌥⏎ and ⌃⏎ as themselves too, ⌘K clears the pane, ⌘F finds text in it and ⌥-drag selects even when a program has the mouse. ⌘-click opens a web address in the browser, and a file a pane names in the [side panel](#side-panel), at the line it gives, as `src/main.rs:12`; a folder shows there as a tree. ⌥⌘-click opens either in its own app instead. Files dropped on a pane come as their paths.
-- **Carrying.** Drag a session or a pane's title into the terminal. Near a pane's edge it splits that pane; in the middle it replaces it.
-- **Closing.** A pane closes when its process exits. One that fails within two seconds stays open, so its output can be read.
+- **Carrying.** Drag a session from the list, or a tab, into the terminal. On a strip it goes between the tabs there; in the middle of a pane it joins that group's tabs; near a pane's edge it splits the group.
+- **Closing.** A tab closes when its process exits, and its group with its last tab. One that fails within two seconds stays open, so its output can be read.
 - **Resizing.** When a pane changes size, as the list shows or hides, its lines wrap again and an agent draws again; you stay on the line you were reading, and the pane shows the new drawing at once.
 - **Colours.** Panes take the theme's sixteen-colour palette for the mode in view. On a light ground, text too faint to read is darkened, as VS Code does; on a dark ground, programs' colours show exactly. Programs that ask, such as Neovim, are told when Deck turns light or dark. Claude Code and Antigravity start with the light or dark theme that matches and keep it, so after a change Deck offers to reopen them on their sessions in the new one. Until then their text is shifted until it reads on the new ground, and their pane keeps a button that reopens it.
 - **Environment.** A pane gets the login shell's environment, a UTF-8 locale if the profile sets none, and `TERM_PROGRAM=NoemaDeck`. It drops the variables of the terminal Deck was started from, which would make programs speak that terminal's dialect.

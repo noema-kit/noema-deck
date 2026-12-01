@@ -236,7 +236,7 @@ h2 { flex: 1; margin: 0; font: 500 calc(19px * var(--display-size))/1.1 var(--fo
 h3 { margin: 12px 14px 4px; color: var(--muted); font: 500 12px/1 var(--font-ui); }
 
 /* Icon buttons: a small square that lights up under the pointer. */
-#list h3 button, #close-panel, #close-settings, .pane header button, .node .tools button {
+#list h3 button, #close-panel, #close-settings, .strip button, .node .tools button {
   display: grid;
   flex: none;
   place-items: center;
@@ -249,8 +249,8 @@ h3 { margin: 12px 14px 4px; color: var(--muted); font: 500 12px/1 var(--font-ui)
   color: var(--muted);
 }
 
-#list h3 button:hover, #close-panel:hover, #close-settings:hover, .pane header button:hover, .node .tools button:hover { background: var(--raised); color: var(--ink); }
-.pane header .close:hover, .node .tools .close:hover { color: var(--danger); }
+#list h3 button:hover, #close-panel:hover, #close-settings:hover, .strip button:hover, .node .tools button:hover { background: var(--raised); color: var(--ink); }
+.strip .close:hover, .node .tools .close:hover { color: var(--danger); }
 button svg, .row svg, .node svg, svg.agent { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 
 /* Edges to drag: the session list's, the domain panel's, and those between panes. */
@@ -379,10 +379,11 @@ input:not([type="checkbox"]):focus-visible, select:focus-visible { outline: none
 .node.leaf .title { color: color-mix(in srgb, var(--ink) 78%, var(--muted)); }
 .node.leaf.current .title, .node.leaf:hover .title { color: var(--ink); }
 .node.leaf .kind svg { width: 15px; height: 15px; opacity: 0.8; }
-/* A running session shows its state in the corner of its agent's sign. */
-.node .kind { position: relative; }
-.node .kind .dot { position: absolute; right: -2px; bottom: 0; width: 7px; height: 7px; box-shadow: 0 0 0 1.5px var(--canvas); }
-.node .kind .dot.idle { display: none; }
+/* An agent's sign carries a mark in its corner: how its session is doing. */
+.kind { position: relative; }
+.kind .dot { position: absolute; right: -2px; bottom: 0; box-shadow: 0 0 0 1.5px var(--surface); }
+.kind .dot.idle { display: none; }
+.node .kind .dot { width: 7px; height: 7px; box-shadow: 0 0 0 1.5px var(--canvas); }
 .node.more { color: var(--muted); font-size: 13px; }
 /* A domain a carried session would join. */
 .node.target { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-line); }
@@ -405,7 +406,8 @@ input:not([type="checkbox"]):focus-visible, select:focus-visible { outline: none
 
 /* A session title being renamed in place. */
 input.rename { height: 24px; padding: 0 6px; font: inherit; }
-.pane .title:has(input.rename) { flex: 0 1 320px; }
+.strip .tab:has(input.rename) { flex: 0 0 240px; }
+.strip .tab input.rename { width: 100%; height: 22px; }
 
 /* The domain panel */
 
@@ -557,10 +559,10 @@ footer.actions { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line
 #profile-name { width: 320px; height: 36px; border-color: transparent; background: none; font-size: 20px; font-weight: 500; text-align: center; }
 #profile-name:hover { border-color: var(--line); }
 
-.tabs { display: flex; gap: 4px; margin: 4px 0 18px; }
-.tabs button { height: 30px; padding: 0 14px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); }
-.tabs button:hover { color: var(--ink); }
-.tabs button.on { border-color: var(--accent-line); background: var(--field); color: var(--ink); }
+#usage-tabs { display: flex; gap: 4px; margin: 4px 0 18px; }
+#usage-tabs button { height: 30px; padding: 0 14px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); }
+#usage-tabs button:hover { color: var(--ink); }
+#usage-tabs button.on { border-color: var(--accent-line); background: var(--field); color: var(--ink); }
 .settings [role=tabpanel] { display: grid; }
 
 .usage-head { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; }
@@ -741,7 +743,8 @@ body:not(.listed) #monitor > header { padding-left: calc(var(--lights) + var(--c
 .split.column { flex-direction: column; }
 #shell-empty { margin: auto; }
 
-.pane {
+/* A group: a strip of tabs, then the terminal of the tab in front. */
+.group, .pane {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
@@ -750,18 +753,68 @@ body:not(.listed) #monitor > header { padding-left: calc(var(--lights) + var(--c
   overflow: hidden;
 }
 
-.pane header { display: flex; flex: none; align-items: center; gap: 2px; height: var(--top); padding: 0 6px 0 14px; border-bottom: 1px solid var(--line); }
-/* Without the list, the pane at the top left makes room for the buttons there. */
-body:not(.listed) .pane.corner header { padding-left: calc(var(--lights) + var(--chrome) + 14px); }
-.pane .gap { flex: 1; align-self: stretch; }
-/* The side panel's buttons, apart from the pane's own. */
-.pane header .rule { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--line); }
-.pane header .side-tool.on { background: var(--accent-wash); color: var(--accent); }
-.pane.active header { box-shadow: inset 0 -1px var(--accent); }
-/* The folder takes only the room left, up to its own width, so it gives way
-   first; the title shrinks only to keep the buttons in view. */
-.pane .title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 calc(15px * var(--display-size)) var(--font-display); }
-.pane .sub { flex: 1000 1 0; min-width: 0; max-width: max-content; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+/* The strip holds the tabs, room to drag the window by, the front tab's
+   folder and tools, and the group's own. The folder and tools lie in the
+   strip itself, so the folder takes only the room left, up to its own width,
+   and gives way first; the tabs shrink only to keep the buttons in view. */
+.strip { display: flex; flex: none; align-items: center; gap: 2px; height: var(--top); padding: 0 6px 0 8px; border-bottom: 1px solid var(--line); container: strip / inline-size; }
+/* A narrow strip keeps its tabs: the folder goes first, then the buttons that split, which have keys, then the front tab's own. */
+@container strip (max-width: 520px) { .strip .sub { display: none; } }
+@container strip (max-width: 400px) { .strip > .rule, .strip > button:not(.add) { display: none; } }
+@container strip (max-width: 250px) { .strip .tools button { display: none; } }
+.strip .slot, .strip .tools { display: contents; }
+/* Without the list, the group at the top left makes room for the buttons there. */
+body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(--chrome) + 10px); }
+.strip .gap { flex: 1 0 14px; align-self: stretch; }
+/* The side panel's buttons, apart from the group's own. */
+.strip .rule { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--line); }
+.strip .side-tool.on { background: var(--accent-wash); color: var(--accent); }
+.strip .sub { flex: 1000 1 0; min-width: 0; max-width: max-content; margin: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+/* With several groups on screen, a line under the strip marks the one the keys go to. */
+.group.active .strip { box-shadow: inset 0 -1px var(--accent); }
+
+/* Tabs: quiet names in a row, and a plate under the one in front. A tab is as
+   wide as its name asks, up to a limit, and as wide in front as behind, so
+   nothing shifts when another comes forward. Only a strip without the room
+   makes tabs give way: first the room kept for their close button, then the
+   longer names more, down to their logos; then the row scrolls, without a bar. */
+.strip .tabs { display: flex; flex: 0 1 auto; align-items: center; gap: 2px; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
+.strip .tabs::-webkit-scrollbar { display: none; }
+.strip .tab {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  position: relative;
+  gap: 7px;
+  min-width: 44px;
+  max-width: 240px;
+  height: 28px;
+  padding: 0 6px 0 9px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+.strip .tab::after { flex: 0 1000 auto; width: 18px; content: ""; }
+.strip .tab:hover { background: var(--field); color: var(--ink); }
+/* The one in front keeps its whole name while the others give way, up to what the row has. */
+.strip .tab.front { flex-shrink: 0; max-width: min(240px, 100%); background: var(--raised); color: var(--ink); }
+.group.active .strip .tab.front { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.strip .tab .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 calc(14px * var(--display-size)) var(--font-display); }
+/* The agent's sign, with how the session is doing in its corner, as in the list. */
+.strip .tab .kind { display: grid; flex: none; place-items: center; width: 16px; height: 18px; }
+.strip .tab .kind svg.agent { width: 15px; height: 15px; stroke-width: 1.4; }
+.strip .tab:not(.front) .kind svg.agent { opacity: 0.75; }
+.strip .tab .kind .dot { right: -3px; }
+.strip .tab:has(.dot.blocked) .title { color: var(--danger); }
+/* The close button lies over the room kept for it, and over the end of the
+   name once that room is gone. The tab in front shows it always, another
+   under the pointer. */
+.strip .tab .close { position: absolute; right: 4px; width: 20px; height: 20px; border-radius: 5px; }
+.strip .tab .close svg { width: 13px; height: 13px; }
+.strip .tab:not(.front) .close { background: var(--raised); opacity: 0; pointer-events: none; }
+.strip .tab:not(.front):hover .close, .strip .tab .close:focus-visible { opacity: 1; pointer-events: auto; }
+.strip .tab.front .close:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.strip .add { margin-left: 2px; }
+
 .pane .term { position: relative; flex: 1; min-height: 0; }
 
 /* The side panel beside the terminal: Changes above Files, either alone, or
@@ -1069,6 +1122,7 @@ body.side-wide #side-edge { display: none; }
 #starter-agent button { flex: 1 1 auto; height: 28px; padding: 0 8px; white-space: nowrap; }
 
 #picker, #settings { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: var(--scrim); }
+
 .sheet { display: flex; flex-direction: column; width: min(560px, 90vw); height: min(620px, 80vh); }
 #picker h2 { flex: none; padding: 16px 16px 10px; }
 #picker input { width: auto; margin: 0 16px 10px; }
@@ -1164,7 +1218,6 @@ svg.agent.codex { color: var(--ink); }
 svg.artwork { position: absolute; width: 0; height: 0; overflow: hidden; }
 svg.agent.shell { color: var(--muted); }
 .segmented svg.agent { width: 14px; height: 14px; stroke-width: 1.5; }
-.pane header svg.agent { flex: none; width: 16px; height: 16px; margin-right: 8px; stroke-width: 1.4; }
 
 /* A font menu: the choice on a button, and the options in a list below it. */
 .font-choice {
@@ -1271,10 +1324,10 @@ body.on-map #map, #shell:not([hidden]), #monitor:not([hidden]), #picker:not([hid
    the fixed menus inside it would be laid out in it rather than the window. */
 #starter, #namer, #tree, #open-list, .node.enter { animation: settle 160ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 #toast:not([hidden]) { animation: rise 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-.node, .actions-list .row, #list h3 .fold, #list h3 button, #show-settings, #toggle-list, #top button, .pane header button, #settings-nav button, .session, .tabs button, .segmented button {
+.node, .actions-list .row, #list h3 .fold, #list h3 button, #show-settings, #toggle-list, #top button, .strip button, .strip .tab, #settings-nav button, .session, #usage-tabs button, .segmented button {
   transition: background-color 120ms, color 120ms, opacity 120ms;
 }
-.pane header { transition: box-shadow 160ms; }
+.strip { transition: box-shadow 160ms; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition: none !important; }
 }
