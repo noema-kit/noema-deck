@@ -58,6 +58,8 @@ const KINDS: [&str; 7] = [
 /// How what Claude Code writes into a typed message for itself starts: word
 /// about a command, word that a task ended, a reminder.
 const OWN: [&str; 3] = ["<local-command-", "<task-notification>", "<system-reminder>"];
+/// How the summary a compaction leaves begins, in the agent's own words.
+const SUMMARY: &str = "This session is being continued from a previous conversation";
 /// What it writes around what a command of its own printed.
 const PRINTED: [(&str, &str); 2] = [
     ("<local-command-stdout>", "</local-command-stdout>"),
@@ -87,6 +89,8 @@ pub struct Decoder {
     counted: (String, u64),
     /// How the person's plan stood when last told, so a note is made only of a change.
     limit: String,
+    /// The note of a compaction whose summary is still to come, which it then holds.
+    compacted: Option<Box<Item>>,
 }
 
 impl Decoder {
@@ -110,8 +114,12 @@ impl Decoder {
             Some("stream_event") => self.stream(&line),
             Some("control_request") => ask(&line).into_iter().collect(),
             Some("system") if line["subtype"] == "compact_boundary" => {
-                let note = Row::note(Noted::Compacted);
-                item(line["uuid"].as_str(), &line, note).into_iter().collect()
+                let note = item(line["uuid"].as_str(), &line, Row::note(Noted::Compacted));
+                self.compacted = note.clone().and_then(|note| match note {
+                    Event::Item(note) => Some(Box::new(note)),
+                    _ => None,
+                });
+                note.into_iter().collect()
             }
             // What a command printed, as a record keeps it of an agent that ran as a chat.
             Some("system") if line["subtype"] == "local_command" => {
@@ -218,7 +226,10 @@ impl Decoder {
 
     /// What the person typed, and the results of the steps the agent ran.
     fn person(&mut self, line: &Value) -> Vec<Event> {
-        if line["isMeta"] == true || line["isCompactSummary"] == true {
+        if let Some(summary) = self.summary(line) {
+            return summary;
+        }
+        if line["isMeta"] == true || line["isSynthetic"] == true {
             return Vec::new();
         }
         let content = &line["message"]["content"];
@@ -242,6 +253,24 @@ impl Decoder {
         };
         events.extend(row.and_then(|row| item(line["uuid"].as_str(), line, row)));
         events
+    }
+
+    /// The summary a compaction left, which the person did not type: the
+    /// compaction's note holds it, to unfold. A record marks it; as the agent
+    /// runs, it is the message after the compaction in the agent's own words.
+    fn summary(&mut self, line: &Value) -> Option<Vec<Event>> {
+        let content = &line["message"]["content"];
+        let text = content.as_str().map(str::to_owned).or_else(|| {
+            let blocks = content.as_array()?.iter();
+            Some(blocks.filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n"))
+        })?;
+        let marked = line["isCompactSummary"] == true;
+        if !(marked || self.compacted.is_some() && text.starts_with(SUMMARY)) {
+            return None;
+        }
+        let Some(mut note) = self.compacted.take() else { return Some(Vec::new()) };
+        note.row = Row::Note { note: Noted::Compacted, text };
+        Some(vec![Event::Item(*note)])
     }
 
     /// The step a `tool_result` block ends, with what it answered.
@@ -333,7 +362,8 @@ fn typed(text: &str) -> Option<(By, String)> {
     }
     if let Some((open, close)) = PRINTED.iter().find(|(open, _)| start.starts_with(open)) {
         let printed = between(open, close).filter(|printed| !printed.is_empty())?;
-        return Some((By::Agent, printed.to_owned()));
+        // It is Markdown, but a `$` in it is a shell's, as a hook's command, never the start of maths.
+        return Some((By::Agent, printed.replace('$', "\\$")));
     }
     let own = start.is_empty() || OWN.iter().any(|own| start.starts_with(own));
     (!own).then(|| (By::You, text.to_owned()))
@@ -1250,6 +1280,30 @@ mod tests {
         let next = r#"{"type":"assistant","uuid":"a1","parentUuid":"u2","message":{"content":[]}}"#;
         assert_eq!(super::picture(next, "u2", 0), None);
         Ok(())
+    }
+
+    #[test]
+    fn a_compaction_holds_its_summary_and_what_a_command_printed_takes_no_maths() {
+        let summary =
+            "This session is being continued from a previous conversation. Summary: done.";
+        let boundary = r#"{"type":"system","subtype":"compact_boundary","uuid":"s1","timestamp":"2026-12-03T01:00:00Z"}"#;
+        let marked = serde_json::json!({ "type": "user", "uuid": "u1", "isCompactSummary": true, "message": { "role": "user", "content": summary } }).to_string();
+        // As the agent runs, the summary may come unmarked, right after the compaction.
+        let live = serde_json::json!({ "type": "user", "uuid": "u2", "message": { "role": "user", "content": [{ "type": "text", "text": summary }] } }).to_string();
+        let hook = r#"{"type":"user","uuid":"u3","message":{"role":"user","content":"<local-command-stdout>Compacted PreCompact [python3 \"$DIR/precompact.py\"] ran: [${HOME-}]</local-command-stdout>"}}"#;
+        let note = Row::Note { note: Noted::Compacted, text: summary.into() };
+        for told in [marked.as_str(), live.as_str()] {
+            let rows = rows(&read([boundary, told, hook].into_iter()));
+            assert_eq!(rows.len(), 2, "{rows:?}");
+            assert_eq!((rows[0].id.as_str(), &rows[0].row), ("s1", &note));
+            let printed =
+                r#"Compacted PreCompact [python3 "\$DIR/precompact.py"] ran: [\${HOME-}]"#;
+            assert_eq!(rows[1].row, Row::Said { by: By::Agent, text: printed.into(), pictures: 0 });
+        }
+        // What the person types after it is theirs.
+        let typed = r#"{"type":"user","uuid":"u4","message":{"role":"user","content":"Go on"}}"#;
+        let rows = rows(&read([boundary, typed].into_iter()));
+        assert_eq!(rows[1].row, Row::Said { by: By::You, text: "Go on".into(), pictures: 0 });
     }
 
     #[test]

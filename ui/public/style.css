@@ -954,6 +954,12 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .notice.failed { background: var(--danger-wash); color: var(--danger); }
 .chat .notice.restored { background: var(--field); color: var(--muted); }
 .chat .notice.working { align-self: flex-start; }
+/* A compaction's line unfolds the summary it left, as a thought does. */
+.chat .notice .summary { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; }
+.chat .notice .summary:hover { background: var(--field); color: var(--muted); }
+.chat .notice .summary svg { width: 12px; height: 12px; transform: rotate(-90deg); transition: transform 120ms; }
+.chat .notice .summary[aria-expanded="true"] svg { transform: none; }
+.chat .compaction .detail { margin: 8px 0 0; }
 
 /* What is at work breathes, the one thing in the chat that moves by itself.
    Only its opacity changes, which the compositor draws without painting. */
@@ -1053,6 +1059,8 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .composer .setting .value { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The model and its effort are one chip, "Opus 5.5 Medium", as in Claude's desktop app: the model in the ink, the effort quieter, and the chip shaded while its menu is open. */
 .chat .composer .setting.model { gap: 6px; color: var(--ink); }
+/* A copy button says it copied by a check in its place, as in Claude's desktop app. */
+.chat button.copied { color: var(--ready); }
 .chat .composer .setting.model .effort { flex: none; color: var(--muted); }
 .chat .composer .under .setting[aria-expanded="true"] { background: var(--field); color: var(--ink); }
 /* The button is a quiet disc, filled with the accent once it would send or stop. */
@@ -1683,18 +1691,18 @@ svg.agent.shell { color: var(--muted); }
   left: 50%;
   z-index: 9;
   max-width: min(560px, 80vw);
-  padding: 9px 14px;
+  padding: 8px 14px;
   transform: translateX(-50%);
-  border: 1px solid var(--danger);
-  border-radius: 5px;
-  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
   color: var(--ink);
   box-shadow: var(--shadow);
+  font-size: 13px;
 }
 
 #toast:not([hidden]) { display: flex; align-items: center; gap: 14px; }
 /* A note that is not a refusal, such as one offering to undo. */
-#toast.calm { border-color: var(--line); background: var(--raised); color: var(--ink); }
 #toast button { padding: 2px 8px; border: 1px solid var(--accent); border-radius: 4px; background: none; color: var(--accent); }
 
 /* Carrying a session or a pane: the spot it would land on. */

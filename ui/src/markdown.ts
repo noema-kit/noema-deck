@@ -303,8 +303,8 @@ class Writer {
     const copy = el("button", { type: "button", className: "copy", textContent: "Copy", title: "Copy the code" });
     copy.addEventListener("click", () => {
       navigator.clipboard?.writeText(code).then(() => {
-        copy.textContent = "Copied";
-        setTimeout(() => (copy.textContent = "Copy"), 1200);
+        copy.textContent = "Copied ✓";
+        setTimeout(() => (copy.textContent = "Copy"), 1500);
       });
     });
     const run = this.links.run && SHELL.has(language) ? el("button", { type: "button", className: "copy", textContent: "Run", title: "Run in a shell beside" }) : null;

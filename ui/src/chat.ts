@@ -519,6 +519,32 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     return box;
   }
 
+  /**
+   * Something that happened to the conversation. A compaction holds the
+   * summary it left, folded under it as in Claude's desktop app; another
+   * note says itself in the agent's words, where it gave some.
+   */
+  function notice(item: ChatItem & { row: "note" }) {
+    if (item.note !== "compacted" || !item.text) return el("div", { className: `notice ${item.note}` }, el("span", { textContent: item.text || NOTES[item.note] }));
+    const line = el("div", { className: `notice ${item.note}` }, opener(item.id, "summary", el("span", { textContent: NOTES.compacted })));
+    return el("div", { className: "compaction" }, line, unfolded.has(item.id) ? el("div", { className: "detail" }, el("div", { className: "thinking", textContent: item.text.trim() })) : null);
+  }
+
+  /** A button that copies `text` and, as in Claude's desktop app, turns to a check for a moment to say so. */
+  function copier(className: string, label: string, text: string) {
+    const copy: HTMLButtonElement = button(className, lent.icon("copy"), label, () =>
+      navigator.clipboard.writeText(text).then(
+        () => {
+          copy.replaceChildren(lent.icon("check"));
+          copy.classList.add("copied");
+          setTimeout(() => (copy.replaceChildren(lent.icon("copy")), copy.classList.remove("copied")), 1500);
+        },
+        () => lent.tell("Could not copy"),
+      ),
+    );
+    return copy;
+  }
+
   /** What a turn that has ended took and what it changed, with a way to copy its answer. */
   function ending(turn: ChatItem[]) {
     const times = turn.flatMap((item) => (item.at === undefined ? [] : [item.at + ((isWork(item) && item.took) || 0)]));
@@ -535,7 +561,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       if (changes) link.addEventListener("click", changes);
       line.append(link);
     }
-    if (reply?.row === "said") line.append(button("copy", lent.icon("copy"), "Copy the answer", () => navigator.clipboard.writeText(reply.text).then(() => lent.tell("Copied"), () => lent.tell("Could not copy"))));
+    if (reply?.row === "said") line.append(copier("copy", "Copy the answer", reply.text));
     return line;
   }
 
@@ -587,7 +613,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     const acts = el(
       "div",
       { className: "acts" },
-      button("", lent.icon("copy"), "Copy", () => navigator.clipboard.writeText(text).then(() => lent.tell("Copied"), () => lent.tell("Could not copy"))),
+      copier("", "Copy", text),
       taken && lent.fork ? button("", lent.icon("diff"), "Fork from here", () => lent.fork?.(id, text, composer.values())) : null,
       taken && lent.restore ? button("", lent.icon("again"), "Put back files changed since", () => ((restoring = id), drawFoot())) : null,
     );
@@ -654,7 +680,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       endRun();
       if (item.row === "tasks") continue; // Never, as `all` holds none; it tells the types so.
       const shows = `${version(item.id)}`;
-      if (item.row === "note") put(item.id, shows, () => el("div", { className: `notice ${item.note}` }, el("span", { textContent: item.text || NOTES[item.note] })));
+      if (item.row === "note") put(item.id, `${shows}:${unfolded.has(item.id)}`, () => notice(item));
       else if (item.by === "you") put(item.id, `${shows}:${faint.has(item.id)}`, () => you(item.id, item.text, item.pictures ?? 0));
       else
         put(item.id, item.id === writing ? "writing" : shows, () => {

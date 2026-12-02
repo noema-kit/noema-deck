@@ -226,6 +226,7 @@ const ICONS = {
   thought: "M6 10.6a3.8 3.8 0 1 1 4 0v1.3H6zM6.6 14h2.8",
   send: "M8 13V3.5M4 7.5l4-4 4 4",
   copy: "M6 6h7v7.5H6zM10 6V3.5H3V11h3",
+  check: "M3.5 8.4l2.9 2.9 6.1-6.6",
   stop: "M4.8 4.8h6.4v6.4H4.8z",
 };
 
@@ -486,14 +487,13 @@ function fillRows(list: HTMLElement, wanted: Wanted[]) {
 const shownOf = (session: Session | MissingSession, ...more: unknown[]) => JSON.stringify([session, session.domains.map((id) => domainById(id)?.name), ...more]);
 
 /** A button showing `content`, a word or an icon, that says `label` when asked. */
-/** Shows a message: a refusal, or with `action` a calm note offering one step, such as undoing. */
+/** Shows a message for a moment, with `action` offering one step, such as undoing. */
 let toasted = 0; // The message on screen, until it is put away.
 
 function toast(message: string, action?: { label: string; act: () => unknown }) {
   const [text, offer] = $("toast").children;
   text.textContent = message;
   offer.hidden = !action;
-  $("toast").classList.toggle("calm", Boolean(action));
   if (action) {
     offer.textContent = action.label;
     offer.onclick = () => {
