@@ -49,15 +49,15 @@ Agents keep every session as a flat history, one list per agent. Deck adds one i
 
 | | |
 | --- | --- |
-| **Map** | Nested domains with several parents · recency colours · arrange by depth · drag to assign |
-| **Chat** | Smooth streaming · work folded per reply · asks answered in place · `/` commands · `@` files · pictures · fork · put files back |
-| **Terminal** | Tabs and tiles · drag to split · reopened on start · agents' colours follow light and dark |
+| **Map** | Nested domains with several parents · recency colours · arrange by depth · drag to assign · a menu per session |
+| **Chat** | Smooth streaming · work folded per reply, with its screenshots · task list · live activity · asks answered in place · `/` commands · `@` files · pictures · fork from any turn · put files back · plan limits |
+| **Terminal** | Tabs and tiles · drag to split · reopened on start · agents' colours follow light and dark · your prompt's colours kept |
 | **Side panel** | Changes against any base or worktree, with line notes for the agent · Files with Markdown preview and editing · Web for served pages |
 | **Hosts** | Your `ssh` config · one shared connection · Keychain passwords · Claude Code chats and the monitor on a host |
 | **Search** | Titles and everything said, across agents |
 | **Monitor** | Processors, memory, graphics, disks and network · busiest processes · per pane |
 | **Usage** | Plan limits · tokens by day, model and session · a year of activity |
-| **Look** | Light, dark and Galaxy · any installed font · chat text size · zoom · rebindable keys |
+| **Look** | Light, dark and Galaxy · any installed font · chat text size and width · zoom · rebindable keys |
 | **CLI** | List, search, open, rename and assign sessions · tokens · the machine |
 
 <table>

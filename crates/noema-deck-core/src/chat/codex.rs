@@ -683,7 +683,8 @@ pub(super) fn picture(line: &str, row: &str, nth: usize) -> Option<Picture> {
 }
 
 /// The turn before the one in which the person said the row `row`, which a
-/// fork keeps up to, and none for the first; and the model and effort the
+/// fork keeps up to, and none for the first, or with no row the last turn of
+/// all, for a fork of the whole thread; and the model and effort the
 /// thread last ran with, which a fork does not take by itself.
 pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) -> Result<Point> {
     #[derive(Deserialize)]
@@ -718,13 +719,23 @@ pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) ->
             (_, Some("task_started")) if event.turn_id != now => {
                 before = std::mem::replace(&mut now, event.turn_id);
             }
-            (_, Some("item_completed")) if event.item.and_then(|item| item.id) == Some(row) => {
+            (_, Some("item_completed"))
+                if !row.is_empty() && event.item.and_then(|item| item.id) == Some(row) =>
+            {
                 return Ok(Point { last: before.map(str::to_owned), ran });
             }
             _ => {}
         }
     }
-    bail!("The record no longer holds that message")
+    // No row is the whole thread, through its last turn.
+    if row.is_empty() && now.is_some() {
+        return Ok(Point { last: now.map(str::to_owned), ran });
+    }
+    bail!(if row.is_empty() {
+        "The session has nothing to fork yet"
+    } else {
+        "The record no longer holds that message"
+    })
 }
 
 /// The thread a rollout was forked from, and how far into that thread's
@@ -1808,6 +1819,9 @@ mod tests {
         let point = |row: &str| fork_point(rollout.iter().map(String::as_str), row);
         assert_eq!((point("m2")?.last, point("m1")?.last), (Some("t1".into()), None));
         assert!(point("m9").is_err());
+        // No row forks the whole thread, through its last turn.
+        assert_eq!(point("")?.last, Some("t2".into()));
+        assert!(fork_point(std::iter::empty(), "").is_err());
 
         let point = Point { last: Some("t1".into()), ran: vec![("effort".into(), "low".into())] };
         let mut fork = Live::fork("p1", point, Path::new("/work"));

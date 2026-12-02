@@ -460,7 +460,14 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     pointer(beta.tab, "pointerdown", centre(beta.tab));
     pointer(document.body, "pointerup", centre(beta.tab));
     expect(!beta.node.hidden && alpha.node.hidden && beta.tab.classList.contains("front"), "a press on Beta's tab did not bring it forward");
-    expect(beta.tab.title.includes(beta.folder!), "Beta's tab did not name its folder under the pointer");
+    // No card hangs on a tab; its right click opens a menu of what it does, its words in line with its rules.
+    expect(!beta.tab.title, `Beta's tab had a card: ${JSON.stringify(beta.tab.title)}`);
+    beta.tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+    const offered = all(".side-menu .label").map((label) => label.textContent).join();
+    expect(!document.querySelector(".side-menu .heading") && offered.startsWith("Show,") && offered.includes("Fork,Rename…") && offered.includes("Copy resume command") && offered.endsWith("Stop and close"), `Beta's menu offered ${offered}`);
+    const [word, rule] = [one(".side-menu .label").getBoundingClientRect().left, one(".side-menu hr").getBoundingClientRect().left];
+    expect(Math.abs(word - rule) <= 6, `the menu's words started ${Math.round(word - rule)} px from its rules`);
+    closeMenu();
     const first = alpha.tab.getBoundingClientRect();
     await carryTo(beta.tab, [first.left + 6, first.top + first.height / 2]);
     const order = () => all(".tab .title").map((node) => node.textContent).join();
@@ -469,7 +476,6 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     // What a session does out of sight shows on its tab.
     await send("pane", { command: "write", args: { pane: alpha.id, data: "ping\r" } });
     await until("Alpha's tab to be marked ready", () => alpha.tab.querySelector(".dot.ready"));
-    expect(alpha.tab.title.startsWith("Alpha\n"), `Alpha's tab said ${JSON.stringify(alpha.tab.title)}`);
     // With room, every tab shows its whole name.
     const cut = () => all(".strip .tab .title").filter((node) => node.scrollWidth > node.clientWidth).map((node) => node.textContent);
     const widths = () => all(".strip .tab").map((node) => Math.round(node.getBoundingClientRect().width)).join();
@@ -1469,7 +1475,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     row().click();
     await until("the shell there", () => newest()?.host === "lab" && screenText(newest()).includes("reached lab"));
     const pane = newest();
-    await until("its tab to name the host", () => pane.title.textContent === "lab" && pane.tab.title.includes("Shell on lab · ~"));
+    await until("its tab to name the host", () => pane.title.textContent === "lab" && pane.host === "lab");
     await until("no files of this machine for it", () => all(".side-tool").every((side) => side.hidden));
     // It is kept with its host, so the next run reaches the host again.
     await until("the pane kept with its host", async () => (await snapshot()).panes.open.some((item) => item.kind === "shell" && item.host === "lab"));
@@ -1984,6 +1990,14 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(fork.title.textContent!.endsWith("(fork)") && forked.value === "Change the second line of the note.", `the fork opened as "${fork.title.textContent}" with "${forked.value}"`);
     one(".close", fork.tab).click();
     await until("Alpha again", () => panes.length === 1 && !chat.closest<HTMLElement>(".pane")!.hidden);
+    // An answer forks too, holding the conversation through it, with nothing typed.
+    one('.turn [aria-label="Fork from here"]', chat).click();
+    const whole = await until("the fork of the whole", () => (panes.length === 2 && newest().runs === "chat" && newest().chat ? newest() : null)).catch((error) => {
+      throw new Error(`${error.message}: Deck said "${$("toast").textContent}"`);
+    });
+    expect(whole.title.textContent!.endsWith("(fork)") && !(one(".chat textarea", whole.node) as HTMLTextAreaElement).value, `the answer's fork opened as "${whole.title.textContent}"`);
+    one(".close", whole.tab).click();
+    await until("Alpha once more", () => panes.length === 1 && !chat.closest<HTMLElement>(".pane")!.hidden);
 
     // Told of a plan, the agent makes a task list, starts work in the background and offers a command, while it asks.
     type("Make a plan, then add a word");

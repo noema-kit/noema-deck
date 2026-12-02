@@ -13,7 +13,7 @@ import { checkHosts, closeConnect, drawHosts, listedHosts, openConnect, setupHos
 import { MapView } from "./map";
 import { actionFor, label as labelKeys, mac, setMoved } from "./keys";
 import { restyleMonitor, setupMonitor, showMonitor, watchHost } from "./monitor";
-import { menu, menuItem, menuRule, shortPath } from "./panel";
+import { copy, menu, menuItem, menuRule, shortPath } from "./panel";
 import { setupProfile, showProfile } from "./profile";
 import { closeSettings, openSettings, setupSettings } from "./settings";
 import { KNOWN, Status, waits } from "./status";
@@ -42,7 +42,6 @@ export interface Pane {
   tab: HTMLElement; // Its tab in its group's strip.
   title: HTMLElement;
   mood: HTMLElement; // The mark on its tab that shows how it is doing.
-  hint?: string; // What its tab says under the pointer.
   tools: HTMLElement; // Its own buttons, which its group's strip shows while it is in front.
   where?: string; // Where a shell is now, as it changes folder.
   again: HTMLElement;
@@ -227,6 +226,7 @@ const ICONS = {
   send: "M8 13V3.5M4 7.5l4-4 4 4",
   copy: "M6 6h7v7.5H6zM10 6V3.5H3V11h3",
   check: "M3.5 8.4l2.9 2.9 6.1-6.6",
+  fork: "M2.5 8h3.2c2.6 0 3.4-4.2 7.3-4.2M5.7 8c2.6 0 3.4 4.2 7.3 4.2M11.2 2l1.8 1.8-1.8 1.8M11.2 10.4l1.8 1.8-1.8 1.8",
   stop: "M4.8 4.8h6.4v6.4H4.8z",
 };
 
@@ -608,10 +608,6 @@ function render() {
   }
 }
 
-/** What runs in a pane or behind a row, and where: `Claude Code on lab · ~/work`. On a host, no folder is its home. */
-const sourceOf = (agent: Agent | undefined, host: string | undefined, folder: string | null | undefined) =>
-  `${AGENTS[agent!] ?? "Shell"}${host ? ` on ${host}` : ""} · ${folder || (host ? "~" : "No folder")}`;
-
 /** What a pane is called: its session's title, or the name given to its shell. */
 function paneName(pane: Pane): string {
   return sessionByKey(pane.key)?.title ?? pane.name ?? (pane.shell ? (pane.host ?? "Shell") : "New session");
@@ -712,7 +708,6 @@ function sessionNode(session: Listed, pane: Pane | undefined, depth: number, dom
   // In the tree, an empty place where a domain's arrow would be keeps it in line with its sibling domains.
   const slot = domain === undefined ? null : el("span", { className: "mark" });
   const row = node("leaf", depth, slot, kind, title, meta, tools);
-  row.title = [session.title, sourceOf(session.agent, pane?.host ?? session.host, session.folder), apply && "Double-click to rename"].filter(Boolean).join("\n");
   // A row of the open list always has its pane, and a row of the tree a session its agent lists.
   const listed = session as Session;
   if (domain === undefined) tools.append(button("close", icon("close"), "Stop and close", () => stopPane(pane!)));
@@ -724,8 +719,68 @@ function sessionNode(session: Listed, pane: Pane | undefined, depth: number, dom
   const open = () => (pane ? showPane(pane) : openSession(listed));
   clicks(row, open, () => rename(title, apply));
   carriable(row, () => (pane ? { pane, session: sessionByKey(pane.key) } : { session: listed }));
+  row.addEventListener("contextmenu", (event) => sessionMenu(event, session.id ? listed : sessionByKey(pane?.key), pane, title, domain));
   row.addEventListener("keydown", (event) => event.target === row && event.key === "Enter" && open());
   return row;
+}
+
+/** Whether Deck can fork a session: Claude Code's and Codex's, on this Mac. */
+const forkable = (session: Session) => (session.agent === "claude" || session.agent === "codex") && !session.host;
+
+/**
+ * Starts a new chat that holds a session up to the person's message `row`,
+ * with `text` typed in it, or the whole session when `row` is empty, running
+ * with `settings`. It joins the session's first domain, in its folder.
+ */
+function forkSession(session: Session, row = "", text = "", settings: Record<string, string> = {}) {
+  startSession(session.domains[0], session.folder ?? "~", `${session.title} (fork)`, session.agent, {}, { session: refOf(session), row, text, settings });
+}
+
+/** How a session's agent resumes it in a terminal of one's own, from its folder. */
+function resumeCommand(session: Session) {
+  const run = { claude: `claude --resume ${session.id}`, codex: `codex resume ${session.id}`, antigravity: `agy --conversation ${session.id}` }[session.agent as "claude" | "codex" | "antigravity"];
+  if (!run) return null;
+  const folder = session.folder && (/\s/.test(session.folder) ? `"${session.folder}"` : session.folder);
+  return folder ? `cd ${folder} && ${run}` : run;
+}
+
+/**
+ * What a right click on a session or a shell offers, in the list, the domain
+ * panel or on its tab: opening it, and how; forking and renaming it; copying
+ * what finds it again; its folder; and letting it go. `domain` is the domain
+ * of a row it may leave.
+ */
+function sessionMenu(event: MouseEvent, session: Session | undefined, pane: Pane | undefined, title: HTMLElement, domain?: DomainId) {
+  event.preventDefault();
+  const term = pane as TermPane | undefined;
+  const host = pane?.host ?? session?.host ?? undefined;
+  const folder = (term?.where ?? pane?.folder ?? session?.folder) || null;
+  const items: HTMLElement[] = [];
+  if (pane) items.push(menuItem("Show", () => showPane(pane)));
+  else if (session) items.push(menuItem("Open", () => openSession(session)));
+  if (session && readable(session.agent, session.host) && session.agent !== "acp") {
+    if (!pane) items.push(menuItem("Open as a chat", () => openSession(session, "tab", true)));
+    else if (term?.faces) items.push(menuItem(term.reads ? "Show the terminal" : "Show as a chat", () => (showPane(term), showChat(term, !term.reads))));
+  }
+  if (session && !pane) items.push(menuItem("Open to the side", () => openSession(session, "row")), menuItem("Open below", () => openSession(session, "column")));
+  if (session && forkable(session) && session.domains.length) items.push(menuItem("Fork", () => forkSession(session)));
+  const apply = renamer(pane, session);
+  if (apply) items.push(menuItem("Rename…", () => rename(title, apply)));
+  items.push(menuRule());
+  const command = session && !host ? resumeCommand(session) : null;
+  if (session) items.push(menuItem("Copy session ID", () => copy(session.id)));
+  if (command) items.push(menuItem("Copy resume command", () => copy(command)));
+  if (folder && !host) items.push(menuItem("Show folder in Finder", () => send("files", { command: "outside", args: { path: folder } }).catch((error) => toast(error.message))));
+  items.push(menuRule());
+  if (domain !== undefined && session) items.push(menuItem("Remove from this domain", () => run("unassign", { domain, session: refOf(session) })));
+  if (pane) {
+    const close = menuItem("Stop and close", () => stopPane(pane));
+    close.classList.add("danger");
+    items.push(close);
+  }
+  // A line parts two groups, never stands at an end or beside another.
+  const kept = items.filter((item, at) => item.tagName !== "HR" || (at > 0 && at < items.length - 1 && items[at + 1].tagName !== "HR"));
+  menu(event.currentTarget as HTMLElement, kept, { x: event.clientX, y: event.clientY });
 }
 
 /** How the domains nest, and each one's own sessions, most recent first. */
@@ -1090,10 +1145,8 @@ function tick() {
       dot.className = `dot ${mood}`;
       dot.parentElement!.title = waiting;
     }
-    // Its tab says the same, and what it is, under the pointer.
+    // Its tab says the same.
     pane.mood.className = `dot ${mood}`;
-    const hint = [paneName(pane), waiting, sourceOf(pane.agent, pane.host, pane.where ?? pane.folder), renamer(pane) && "Double-click to rename"].filter(Boolean).join("\n");
-    if (hint !== pane.hint) pane.tab.title = pane.hint = hint;
     if (mood === "active") live.push(...(sessionByKey(pane.key)?.domains ?? []));
   }
   // The terminal's button says that a session waits, else that one finished out of sight.
@@ -1123,13 +1176,14 @@ $("connect-host").addEventListener("click", () => openConnect());
 // The domain panel
 
 function sessionRow(session: Session, domain: DomainId) {
-  const title = el("div", { className: "title", textContent: session.title, title: `${session.title}\nDouble-click to rename` });
+  const title = el("div", { className: "title", textContent: session.title });
   const tools = el("div", { className: "tools" }, button("open", "Open", "Open in a terminal", () => openSession(session)));
   if (session.domains.includes(domain)) tools.append(removeButton(domain, session));
   const folder = el("div", { className: "folder", title: `${agentName(session)} · ${session.folder ?? "No folder"}` }, agentMark(session.agent), session.folder ?? "No folder");
   const when = el("div", { className: "when", textContent: ago(session.updated) });
   const row: Row = el("li", { className: "session" }, title, tools, folder, when, chips(session, domain));
   row.addEventListener("dblclick", (event) => !targetOf(event).closest("button, input") && rename(title, renamer(null, session)));
+  row.addEventListener("contextmenu", (event) => sessionMenu(event, session, panes.find((pane) => pane.key === keyOf(session)), title, session.domains.includes(domain) ? domain : undefined));
   carriable(row, () => ({ session, assignOnly: true }));
   row.mark = () => (when.textContent = ago(session.updated));
   return row;
@@ -1205,7 +1259,7 @@ $("domain-name").addEventListener("keydown", (event) => {
 
 $("close-panel").addEventListener("click", () => focus(null));
 $("start-here").addEventListener("click", () => openStarter($("start-here"), state.focus));
-$("add-existing").addEventListener("click", openPicker);
+$("add-existing").addEventListener("click", () => openPicker());
 
 $("add-subdomain").addEventListener("click", () => {
   const box = $("add-subdomain").getBoundingClientRect();
@@ -1296,6 +1350,12 @@ function closeStarter() {
   $("starter").hidden = true;
 }
 
+// A session the agents already keep joins the chosen domain from the history.
+$("starter-existing").addEventListener("click", () => {
+  closeStarter();
+  openPicker(Number($("starter-domain").value));
+});
+
 $("starter").addEventListener("submit", (event) => {
   event.preventDefault();
   const folder = $("starter-folder").value.trim();
@@ -1314,7 +1374,11 @@ $("show-profile").addEventListener("click", () => openSettings("profile"));
 
 // Adding sessions from the agent's history to the focused domain
 
-function openPicker() {
+let pickTo: DomainId | null = null; // The domain the history picker adds sessions to.
+
+/** Lists the agents' sessions to add to `domain`, the focused one unless named. */
+function openPicker(domain = state.focus) {
+  pickTo = domain;
   state.picked.clear();
   $("picker-search").value = "";
   state.pickAgent = null;
@@ -1332,7 +1396,7 @@ function closePicker() {
 }
 
 function renderPicker() {
-  const domain = domainById(state.focus);
+  const domain = pickTo === null ? undefined : domainById(pickTo);
   if (!domain) return closePicker();
   $("picker-title").textContent = `Add sessions to ${domain.name}`;
   const rows = state.snapshot.sessions
@@ -1385,7 +1449,7 @@ $("picker").addEventListener("pointerdown", (event) => event.target === $("picke
 $("picker").addEventListener("submit", async (event) => {
   event.preventDefault();
   const sessions = [...state.picked].map((key) => sessionByKey(key)).filter((session) => session !== undefined).map(refOf);
-  if (await run("assign", { domain: state.focus, sessions })) closePicker();
+  if (await run("assign", { domain: pickTo, sessions })) closePicker();
 });
 
 // Naming a new domain
@@ -2095,7 +2159,7 @@ async function showChat(pane: TermPane, on: boolean) {
             ? undefined
             : (row, text, settings) => {
                 const listed = sessionByKey(pane.key);
-                if (listed) startSession(listed.domains[0], listed.folder ?? pane.folder ?? "~", `${listed.title} (fork)`, listed.agent, {}, { session: refOf(listed), row, text, settings });
+                if (listed) forkSession(listed, row, text, settings);
               },
         // Claude Code keeps the files it edits as they were before each message.
         restore: pane.agent === "claude" ? (row) => restoreFiles(pane, row) : undefined,
@@ -2487,6 +2551,7 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
   pane.tab.addEventListener("click", (event) => onTab(event) && pane.face.focus());
   pane.tab.addEventListener("auxclick", (event) => event.button === 1 && stopPane(pane));
   pane.tab.addEventListener("dblclick", (event) => onTab(event) && rename(title, renamer(pane)));
+  pane.tab.addEventListener("contextmenu", (event) => sessionMenu(event, sessionByKey(pane.key), pane, title));
   carriable(pane.tab, () => ({ pane, session: sessionByKey(pane.key) }));
   pane.node = el("div", { className: "pane" }, body);
   $("shell").append(pane.node);

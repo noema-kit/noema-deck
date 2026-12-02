@@ -430,7 +430,8 @@ fn step(tool: &str, input: &Value) -> Step {
 }
 
 /// The ID of the agent's last message before the person said the row `row`,
-/// which Claude Code resumes a fork up to, and none before the first. The
+/// which Claude Code resumes a fork up to, and none before the first; with
+/// no row, its last message of all, for a fork of the whole session. The
 /// fork goes on with the session's own model.
 pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) -> Result<Point> {
     #[derive(Deserialize)]
@@ -443,14 +444,22 @@ pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) ->
     }
     let mut last = None;
     for head in lines.filter_map(|line| serde_json::from_str::<Head>(line).ok()) {
-        if head.uuid == Some(row) {
+        if !row.is_empty() && head.uuid == Some(row) {
             return Ok(Point { last, ran: Vec::new() });
         }
         if head.kind == Some("assistant") && !head.aside {
             last = head.uuid.map(str::to_owned);
         }
     }
-    bail!("The record no longer holds that message")
+    // No row is the whole session, through the agent's last message.
+    if row.is_empty() && last.is_some() {
+        return Ok(Point { last, ran: Vec::new() });
+    }
+    bail!(if row.is_empty() {
+        "The session has nothing to fork yet"
+    } else {
+        "The record no longer holds that message"
+    })
 }
 
 /// What a tool answered: a string, or the text of its blocks.
@@ -1500,6 +1509,9 @@ mod tests {
         assert_eq!(fork_point(lines.into_iter(), "u2")?.last, Some("a1".into()));
         assert_eq!(fork_point(lines.into_iter(), "u1")?, Point::default());
         assert!(fork_point(lines.into_iter(), "u9").is_err());
+        // No row forks the whole session, through the agent's last message.
+        assert_eq!(fork_point(lines.into_iter(), "")?.last, Some("a1".into()));
+        assert!(fork_point(lines[..1].iter().copied(), "").is_err());
         let args = crate::agent::claude::fork_args("p1", Some("a1"));
         assert_eq!(args, ["--resume", "p1", "--fork-session", "--resume-session-at", "a1"]);
         assert!(crate::agent::claude::fork_args("p1", None).is_empty());

@@ -77,14 +77,14 @@ printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edi
 # answered.
 cat >> "$sessions/00000001-0000-4000-8000-000000000000.jsonl" <<EOF
 {"type":"user","uuid":"c1","timestamp":"2026-11-27T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Change the second line of the note."},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}}]}}
-{"type":"assistant","timestamp":"2026-11-27T10:00:01Z","thinkingDurationMs":2000,"message":{"id":"msg_c","content":[{"type":"thinking","thinking":"The note has three lines."}]}}
-{"type":"assistant","timestamp":"2026-11-27T10:00:03Z","message":{"id":"msg_c","content":[{"type":"tool_use","id":"toolu_read","name":"Read","input":{"file_path":"$repo/notes.md"}}]}}
+{"type":"assistant","uuid":"c2","timestamp":"2026-11-27T10:00:01Z","thinkingDurationMs":2000,"message":{"id":"msg_c","content":[{"type":"thinking","thinking":"The note has three lines."}]}}
+{"type":"assistant","uuid":"c3","timestamp":"2026-11-27T10:00:03Z","message":{"id":"msg_c","content":[{"type":"tool_use","id":"toolu_read","name":"Read","input":{"file_path":"$repo/notes.md"}}]}}
 {"type":"user","uuid":"c4","timestamp":"2026-11-27T10:00:04Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_read","content":"1\\tOne\\n2\\tTwo\\n3\\tThree"}]}}
-{"type":"assistant","timestamp":"2026-11-27T10:00:05Z","message":{"id":"msg_d","content":[{"type":"tool_use","id":"toolu_edit","name":"Edit","input":{"file_path":"$repo/notes.md","old_string":"Two","new_string":"Two, changed"}}]}}
+{"type":"assistant","uuid":"c5","timestamp":"2026-11-27T10:00:05Z","message":{"id":"msg_d","content":[{"type":"tool_use","id":"toolu_edit","name":"Edit","input":{"file_path":"$repo/notes.md","old_string":"Two","new_string":"Two, changed"}}]}}
 {"type":"user","uuid":"c6","timestamp":"2026-11-27T10:00:06Z","toolUseResult":{"structuredPatch":[{"oldStart":2,"oldLines":1,"newStart":2,"newLines":1,"lines":["-Two","+Two, changed"]}]},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_edit","content":"Updated."}]}}
-{"type":"assistant","timestamp":"2026-11-27T10:00:07Z","message":{"id":"msg_e","content":[{"type":"tool_use","id":"toolu_run","name":"Bash","input":{"command":"cat notes.md","description":"Show the note"}}]}}
+{"type":"assistant","uuid":"c7","timestamp":"2026-11-27T10:00:07Z","message":{"id":"msg_e","content":[{"type":"tool_use","id":"toolu_run","name":"Bash","input":{"command":"cat notes.md","description":"Show the note"}}]}}
 {"type":"user","uuid":"c8","timestamp":"2026-11-27T10:00:09Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_run","content":"One\\nTwo, changed\\nThree"}]}}
-{"type":"assistant","timestamp":"2026-11-27T10:00:10Z","message":{"id":"msg_f","content":[{"type":"text","text":"The second line now says **Two, changed**."}]}}
+{"type":"assistant","uuid":"c9","timestamp":"2026-11-27T10:00:10Z","message":{"id":"msg_f","content":[{"type":"text","text":"The second line now says **Two, changed**."}]}}
 EOF
 
 # What was said in Beta, which a search reads.

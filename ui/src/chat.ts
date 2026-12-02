@@ -265,7 +265,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   let began = Date.now(); // When the turn it takes began.
   // The time a turn has taken counts up while it shows, without drawing the chat again.
   setInterval(() => {
-    const since = node.offsetParent && node.querySelector(".activity .since");
+    const since = working && node.offsetParent && node.querySelector(".activity .since");
     if (since) since.textContent = lasted(Date.now() - began);
   }, 1000);
   let said = ""; // What an agent that could not go on said of it.
@@ -604,6 +604,13 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       line.append(link);
     }
     if (reply?.row === "said") line.append(copier("copy", "Copy the answer", reply.text));
+    // A fork holds the conversation through this answer: up to what the person
+    // said next, as the record holds it when asked, or else the whole of it.
+    const forkHere = () => {
+      const next = order.slice(order.indexOf(turn.at(-1)!.id) + 1).map((id) => items.get(id)!).find((item) => item.row === "said" && item.by === "you");
+      lent.fork?.(next && !faint.has(next.id) && !next.id.startsWith("typed:") ? next.id : "", "", composer.values());
+    };
+    if (reply && lent.fork) line.append(button("copy", lent.icon("fork"), "Fork from here", forkHere));
     return line;
   }
 
@@ -656,7 +663,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       "div",
       { className: "acts" },
       copier("", "Copy", text),
-      taken && lent.fork ? button("", lent.icon("diff"), "Fork from here", () => lent.fork?.(id, text, composer.values())) : null,
+      taken && lent.fork ? button("", lent.icon("fork"), "Fork from here", () => lent.fork?.(id, text, composer.values())) : null,
       taken && lent.restore ? button("", lent.icon("again"), "Put back files changed since", () => ((restoring = id), drawFoot())) : null,
     );
     // A command of the agent's own shows as one, before what it was given.
