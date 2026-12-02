@@ -117,9 +117,13 @@ pub fn agent_record(record: &Path, id: &str) -> Result<PathBuf> {
     Ok(record.with_extension("").join("subagents").join(format!("agent-{id}.jsonl")))
 }
 
+/// The mode a session Deck opens runs in: Auto, which asks only for what
+/// looks risky. The person changes it in the chat, or with ⇧⇥ in a terminal.
+const MODE: [&str; 2] = ["--permission-mode", "auto"];
+
 /// What Claude Code is given to reopen the session `id`.
 pub(crate) fn resume_args(id: &str) -> Vec<String> {
-    vec!["--resume".into(), id.into()]
+    ["--resume", id].into_iter().chain(MODE).map(String::from).collect()
 }
 
 /// What Claude Code is given before a session's own arguments to run it
@@ -168,14 +172,14 @@ pub fn chat_on_host(args: Vec<String>) -> Vec<String> {
 #[must_use]
 pub fn fork_args(parent: &str, last: Option<&str>) -> Vec<String> {
     let Some(last) = last else { return Vec::new() };
-    let resume = resume_args(parent).into_iter();
-    resume.chain(["--fork-session".into(), "--resume-session-at".into(), last.into()]).collect()
+    ["--resume", parent, "--fork-session", "--resume-session-at", last].map(String::from).to_vec()
 }
 
 /// What Claude Code is given to start a session under `id`, and under `name`
 /// when one is given.
 pub(crate) fn start_args(id: &str, name: Option<&str>) -> Vec<String> {
-    let mut args = vec!["--session-id".into(), id.into()];
+    let mut args: Vec<String> =
+        ["--session-id", id].into_iter().chain(MODE).map(String::from).collect();
     if let Some(name) = name.and_then(clean_title) {
         args.extend(["--name".into(), name]);
     }
@@ -526,12 +530,16 @@ mod tests {
 
         let launch = start(FIRST, folder.path(), None)?;
 
-        assert_eq!(launch.args, ["--session-id", FIRST]);
+        // A session Deck opens runs in Auto mode.
+        assert_eq!(launch.args, ["--session-id", FIRST, "--permission-mode", "auto"]);
         assert_eq!(launch.folder, folder.path());
         assert!(start(FIRST, &folder.path().join("gone"), None).is_err());
         let named = start(FIRST, folder.path(), Some(" Fix  the build "))?;
-        assert_eq!(named.args, ["--session-id", FIRST, "--name", "Fix the build"]);
-        assert_eq!(start(FIRST, folder.path(), Some("  "))?.args.len(), 2);
+        assert_eq!(
+            named.args,
+            ["--session-id", FIRST, "--permission-mode", "auto", "--name", "Fix the build"]
+        );
+        assert_eq!(start(FIRST, folder.path(), Some("  "))?.args.len(), 4);
         Ok(())
     }
 
@@ -569,7 +577,7 @@ mod tests {
         let launch = open(&session)?;
 
         assert_eq!(launch.program, "claude");
-        assert_eq!(launch.args, ["--resume", FIRST]);
+        assert_eq!(launch.args, ["--resume", FIRST, "--permission-mode", "auto"]);
         assert_eq!(launch.folder, folder.path());
 
         session.folder = Some(folder.path().join("gone"));

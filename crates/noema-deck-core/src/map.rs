@@ -685,7 +685,7 @@ mod tests {
         map.record_start(top, plan, PANE, None)?;
         let snapshot = snapshot(&map)?;
 
-        assert_eq!(args, ["--session-id", key.id.as_str()]);
+        assert_eq!(args, ["--session-id", key.id.as_str(), "--permission-mode", "auto"]);
         let started = &snapshot["sessions"][0];
         assert_eq!((&started["id"], &started["title"]), (&json!(key.id), &json!("New session")));
         assert_eq!(started["domains"], json!([1]));

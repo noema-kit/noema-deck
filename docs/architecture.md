@@ -268,8 +268,8 @@ Read on macOS 26 on Apple silicon. Linux's `ps` reports processor time only to t
 | Rename | Append a `custom-title` record, as `/rename` does, and keep the file's modification time |
 | Folder | `cwd` of the first record that has one |
 | Last activity | File modification time |
-| Open | `claude --resume <id>` in the session's folder |
-| Start | `claude --session-id <uuid>` with an ID Deck chooses, and `--name` when named |
+| Open | `claude --resume <id> --permission-mode auto` in the session's folder |
+| Start | `claude --session-id <uuid> --permission-mode auto` with an ID Deck chooses, and `--name` when named |
 | Theme | In a pane, `--settings` swaps Claude Code's theme for its light or dark counterpart to match the pane, for that run only |
 
 Read from Claude Code 2.1.330 on macOS. The transcript format is undocumented, so Deck reads only these fields, and reads a transcript again only when its time or length has changed.
