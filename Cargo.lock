@@ -2308,7 +2308,7 @@ dependencies = [
 
 [[package]]
 name = "noema-deck"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2322,7 +2322,7 @@ dependencies = [
 
 [[package]]
 name = "noema-deck-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2334,7 +2334,7 @@ dependencies = [
 
 [[package]]
 name = "noema-deck-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "chrono",
