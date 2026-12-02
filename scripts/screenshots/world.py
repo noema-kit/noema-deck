@@ -204,6 +204,65 @@ for days, message in [(30, "Start a toy kernel"), (24, "Map the kernel image"), 
     git("add", "-A")
     git("commit", "-q", "-m", message, when=now - days * 86400)
 
+# One turn of the kernel session, for the chat: a question, the agent's work
+# (a thought, a read, a search and an edit) and its answer. The edit stands
+# uncommitted in the project, so Changes shows it beside the chat.
+CHECK = "\tif ((flags & FAULT_WRITE) && !(area->flags & AREA_WRITE))\n\t\treturn FAULT_SIGSEGV;"
+NOTE = "\t/* A write to an area that forbids it never reaches the page tables. */\n"
+# Paths as the system resolves them (`/private/var/…`), as Claude Code writes them.
+fault = (kernel / "mm" / "fault.c").resolve()
+before = fault.read_text()
+fault.write_text(before.replace(CHECK, NOTE + CHECK))
+_, ident = ids["Trace a page fault through the kernel"]
+record = projects / f"{ident}.jsonl"
+start = now - 0.05 * 86400 - 140
+turn = []
+def said(kind, content, seconds, **message):
+    turn.append({"type": kind, "uuid": f"c0ffee00-0000-4000-8000-{len(turn) + 1:012d}", "parentUuid": turn[-1]["uuid"] if turn else None,
+                 "sessionId": ident, "timestamp": iso(start + seconds), "cwd": str(kernel.resolve()), "isSidechain": False,
+                 "message": {"role": "assistant" if kind == "assistant" else "user", "content": content, **message}})
+def tool(number, name, given, seconds):
+    said("assistant", [{"type": "tool_use", "id": f"toolu_0{number}", "name": name, "input": given}], seconds, id=f"msg_chat_{number}", model="claude-opus-5-5")
+def answered(number, text, seconds, result=None):
+    said("user", [{"type": "tool_result", "tool_use_id": f"toolu_0{number}", "content": text}], seconds)
+    if result:
+        turn[-1]["toolUseResult"] = result
+numbered = "".join(f"{at:>6}\t{line}\n" for at, line in enumerate(before.splitlines(), 1))
+said("user", "Walk me through a write fault on a read-only area in mm/fault.c, and make the rule plain at the check.", 0)
+said("assistant", [{"type": "thinking", "thinking": "The write check comes before the page table walk.", "signature": ""}], 6, id="msg_chat_0", model="claude-opus-5-5")
+tool(1, "Read", {"file_path": str(fault)}, 7)
+answered(1, numbered, 8)
+tool(2, "Bash", {"command": "grep -n FAULT_ mm/*.c mm/*.h", "description": "Find where each fault result is returned"}, 10)
+answered(2, "mm/fault.c:9:\t\treturn FAULT_SIGSEGV;\nmm/fault.c:11:\t\treturn FAULT_SIGSEGV;\nmm/fault.c:15:\t\treturn FAULT_OOM;\nmm/fault.c:17:\t\treturn flags & FAULT_WRITE ? copy_on_write(area, pte, address) : FAULT_NONE;", 11)
+tool(3, "Edit", {"file_path": str(fault), "old_string": CHECK, "new_string": NOTE + CHECK, "replace_all": False}, 15)
+# The hunk Claude Code keeps with an edit: the line before, the line added, and the check.
+at = before[: before.index(CHECK)].count("\n") + 1
+above = before.splitlines()[at - 2]
+patch = {"oldStart": at - 1, "oldLines": 3, "newStart": at - 1, "newLines": 4,
+         "lines": [" " + above, "+" + NOTE.rstrip("\n"), *(" " + line for line in CHECK.split("\n"))]}
+answered(3, f"The file {fault} has been updated successfully.", 16, {"filePath": str(fault), "oldString": CHECK, "newString": NOTE + CHECK,
+         "structuredPatch": [patch], "userModified": False, "replaceAll": False})
+said("assistant", [{"type": "text", "text": """## A write fault on a read-only area
+
+`handle_fault()` settles it before it touches the page tables:
+
+1. **Find the area.** `find_area()` returns the area that holds `address`; with none, the fault is `FAULT_SIGSEGV`.
+2. **Check the access.** A write (`FAULT_WRITE`) to an area without `AREA_WRITE` stops here, so no PTE is walked or allocated.
+3. **Fill the entry.** Only then does `walk_to_pte()` run, and a write to a present entry goes to `copy_on_write()`.
+
+I named the rule where it is enforced:
+
+```c
+/* A write to an area that forbids it never reaches the page tables. */
+if ((flags & FAULT_WRITE) && !(area->flags & AREA_WRITE))
+	return FAULT_SIGSEGV;
+```
+
+Shall I add a test that maps a read-only area and writes to it?"""}], 24, id="msg_chat_4", model="claude-opus-5-5", stop_reason="end_turn")
+with record.open("a") as kept:
+    kept.write("".join(compact(line) + "\n" for line in turn))
+os.utime(record, (now - 0.05 * 86400, now - 0.05 * 86400))
+
 # The store: domains, links and assignments, and a profile.
 env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "CLAUDE_CONFIG_DIR": str(claude_dir), "CODEX_HOME": str(codex_dir),
        "NOEMA_DECK_ANTIGRAVITY_HOME": str(agy_dir)}

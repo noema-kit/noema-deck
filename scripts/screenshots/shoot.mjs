@@ -35,6 +35,14 @@ async function shot(name) {
   console.log("took", name);
 }
 
+// What the composer shows Claude Code ran with, as the agent told it last.
+const choices = (pairs) => pairs.map(([value, label]) => ({ value, label, detail: "" }));
+const SETTINGS = [
+  { name: "model", label: "Model", now: "opus", choices: choices([["opus", "Opus 5.5"], ["sonnet", "Sonnet 5.5"]]) },
+  { name: "effort", label: "Effort", now: "high", choices: choices([["medium", "Medium"], ["high", "High"]]) },
+  { name: "mode", label: "Mode", now: "default", choices: choices([["default", "Ask before edits"], ["acceptEdits", "Edit automatically"]]) },
+];
+
 // In front, as a page out of sight gets no frames and slow timers.
 await call("Page.bringToFront");
 await call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false });
@@ -104,6 +112,27 @@ for (const mode of ["light", "dark"]) {
   `);
   await shot(`terminal-${mode}`);
   await run(`for (const pane of [...deck.app.panes]) pane.tab.querySelector(".close").click(); await deck.wait(400);`);
+
+  // A session as a chat, beside the changes its agent made. The stand-in
+  // agent tells nothing, so the composer names what Claude Code last started with.
+  await run(`
+    localStorage.setItem("noema-deck-settings-Claude Code", JSON.stringify(${JSON.stringify(SETTINGS)}));
+    await deck.unfold("System", "Operating system", "Kernel");
+    const row = [...document.querySelectorAll("#tree .node")].find((node) => node.querySelector(".title")?.textContent === "Trace a page fault through the kernel");
+    row.querySelector('[aria-label="Read as a chat"]').click();
+    for (let tries = 0; tries < 60 && !document.querySelector(".pane:not([hidden]) .chat .reply"); tries++) await deck.wait(100);
+    deck.$("toggle-list").click(); await deck.wait(400);
+    document.querySelector('.window-tools [aria-label="Changes"]').click();
+    for (let tries = 0; tries < 60 && !document.querySelector("#changes-list .change-head"); tries++) await deck.wait(100);
+    await deck.wait(800);
+  `);
+  await shot(`chat-${mode}`);
+  await run(`
+    deck.$("changes-close").click();
+    deck.$("toggle-list").click();
+    for (const pane of [...deck.app.panes]) pane.tab.querySelector(".close").click();
+    await deck.wait(400);
+  `);
 }
 
 // Galaxy.

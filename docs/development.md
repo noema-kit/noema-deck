@@ -40,13 +40,23 @@ scripts/selftest.sh
 
 `scripts/selftest.sh` builds the interface first, and that build fails on a type error. `npm run check` in `ui/` checks the types alone.
 
-The self-test drives the map, the session list, terminal tabs and groups, the side panel, the monitor, a new session, an import, hosts, Settings with its Profile, Usage and Hosts pages, and shortcuts from inside the page. It uses a fixture store, fixture sessions with a reply's tokens each, a small Git repository, an `ssh` config that names one host, and stand-ins for Claude Code, Codex, Antigravity, `ssh`, which runs what it is given on this machine and wants a password of one host, the Keychain, and the program that opens links, so it changes nothing of yours, and reads only what this machine is doing, for the monitor. It shortens Deck's waits on panes (`timing` in `ui/src/app.ts`), and each step that tests one waits it out, so a run takes about half a minute. The steps build on one another, so they run as a whole.
+The self-test drives the map, the session list, terminal tabs and groups, the side panel, the monitor, a new session, an import, hosts, Settings with its Profile, Agents, Usage and Hosts pages, chats of every agent, one on a host, the Web section, and shortcuts from inside the page. It uses a fixture store, fixture sessions with a reply's tokens each, a small Git repository, an `ssh` config that names one host, and stand-ins for Claude Code, Codex, Antigravity, `ssh`, which runs what it is given on this machine, gives each host a Claude Code folder of its own and wants a password of one host, the Keychain, and the program that opens links, so it changes nothing of yours, and reads only what this machine is doing, for the monitor. It shortens Deck's waits on panes (`timing` in `ui/src/app.ts`), and each step that tests one waits it out, so a run takes about half a minute. The steps build on one another, so they run as a whole.
+
+`scripts/stand-ins/chat/` keeps one short real turn of each agent in its structured mode, with the same turn's record beside it: Claude Code 2.1.333 (`claude -p` on `stream-json`), Codex 0.172.0 (`codex app-server`) and Antigravity 1.5.21 (`agy acp`). In each the agent reads a file, changes it and runs a command, asking leave on the way; Claude Code asks a question first. The core's chat tests read them. Before they were kept, the folder became `/work/demo` and the home `/Users/me`, the lists of tools, commands and models were cut to a few, and what told of the account, the machine, its MCP servers and its hooks was taken out; of Codex's rollout only its events are kept. Record them again when an agent changes what it sends.
+
+The scripts beside them stand in for each agent in the self-test, playing the kept turn for each message under IDs of their own:
+
+- `claude` answers the greeting as the agent did, says what it runs with and changes it when asked, waits where the agent was given an answer, and ends the turn when told to stop. Told of a plan, it first makes a task list, starts background work and offers a shell block to run; it tells how full its context is, stops background work and puts files back. On a host it keeps the session's record there.
+- `codex` starts, resumes or forks a thread, lists two models and no skills, and tells how full the context is.
+- `agy` speaks ACP: it opens a session that `agy` lists and adds the kept transcript to the conversation's. Run as `agy named`, it stands for an agent named in Settings, whose sessions nothing lists and which replays a session it loads, or fails to load one it kept nothing of.
+
+The task list, background work, sub-agents, context use, file rewind and forks were seen on Claude Code 2.1.333 and Codex 0.172.0 and are tested from their shapes, not from kept turns.
 
 By default the local server gives the page to a headless Chrome, so no window opens and nothing takes your focus; `CHROME` names another Chromium browser. `scripts/selftest.sh window` runs it in the real desktop window instead, which also proves what only the window does: its commands, its version and zooming. Run that before a release, with the window in front and your hands off it: out of sight a page's timers run slow, so the run stops and says so. The last line of the report gives the time a run took.
 
 ## Screenshots
 
-`scripts/screenshots.sh` retakes the images in `docs/images`. It builds a made-up world, with domains, sessions of every agent, a year of tokens and a profile, and photographs it in a headless Chrome, so nothing of yours shows. It needs `python3` and `node`.
+`scripts/screenshots.sh` retakes the images in `docs/images`. It builds a made-up world, with domains, sessions of every agent, a year of tokens, a profile and one session's turn for the chat beside its changes, and photographs it in a headless Chrome, light and dark, so nothing of yours shows. It needs `python3` and `node`.
 
 ## Release
 

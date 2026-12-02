@@ -5,8 +5,8 @@
 <h1 align="center">Noema Deck</h1>
 
 <p align="center">
-  <b>A map for your Claude Code, Codex and Antigravity sessions.</b><br>
-  Sort them by domain, see what you work on, and run each one in tabs and tiles, here or on a host over SSH.
+  <b>One map for all your coding agents' sessions.</b><br>
+  Claude Code, Codex, Antigravity and any ACP agent: sorted by topic, run as chat or terminal, here or over SSH.
 </p>
 
 <p align="center">
@@ -24,25 +24,41 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/map-dark.jpg">
-  <img src="docs/images/map-light.jpg" alt="Deck with the domain tree on the left, the map of domains in the middle and the Kernel domain's sessions on the right">
+  <img src="docs/images/map-light.jpg" alt="The domain tree on the left, the map of domains in the middle and the Kernel domain's sessions on the right">
 </picture>
 
-## Why
+## Why Deck
 
-Claude Code, Codex and Antigravity keep every session, but as flat histories, one per agent. Deck adds one idea: **domains**. Put each session in the domains it belongs to, and the map shows what you work on, how the areas connect and where you were busy lately.
+Agents keep every session as a flat history, one list per agent. Deck adds one idea, **domains**, and runs every session in one window.
 
-## Highlights
+| | |
+| --- | --- |
+| **Topic map** | Sessions of every agent in nested domains. Size shows how many, colour how recent. |
+| **Agent-native** | Your agents' own CLIs and records, with your own sign-in. No copies, no wrappers. |
+| **Chat or terminal** | One session, two faces, one key (⇧⌘J). Read any past session as a chat at once. |
+| **Keeps working** | An agent finishes its turn after Deck quits. Tabs come back as you left them. |
+| **One window** | Changes, files, served pages, monitor and usage beside the agent. |
+| **Local** | One SQLite file. Passwords in the Keychain only. Nothing installed on hosts. |
 
-- **Domain map.** Domains nest and may have several parents. Size shows how many sessions a domain holds, colour how recently you worked there, and one click lays the map out by depth.
-- **Your real sessions.** Deck opens each session in its agent's own interface and stores only which domains it belongs to. No copies, and no chat window of its own.
-- **Search what was said.** Find a session by its title, or by anything you or the agent said in it, across all three agents.
-- **Tabs and tiles.** Run sessions and shells in tabs, side by side: drop a tab on a pane to join its tabs or on its edge to split it, and find them all where you left them next time. Each tab shows whether its agent works, waits for you or has finished, and an agent at work when Deck quits finishes the job.
-- **Hosts over SSH.** The machines your `ssh` config names, and any you add: a shell there in a click or a few keys, Claude Code sessions that run there and stay on the map, and the Monitor for that host. Deck uses your own `ssh`, keeps a password only in the macOS Keychain, and installs nothing on a host.
-- **Files and changes.** Beside the terminal, every change the active session's repository holds, against any base or worktree, and its files in tabs to read, edit or preview as Markdown. ⌘-click a path an agent prints to open it there, at its line; the Finder and `noema-deck open` open files in Deck too.
-- **Activity monitor.** Processors, memory, graphics, disks and network over the last two minutes, the busiest processes, and what each open pane's processes add up to, for this Mac or a host.
-- **Usage and profile.** Each agent's plan limits, tokens by day, model and session, and a year of activity, read from the agents' own records.
-- **Made to fit.** Light and dark, a Galaxy theme, any installed font, zoom, and shortcuts you can rebind.
-- **Scriptable.** The same program lists, searches, opens, renames and assigns sessions, counts tokens and reads the machine, from a shell.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.jpg">
+  <img src="docs/images/chat-light.jpg" alt="A Claude Code session as a chat: the question, the agent's work folded to one line, a reply with a list and code, and the composer; beside it, Changes shows the edit">
+</picture>
+
+## Features
+
+| | |
+| --- | --- |
+| **Map** | Nested domains with several parents · recency colours · arrange by depth · drag to assign |
+| **Chat** | Smooth streaming · work folded per reply · asks answered in place · `/` commands · `@` files · pictures · fork · put files back |
+| **Terminal** | Tabs and tiles · drag to split · reopened on start · agents' colours follow light and dark |
+| **Side panel** | Changes against any base or worktree, with line notes for the agent · Files with Markdown preview and editing · Web for served pages |
+| **Hosts** | Your `ssh` config · one shared connection · Keychain passwords · Claude Code chats and the monitor on a host |
+| **Search** | Titles and everything said, across agents |
+| **Monitor** | Processors, memory, graphics, disks and network · busiest processes · per pane |
+| **Usage** | Plan limits · tokens by day, model and session · a year of activity |
+| **Look** | Light, dark and Galaxy · any installed font · chat text size · zoom · rebindable keys |
+| **CLI** | List, search, open, rename and assign sessions · tokens · the machine |
 
 <table>
   <tr>
@@ -60,7 +76,7 @@ Claude Code, Codex and Antigravity keep every session, but as flat histories, on
     </td>
   </tr>
   <tr>
-    <td align="center"><b>Tiled terminal</b><br>Sessions and shells in rows and columns.</td>
+    <td align="center"><b>Tiles</b><br>Sessions and shells in rows and columns.</td>
     <td align="center"><b>Usage</b><br>Tokens by day, agent, model and session.</td>
   </tr>
   <tr>
@@ -75,35 +91,37 @@ Claude Code, Codex and Antigravity keep every session, but as flat histories, on
     </td>
   </tr>
   <tr>
-    <td align="center"><b>Profile</b><br>A year of activity, kept on this machine.</td>
+    <td align="center"><b>Profile</b><br>A year of activity, on this machine.</td>
     <td align="center"><b>Galaxy</b><br>Domains as stars. <a href="docs/themes.md">Make a theme.</a></td>
   </tr>
 </table>
 
 ## Install
 
-Download the disk image from [Releases](https://github.com/noema-kit/noema-deck/releases/latest) and move Deck to Applications. It is not notarised, so open it once, then choose **Open Anyway** in System Settings → Privacy & Security. Deck works with [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex) and the Antigravity CLI, `agy`; any one of them is enough.
+Download the disk image from [Releases](https://github.com/noema-kit/noema-deck/releases/latest) and move Deck to Applications. It is not notarised: open it once, then choose **Open Anyway** in System Settings › Privacy & Security.
 
-Or build it with Rust 1.95 and Node.js 22.17 or later:
+Needs one of [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex) or the Antigravity CLI (`agy`).
+
+Build with Rust 1.95 and Node.js 22.17 or later:
 
 ```sh
 cargo run -p noema-deck     # the desktop app
-scripts/ui.sh               # the interface, which the next line serves
-cargo run -- serve          # the same interface at http://127.0.0.1:4270
+scripts/ui.sh               # build the interface for serve
+cargo run -- serve          # the interface at http://127.0.0.1:4270
 cargo run -- --help         # the command-line tool
 ```
 
 ## Get started
 
-1. **Add a domain.** Double-click the map. Typing a folder path instead imports the folder's tree.
-2. **Add sessions.** Start a **New session** in a domain with any of the three agents, or bring in past ones with **Add existing**.
-3. **Work.** Click a session to open it in a tab, or press ⌘N for a new one and ⌘T for a shell. ⇧⌘] and ⇧⌘[ go through a pane's tabs, ⌘D splits the pane, ⌥⌘ and an arrow move between panes, ⇧⌘K connects to a host, ⌘-click opens a link or a file, ⇧⌘E and ⇧⌘G, or a pane's own buttons, show its files and changes, ⌘P goes to a file, ⌘F finds text, and ⌘1, ⌘2 and ⌘3 switch between map, terminal and monitor. ⌘/ lists every shortcut.
+1. **Add a domain.** Double-click the map. A folder path imports its tree.
+2. **Add sessions.** **New session** (⌘N) with any agent, or **Add existing**.
+3. **Work.** Click a session to open it. ⇧⌘J turns chat and terminal, ⌘D splits, ⌘/ lists every shortcut.
 
 ## How it works
 
-- **The agents own the sessions.** Deck reads their records and runs `claude --resume`, `codex resume` or `agy --conversation`. It keeps only domains, links and assignments, in one local SQLite file.
-- **The core owns the rules.** A Rust core answers every request with a snapshot of the whole map. The desktop window and a local web server pass requests through unchanged, and the interface only draws.
-- **Nothing extra to install.** The app holds its whole interface, which is HTML and TypeScript without a framework. Panes run your login shell, and Deck uses your installed fonts.
+- **Agents own the sessions.** Terminals run `claude --resume`, `codex resume` or `agy --conversation`; chats drive Claude Code's stream-json, `codex app-server` or ACP. Deck stores only domains, links and assignments.
+- **The core owns the rules.** A Rust core answers every request with a snapshot. The window and a local web server pass requests through; the interface only draws.
+- **Nothing extra.** HTML and TypeScript without a framework, your login shell, your installed fonts.
 
 ## Documentation
 
