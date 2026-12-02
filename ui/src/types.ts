@@ -2,7 +2,13 @@
 // type of the same name in `crates/noema-deck-core`, as JSON spells it;
 // `Domain` and `Session` are the core's `DomainView` and `SessionView`.
 
-export type Agent = "claude" | "codex" | "antigravity";
+export type Agent = "claude" | "codex" | "antigravity" | "acp";
+
+/** An agent named in Settings, run by a command that speaks ACP. */
+export interface Named {
+  name: string;
+  command: string;
+}
 export type DomainId = number;
 export type PaneId = number;
 
@@ -29,6 +35,8 @@ export interface Session extends SessionKey {
   updated: number;
   /** The host it runs on, over SSH, where its folder then is. Left out on this machine. */
   host?: string;
+  /** The agent named in Settings that runs it, for one that speaks ACP. */
+  acp?: string;
   domains: DomainId[];
 }
 
@@ -38,7 +46,7 @@ export interface MissingSession extends SessionKey {
 }
 
 /** A pane kept for the next run: a session, or a shell in a folder, with its keeper, which may still run it. */
-export type OpenPane = ({ kind: "session"; session: SessionKey } | { kind: "shell"; folder: string; name: string | null; host?: string | null }) & { keeper?: string | null };
+export type OpenPane = ({ kind: "session"; session: SessionKey; chat?: boolean; driven?: boolean; draft?: string } | { kind: "shell"; folder: string; name: string | null; host?: string | null }) & { keeper?: string | null };
 export type Direction = "row" | "column";
 /**
  * How kept panes tile: a group of tabs, each a pane by its place in `open`,
@@ -88,6 +96,8 @@ export interface Snapshot {
   shortcuts: Shortcuts;
   profile: Profile;
   hosts: Host[];
+  /** The agents named in Settings. */
+  agents: Named[];
 }
 
 /** A machine reached over SSH: one the person's `ssh` config names, or one added in Deck. */
@@ -124,13 +134,16 @@ export interface HostsReply {
 
 /** The answer to a "pane" request, holding what its command gives. */
 export interface PaneReply {
+  events?: ChatEvent[]; // What a chat pane's agent told, where a terminal's gives `data`.
   pane?: PaneId;
   keeper?: string; // The name the pane's keeper is found again by.
   session?: SessionKey;
   data?: string;
   exited?: boolean;
   paths?: (string | null)[];
+  ports?: number[]; // The ports a pane serves, lowest first.
   folder?: string;
+  prompt?: boolean; // Whether a shell waits at its prompt in the folder asked about.
   note?: string; // Something to tell the person about the pane that opened.
 }
 
@@ -291,6 +304,99 @@ export interface FilesReply {
   names?: string[];
   matches?: Match[];
   more?: number;
+}
+
+/** A stretch of an edit: where it starts before and after, and its lines, each led by a space, `-` or `+`. */
+export interface Hunk {
+  old: number;
+  new: number;
+  lines: string[];
+}
+
+/** A tool the agent called, and what came of it. */
+export interface ChatStep {
+  tool: string; // The agent's own name for it.
+  does: "read" | "edit" | "run" | "search" | "fetch" | "agent" | "other";
+  title: string;
+  state: ChatState;
+  took: number | null; // Milliseconds.
+  input: string;
+  output: string;
+  cut?: boolean; // Whether `output` was cut.
+  path: string | null;
+  line: number | null;
+  hunks?: Hunk[];
+  agent?: string; // The sub-agent it handed work to, where that keeps a record of its own.
+}
+
+export type ChatState = "pending" | "running" | "done" | "failed";
+
+/** One row of a chat, as the core's `chat` tells it. `at` is in milliseconds since 1970. */
+export type ChatItem = { id: string; within?: string; at?: number } & (
+  | { row: "said"; by: "you" | "agent"; text: string; pictures?: number }
+  | { row: "thought"; text: string; took: number | null }
+  | ({ row: "step" } & ChatStep)
+  | { row: "note"; note: "compacted" | "stopped" | "failed" | "limit" | "restored"; text?: string }
+  | { row: "tasks"; tasks: { text: string; state: ChatState }[] }
+);
+
+/** Something the agent waits for the person to answer: leave to use a tool, questions with choices, or a plan to approve. */
+export type ChatAsk = { id: string; step: string | null } & (
+  | { ask: "allow"; tool: string; what: string; always: string | null }
+  | { ask: "question"; questions: { text: string; header: string; choices: { label: string; detail: string }[]; many: boolean }[] }
+  | { ask: "plan"; plan: string }
+);
+
+/** What the person answers an ask: yes, yes from now on, no with a reason, or what was chosen for each question. */
+export type ChatAnswer = { answer: "allow" | "always" } | { answer: "deny"; note: string } | { answer: "choices"; choices: string[][] };
+
+/** What a chat shows next. A record tells rows; the others come from an agent as it works. */
+export type ChatEvent = ({ event: "item" } & ChatItem) | { event: "more"; id: string; text: string } | ({ event: "ask" } & ChatAsk) | { event: "turn"; failed: boolean; took: number } | ({ event: "facts" } & ChatFacts);
+
+/** A picture in a message: its media type and its bytes in base64. */
+export interface Picture {
+  kind: string;
+  data: string;
+}
+
+/** Something of an agent a person may change, such as its model, with the value in use once the agent says. */
+export interface ChatSetting {
+  name: string;
+  label: string;
+  now: string | null;
+  choices: { value: string; label: string; detail: string }[];
+}
+
+/** A command of the agent's own, typed after a `/`, with what it takes after its name. */
+export interface ChatCommand {
+  name: string;
+  hint: string;
+  detail: string;
+}
+
+/** What an agent that runs says of itself, as far as that is new. */
+export interface ChatFacts {
+  settings?: ChatSetting[];
+  commands?: ChatCommand[];
+  context?: { used: number; window: number; parts?: { label: string; tokens: number }[] }; // How full its context is, in tokens.
+  jobs?: ChatJob[]; // What it runs in the background, every one told.
+}
+
+/** Work an agent runs in the background, which the person may stop. */
+export interface ChatJob {
+  id: string;
+  title: string;
+  does: ChatStep["does"];
+}
+
+/** The answer to a "chat" request: what a stretch of a record tells, and where the stretch lies in it, in bytes. */
+export interface ChatReply {
+  events: ChatEvent[];
+  from: number;
+  turn: number;
+  to: number;
+  /** The picture that was asked for, where one was. */
+  picture?: Picture;
 }
 
 /** A file or folder another program asked the window to show. */

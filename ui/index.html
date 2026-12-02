@@ -119,9 +119,10 @@
   </section>
 
   <!-- Beside the terminal, as in Claude's and Codex's desktop apps: every change
-       of the repository the active pane works in, and its files, open in tabs.
-       Either shows alone, both one above the other, or one fills the window. -->
-  <aside id="side" aria-label="Changes and files" hidden>
+       of the repository the active pane works in, its files, open in tabs, and
+       the pages it serves. Each shows alone, Changes and Files one above the
+       other, or one fills the window. -->
+  <aside id="side" aria-label="Changes, files and web pages" hidden>
     <div id="side-edge" role="separator" aria-label="Resize the side panel" title="Drag to resize"></div>
     <section id="changes-section" class="side-section" aria-label="Changes" hidden>
       <header class="section-head" data-tauri-drag-region>
@@ -177,6 +178,32 @@
           </div>
           <ul id="files-tree" class="side-list" role="tree" aria-label="Files"></ul>
         </div>
+      </div>
+    </section>
+    <section id="web-section" class="side-section" aria-label="Web" hidden>
+      <header class="section-head" data-tauri-drag-region>
+        <form id="web-form" class="web-form">
+          <input id="web-address" placeholder="localhost:5173" aria-label="Address" autocomplete="off" spellcheck="false">
+        </form>
+        <button id="web-again" class="tool" type="button" title="Reload" aria-label="Reload">
+          <svg viewBox="0 0 16 16"><path d="M12.8 6.2A5 5 0 1 0 13 9.5M13 3v3.5H9.5"/></svg>
+        </button>
+        <button id="web-outside" class="tool" type="button" title="Open in the browser" aria-label="Open in the browser">
+          <svg viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5L8 8M11.5 9.5v3c0 .6-.4 1-1 1h-7c-.6 0-1-.4-1-1v-7c0-.6.4-1 1-1h3"/></svg>
+        </button>
+        <button id="web-wide" class="tool" type="button" title="Fill the window" aria-label="Fill the window">
+          <svg viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/></svg>
+        </button>
+        <button id="web-close" class="tool" type="button" title="Close Web" aria-label="Close Web">
+          <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </header>
+      <div id="web-served" class="section-bar served" hidden></div>
+      <iframe id="web-frame" title="Page" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads" hidden></iframe>
+      <div id="web-empty" class="side-empty">
+        <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.6 1.6 2.2 3.4 2.2 5.5S9.6 11.9 8 13.5C6.4 11.9 5.8 10.1 5.8 8S6.4 4.1 8 2.5z"/></svg>
+        <p class="lead">No page served here</p>
+        <p>Type an address, or click one in a chat.</p>
       </div>
     </section>
   </aside>
@@ -273,6 +300,7 @@
     <input id="starter-name" placeholder="Name (optional)" aria-label="Name for the new session" autocomplete="off" spellcheck="false">
     <input id="starter-folder" list="folders" placeholder="Folder, such as ~/project" aria-label="Folder for the new session" autocomplete="off" spellcheck="false">
     <datalist id="folders"></datalist>
+    <div id="starter-face" class="segmented" role="group" aria-label="How the new session opens"></div>
     <button type="submit">Start</button>
   </form>
 
@@ -294,6 +322,9 @@
     <form id="settings-sheet" class="sheet" aria-label="Settings">
       <nav id="settings-nav" aria-label="Settings">
         <h2>Settings</h2>
+        <button type="button" data-page="general">
+          <svg viewBox="0 0 16 16"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>General
+        </button>
         <button type="button" data-page="profile">
           <svg viewBox="0 0 16 16"><circle cx="8" cy="5.8" r="2.6"/><path d="M3 13.5c.6-2.6 2.6-4 5-4s4.4 1.4 5 4"/></svg>Profile
         </button>
@@ -308,6 +339,9 @@
         </button>
         <button type="button" data-page="hosts">
           <svg viewBox="0 0 16 16"><rect x="2" y="2.8" width="12" height="4.4" rx="1.4"/><rect x="2" y="8.8" width="12" height="4.4" rx="1.4"/><path d="M4.6 5h.1M4.6 11h.1"/></svg>Hosts
+        </button>
+        <button type="button" data-page="agents">
+          <svg viewBox="0 0 16 16"><path d="M3 4.5h10a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H8.5L5.5 14v-2.5H3a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z"/></svg>Agents
         </button>
         <button type="button" data-page="usage">
           <svg viewBox="0 0 16 16"><path d="M2.5 13.5h11M4.5 11V8M8 11V3.5M11.5 11V6"/></svg>Usage
@@ -324,6 +358,39 @@
           </button>
         </header>
 
+        <section data-page="general" aria-label="General">
+          <div class="field">
+            <div><h4>Open sessions as</h4><p class="note">On a host, Claude Code only.</p></div>
+            <div id="face-choice" class="segmented" role="group" aria-label="Open sessions as">
+              <button type="button" data-value="terminal">Terminal</button>
+              <button type="button" data-value="chat">Chat</button>
+            </div>
+          </div>
+          <div class="field">
+            <div><h4>Start a chat's agent</h4><p class="note">On open, its settings and commands show at once.</p></div>
+            <div id="wake-choice" class="segmented" role="group" aria-label="Start a chat's agent">
+              <button type="button" data-value="open">On open</button>
+              <button type="button" data-value="typing">On typing</button>
+            </div>
+          </div>
+          <div class="field">
+            <div><h4>New session agent</h4><p class="note">First in New session.</p></div>
+            <div id="first-agent-choice" class="segmented" role="group" aria-label="New session agent">
+              <button type="button" data-value="last">Last used</button>
+              <button type="button" data-value="claude">Claude Code</button>
+              <button type="button" data-value="codex">Codex</button>
+              <button type="button" data-value="antigravity">Antigravity</button>
+            </div>
+          </div>
+          <div class="field">
+            <div><h4>Notifications</h4><p class="note">When an agent waits or finishes while Deck is away.</p></div>
+            <div id="notify-choice" class="segmented" role="group" aria-label="Notifications">
+              <button type="button" data-value="on">On</button>
+              <button type="button" data-value="off">Off</button>
+            </div>
+          </div>
+        </section>
+
         <section data-page="appearance" aria-label="Appearance">
           <h3>Theme</h3>
           <div id="theme-choice" class="themes"></div>
@@ -338,6 +405,14 @@
           <div class="field">
             <div><h4>Interface font</h4><p class="note">For lists, panels and names.</p></div>
             <button id="interface-font" class="font-choice" type="button" aria-haspopup="listbox"></button>
+          </div>
+          <div class="field">
+            <div><h4>Chat text</h4><p class="note">In chats and their composer.</p></div>
+            <div id="chat-size-choice" class="segmented" role="group" aria-label="Chat text">
+              <button type="button" data-value="13">Small</button>
+              <button type="button" data-value="14">Medium</button>
+              <button type="button" data-value="15">Large</button>
+            </div>
           </div>
         </section>
 
@@ -433,6 +508,23 @@
             <div class="actions">
               <button id="host-save" type="button" class="primary">Save</button>
               <button id="host-cancel" type="button">Cancel</button>
+            </div>
+          </fieldset>
+        </section>
+
+        <section data-page="agents" aria-label="Agents" hidden>
+          <ul id="agents-table" class="hosts"></ul>
+          <p id="agents-none" class="note">Agents that speak ACP, run as chats.</p>
+          <div class="actions">
+            <button id="agent-new" type="button">Add agent</button>
+          </div>
+          <fieldset id="agent-form" hidden>
+            <h4 id="agent-form-title"></h4>
+            <label>Name<input id="agent-name" placeholder="OpenCode" autocomplete="off" spellcheck="false"></label>
+            <label>Command<input id="agent-command" placeholder="opencode acp" autocomplete="off" spellcheck="false"></label>
+            <div class="actions">
+              <button id="agent-save" type="button" class="primary">Save</button>
+              <button id="agent-cancel" type="button">Cancel</button>
             </div>
           </fieldset>
         </section>

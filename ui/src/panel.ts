@@ -20,6 +20,10 @@ export interface SideLent {
   context(): Promise<Context | null>;
   /** The active pane's own number, or null with none. */
   activePane(): number | null;
+  /** Sends `text` to the chat of the session the panel follows. False where it follows none that runs as one. */
+  say(text: string): boolean;
+  /** The ports the active pane serves, lowest first. */
+  served(): Promise<number[]>;
 }
 
 /** What the panel follows: the folder a pane works in, and for an agent's pane, its session. */
@@ -64,6 +68,24 @@ export const parentOf = (path: string) => slash(path).replace(/\/[^/]*$/, "") ||
 export const inside = (path: string, folder: string) => path === folder || path.startsWith(folder === "/" ? "/" : `${slash(folder)}/`);
 /** A path as the person reads it, from `~`. */
 export const shortPath = (path: string) => path.replace(/^\/Users\/[^/]+/, "~");
+
+/** How well `name` matches `query`, its letters in order, or -1. Earlier, closer and in the file's own name counts for more. */
+export function score(name: string, query: string) {
+  const lower = name.toLowerCase();
+  const base = lower.lastIndexOf("/") + 1;
+  let at = 0;
+  let total = 0;
+  let last = -2;
+  for (const letter of query) {
+    const found = lower.indexOf(letter, at);
+    if (found < 0) return -1;
+    total += (found === last + 1 ? 3 : 1) + (found >= base ? 2 : 0);
+    last = found;
+    at = found + 1;
+  }
+  return total - name.length / 100;
+}
+
 /** `%XX` in a link turned back into what it stands for, or the text as written when it is not such. */
 export const decode = (text: string) => {
   try {
@@ -124,13 +146,17 @@ export function rowKeys(list: HTMLElement, rows = ".side-row") {
   });
 }
 
+let shut: (() => void) | null = null; // Closes the menu that is open, and lets go of the keys it took.
+/** Closes the menu that is open, if one is. */
+export const closeMenu = () => shut?.();
+
 /**
- * Opens a small menu under `anchor`, or at a point, with `items`. The keys go
- * to its first item, and back where they were when it closes on a choice, a
- * click elsewhere or Escape.
+ * Opens a small menu under `anchor`, or at a point, with `items`, in place
+ * of one that is open. The keys go to its first item, and back where they
+ * were when it closes on a choice, a click elsewhere or Escape.
  */
 export function menu(anchor: HTMLElement, items: (HTMLElement | null)[], point?: { x: number; y: number }) {
-  document.querySelector(".side-menu")?.remove();
+  shut?.();
   const before = document.activeElement as HTMLElement | null;
   const box = el("div", { className: "side-menu menu", role: "menu" }, ...items.filter((item): item is HTMLElement => item !== null));
   document.body.append(box);
@@ -143,8 +169,10 @@ export function menu(anchor: HTMLElement, items: (HTMLElement | null)[], point?:
     box.remove();
     document.removeEventListener("pointerdown", away, true);
     document.removeEventListener("keydown", keys, true);
+    shut = null;
     before?.focus?.();
   };
+  shut = () => close();
   const away = (event: Event) => !box.contains(event.target as Node) && event.target !== anchor && close();
   const keys = (event: KeyboardEvent) => {
     const choices = [...box.querySelectorAll<HTMLElement>("[role^=menuitem]")];
@@ -158,6 +186,8 @@ export function menu(anchor: HTMLElement, items: (HTMLElement | null)[], point?:
   box.addEventListener("click", close);
   box.querySelector<HTMLElement>("[role^=menuitem]")?.focus();
   setTimeout(() => {
+    // One that closed already takes nothing.
+    if (!box.isConnected) return;
     document.addEventListener("pointerdown", away, true);
     document.addEventListener("keydown", keys, true);
   });

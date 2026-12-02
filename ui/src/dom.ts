@@ -24,6 +24,11 @@ interface Parts {
   "host-port": HTMLInputElement;
   "host-folder": HTMLInputElement;
   "host-password": HTMLInputElement;
+  "agent-name": HTMLInputElement;
+  "agent-command": HTMLInputElement;
+  "web-address": HTMLInputElement;
+  "web-form": HTMLFormElement;
+  "web-frame": HTMLIFrameElement;
   "starter-domain": HTMLSelectElement;
   "starter-host": HTMLSelectElement;
   "usage-agent": HTMLSelectElement;

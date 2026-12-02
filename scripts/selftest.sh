@@ -72,6 +72,21 @@ printf 'New\n' > "$repo/new.md"
 printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"%s"}}]}}\n' \
     "$repo/notes.md" >> "$sessions/00000001-0000-4000-8000-000000000000.jsonl"
 
+# A turn in Alpha, which reads as a chat: a picture came with what was typed,
+# and its agent thought, read the note, changed it and ran a command, then
+# answered.
+cat >> "$sessions/00000001-0000-4000-8000-000000000000.jsonl" <<EOF
+{"type":"user","uuid":"c1","timestamp":"2026-11-27T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"Change the second line of the note."},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}}]}}
+{"type":"assistant","timestamp":"2026-11-27T10:00:01Z","thinkingDurationMs":2000,"message":{"id":"msg_c","content":[{"type":"thinking","thinking":"The note has three lines."}]}}
+{"type":"assistant","timestamp":"2026-11-27T10:00:03Z","message":{"id":"msg_c","content":[{"type":"tool_use","id":"toolu_read","name":"Read","input":{"file_path":"$repo/notes.md"}}]}}
+{"type":"user","uuid":"c4","timestamp":"2026-11-27T10:00:04Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_read","content":"1\\tOne\\n2\\tTwo\\n3\\tThree"}]}}
+{"type":"assistant","timestamp":"2026-11-27T10:00:05Z","message":{"id":"msg_d","content":[{"type":"tool_use","id":"toolu_edit","name":"Edit","input":{"file_path":"$repo/notes.md","old_string":"Two","new_string":"Two, changed"}}]}}
+{"type":"user","uuid":"c6","timestamp":"2026-11-27T10:00:06Z","toolUseResult":{"structuredPatch":[{"oldStart":2,"oldLines":1,"newStart":2,"newLines":1,"lines":["-Two","+Two, changed"]}]},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_edit","content":"Updated."}]}}
+{"type":"assistant","timestamp":"2026-11-27T10:00:07Z","message":{"id":"msg_e","content":[{"type":"tool_use","id":"toolu_run","name":"Bash","input":{"command":"cat notes.md","description":"Show the note"}}]}}
+{"type":"user","uuid":"c8","timestamp":"2026-11-27T10:00:09Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_run","content":"One\\nTwo, changed\\nThree"}]}}
+{"type":"assistant","timestamp":"2026-11-27T10:00:10Z","message":{"id":"msg_f","content":[{"type":"text","text":"The second line now says **Two, changed**."}]}}
+EOF
+
 # What was said in Beta, which a search reads.
 printf '%s\n' '{"type":"user","message":{"role":"user","content":"Why does the journal replay twice?"}}' \
     '{"type":"assistant","message":{"content":[{"type":"text","text":"It is replayed once per mount."}]}}' \
@@ -96,6 +111,15 @@ printf '{"timestamp":"%s","type":"event_msg","payload":{"type":"token_count","in
 # What Codex answered in Delta.
 printf '%s\n' '{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Journal written to disk."}]}}' \
     >> "$day/rollout-2026-11-26T10-00-00-01a20000-0000-7000-8000-000000000001.jsonl"
+
+# The same turn as Codex keeps its items, which a chat reads: the prompt, a
+# command that read the note, and the answer.
+cat >> "$day/rollout-2026-11-26T10-00-00-01a20000-0000-7000-8000-000000000001.jsonl" <<EOF
+{"type":"event_msg","payload":{"type":"item_completed","started_at_ms":1795600000000,"completed_at_ms":1795600000000,"item":{"type":"UserMessage","id":"d1","content":[{"type":"text","text":"Delta"}]}}}
+{"type":"event_msg","payload":{"type":"item_completed","started_at_ms":1795600002000,"completed_at_ms":1795600002040,"item":{"type":"CommandExecution","id":"d2","command":["/bin/zsh","-lc","cat notes.md"],"cwd":"file://$repo","parsed_cmd":[{"type":"read","cmd":"cat notes.md","name":"notes.md","path":"notes.md"}],"status":"completed","aggregated_output":"One\\n","exit_code":0}}}
+{"type":"event_msg","payload":{"type":"item_completed","started_at_ms":1795600005000,"completed_at_ms":1795600005000,"item":{"type":"AgentMessage","id":"d3","content":[{"type":"Text","text":"Journal written to disk."}],"phase":"final_answer"}}}
+{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","duration_ms":5000}}
+EOF
 
 # An Antigravity conversation: its summary, where `agy` lists it, and its file.
 # As in `agy`, a new conversation has no title, only its first message.
@@ -124,8 +148,11 @@ printf '{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"
 
 mkdir -p "$work/topics/os/kernel" "$work/topics/os/linux" "$work/topics/memory" "$work/topics/.hidden"
 
+cp -R scripts/stand-ins/chat "$work/chat"
 cat > "$work/agent" <<'EOF'
 #!/bin/sh
+# Asked to speak lines of JSON, it is the stand-in for a chat's agent.
+case " $* " in *" stream-json "*) exec "$(dirname "$0")/chat/claude" "$@" ;; esac
 echo "fake agent $*"
 while read -r line; do echo "got $line"; done
 EOF
@@ -140,23 +167,26 @@ cp scripts/stand-ins/ssh "$work/ssh"
 printf 'open sesame' > "$work/lock-me@vault.example"
 cp scripts/stand-ins/security "$work/security"
 
-# Codex chooses a new session's ID itself. Its stand-in stores one at once.
+# Codex chooses a new session's ID itself. Its stand-in stores one at once,
+# and its app server is the stand-in for a chat's.
 cat > "$work/codex-agent" <<EOF
 #!/bin/sh
+[ "\$1" = app-server ] && exec "$work/chat/codex"
 [ \$# -eq 0 ] && "$work/rollout" 01a20000-0000-7000-8000-00000000000a "\$(pwd -P)" Hello
 echo "fake codex \$*"
 while read -r line; do echo "got \$line"; done
 EOF
 chmod +x "$work/codex-agent"
 
-# So does `agy`. Its stand-in also stores one at once, and answers `/usage`
-# with a quarter of the Gemini models' week used.
+# So does `agy`. Its stand-in also stores one at once, answers `/usage`
+# with a quarter of the Gemini models' week used, and speaks ACP as a chat's.
 cat > "$work/agy-usage.json" <<'EOF'
 {"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.75,"reset_time":"2100-01-01T00:00:00Z"}]}]}}}
 EOF
 cat > "$work/agy-agent" <<EOF
 #!/bin/sh
 [ "\$1" = --print ] && exec cat "$work/agy-usage.json"
+[ "\$1" = acp ] && exec "$work/chat/agy"
 [ \$# -eq 0 ] && "$work/conversation" 6b4c3a20-0000-4000-8000-00000000000a "\$(pwd -P)" Hello
 echo "fake agy \$*"
 while read -r line; do echo "got \$line"; done

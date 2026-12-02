@@ -1,6 +1,7 @@
 /* Noema: the default theme. Quiet Morandi colours taken from the Noema Kit
    mark (a slate blue ground, paper, mist and a navy graph), the system's own
-   typefaces, flat surfaces and hairlines. Slate blue is the one accent. */
+   typefaces, flat surfaces and hairlines. Slate blue is the one accent. In the
+   dark the ground is the graph's deep navy, near black, with paper for ink. */
 
 :root {
   --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -45,30 +46,30 @@
 
 :root[data-mode="dark"] {
   color-scheme: dark;
-  --canvas: #1b1f25;
-  --surface: #21262d;
-  --raised: #2b313a;
-  --ink: #e4e2dd;
-  --muted: #9aa1aa;
-  --accent: #9fb3cc;
-  --on-accent: #1b1f25;
-  --accent-line: rgb(159 179 204 / 0.5);
-  --accent-wash: rgb(159 179 204 / 0.12);
+  --canvas: #111418;
+  --surface: #16191e;
+  --raised: #20242a;
+  --ink: #e5e2db;
+  --muted: #969ca6;
+  --accent: #a6b9d3;
+  --on-accent: #111418;
+  --accent-line: rgb(166 185 211 / 0.45);
+  --accent-wash: rgb(166 185 211 / 0.1);
   --danger: #d0928a;
   --danger-wash: rgb(208 146 138 / 0.12);
   --live: #9db394;
   --ready: #d2b17c;
-  --quiet: #66738a;
-  --line: rgb(199 209 223 / 0.1);
-  --field: rgb(199 209 223 / 0.05);
-  --scrim: rgb(10 12 16 / 0.55);
-  --shadow: 0 16px 44px rgb(0 0 0 / 0.45);
+  --quiet: #5c6574;
+  --line: rgb(208 218 232 / 0.075);
+  --field: rgb(208 218 232 / 0.045);
+  --scrim: rgb(6 8 11 / 0.6);
+  --shadow: 0 18px 48px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(208 218 232 / 0.06);
 
-  --map-canvas: #1b1f25;
-  --map-ink: #e4e2dd;
-  --map-accent: #9fb3cc;
-  --map-link: #46505d;
+  --map-canvas: #111418;
+  --map-ink: #e5e2db;
+  --map-accent: #a6b9d3;
+  --map-link: #3d4654;
   --map-node: #c7d1df;
-  --map-faded: #566272;
+  --map-faded: #505b6a;
   --map-live: #9db394;
 }

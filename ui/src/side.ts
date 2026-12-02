@@ -1,20 +1,22 @@
 // The side panel beside the terminal, as in Claude's and Codex's desktop
 // apps: Changes, every change of the repository the active pane works in,
 // and Files, its folder's tree and the files open in tabs. Either shows alone
-// or both one above the other, and either can fill the window. The panel
-// follows the active pane, and asks the core again every few seconds while
-// it shows; `changes.ts` and `browse.ts` draw the two parts.
+// or both one above the other, and either can fill the window. Web, the pages
+// the active pane serves, shows on its own. The panel follows the active
+// pane, and asks the core again every few seconds while it shows;
+// `changes.ts`, `browse.ts` and `web.ts` draw the parts.
 
 import { closeDoc, filesChanged, filesFollow, focusFilter, openFile, refreshFiles, setupFiles } from "./browse";
 import { changesFollow, refreshChanges, setupChanges } from "./changes";
 import { $, dragging, keep, kept } from "./dom";
 import { type Context, files, inside, onChanges, parentOf, same, setChanges, shared, type SideLent } from "./panel";
 import { look, watch } from "./theme";
+import { refreshWeb, setupWeb, showPage } from "./web";
 
 export { focusFilter, saveDoc } from "./browse";
 
-type Section = "changes" | "files";
-const SECTIONS = ["changes", "files"] as const;
+type Section = "changes" | "files" | "web";
+const SECTIONS = ["changes", "files", "web"] as const;
 
 /** Milliseconds between the panel's looks while it shows. The self-test shortens it. */
 export const sideTiming = { every: 2500 };
@@ -30,7 +32,7 @@ const state = {
 };
 const expanded = new Map<string, string>(); // Folders written from `~`, in full.
 
-const sectionsIn = (text: string | null) => (text ?? "").split(",").filter((name): name is Section => name === "changes" || name === "files");
+const sectionsIn = (text: string | null) => (text ?? "").split(",").filter((name): name is Section => (SECTIONS as readonly string[]).includes(name));
 
 // Showing the panel
 
@@ -46,7 +48,7 @@ function arrange() {
     $(`${section}-section`).hidden = !(state.sections.has(section) && (state.wide === null || state.wide === section));
     $(`${section}-wide`).classList.toggle("on", state.wide === section);
   }
-  $("side-split").hidden = state.sections.size < 2 || state.wide !== null;
+  $("side-split").hidden = !(state.sections.has("changes") && state.sections.has("files")) || state.wide !== null;
   placeSplit();
   document.dispatchEvent(new CustomEvent("deck-side"));
   keep("side", [...state.sections].join(",") || "hidden");
@@ -69,6 +71,8 @@ export function showSection(section: Section, shown: boolean) {
   const held = $(`${section}-section`).contains(document.activeElement);
   if (shown) {
     shared.lent.showTerminal();
+    // Web shows on its own, and the others in its place.
+    for (const other of state.sections) if ((other === "web") !== (section === "web")) state.sections.delete(other);
     state.sections.add(section);
   } else state.sections.delete(section);
   if (state.wide && !state.sections.has(state.wide)) state.wide = null;
@@ -110,10 +114,16 @@ function widen(section: Section) {
 export function sideKey(target: Element | null, action: string | null): (() => unknown) | null | undefined {
   const section = target?.closest?.<HTMLElement>(".side-section");
   if (!section) return undefined;
-  const name: Section = section.id === "files-section" ? "files" : "changes";
+  const name = section.id.replace("-section", "") as Section;
   if (action === "find") return target!.closest(".cm-editor") ? null : name === "files" ? focusFilter : undefined;
   if (action === "close_pane") return () => (name === "files" && closeDoc()) || showSection(name, false);
   return undefined;
+}
+
+/** Shows the page at `address` in the Web section. */
+export function openPage(address: string) {
+  showSection("web", true);
+  showPage(address);
 }
 
 /** Whether the keys are in one of the panel's editors, which keeps Escape for its own find bar. */
@@ -182,7 +192,7 @@ async function lookAgain() {
     // A file opened from elsewhere meanwhile holds the panel to its own folder.
     if (!state.pinned) await followContext(context);
   }
-  const [coloured] = await Promise.all([state.sections.has("changes") && refreshChanges(), state.sections.has("files") && refreshFiles()]);
+  const [coloured] = await Promise.all([state.sections.has("changes") && refreshChanges(), state.sections.has("files") && refreshFiles(), state.sections.has("web") && refreshWeb()]);
   // The tree is coloured by the uncommitted changes, which Changes reads only while it compares those.
   const context = shared.context;
   if (coloured || !state.sections.has("files") || !context || context.quiet) return;
@@ -251,7 +261,8 @@ function paint() {
     type: palette.yellow,
     tag: palette.red,
   };
-  const root = $("side");
+  // On the page's root, as chats colour their code too.
+  const root = document.documentElement;
   for (const [role, colour] of Object.entries(roles)) root.style.setProperty(`--syntax-${role}`, readable(colour, ground, ink));
   root.style.setProperty("--code-size", `${Math.max(11, (look.terminal?.fontSize ?? 13) - 1)}px`);
   root.style.setProperty("--code-line", String(Math.max(1.4, look.terminal?.lineHeight ?? 1.4)));
@@ -264,6 +275,7 @@ export function setupSide(given: SideLent) {
   watch(paint);
   setupChanges({ open: (path, line) => openTarget(path, line ?? null), trust: trustContext });
   setupFiles();
+  setupWeb({ served: () => shared.lent.served(), outside: (address) => shared.lent.outside(address) });
   onChanges(filesChanged);
   for (const section of SECTIONS) {
     $(`${section}-close`).addEventListener("click", () => showSection(section, false));

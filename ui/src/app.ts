@@ -6,66 +6,107 @@ import { SearchAddon } from "@xterm/addon-search";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type IBuffer, type ILink, type IMarker, Terminal } from "@xterm/xterm";
+import type { Chat } from "./chat";
 import { $, button, type Child, dragging, el, keep, kept, targetOf } from "./dom";
+import { drawAgents, setupAgents } from "./agents";
 import { checkHosts, closeConnect, drawHosts, listedHosts, openConnect, setupHosts } from "./hosts";
 import { MapView } from "./map";
 import { actionFor, label as labelKeys, mac, setMoved } from "./keys";
 import { restyleMonitor, setupMonitor, showMonitor, watchHost } from "./monitor";
-import { menu, menuItem, menuRule } from "./panel";
+import { menu, menuItem, menuRule, shortPath } from "./panel";
 import { setupProfile, showProfile } from "./profile";
 import { closeSettings, openSettings, setupSettings } from "./settings";
 import { KNOWN, Status, waits } from "./status";
-import { focusFilter, followContext, inEditor, openTarget, restoreSide, saveDoc, sectionShown, setupSide, showSection, sideKey, toggleSection, toggleSide } from "./side";
+import { focusFilter, followContext, inEditor, openPage, openTarget, restoreSide, saveDoc, sectionShown, setupSide, showSection, sideKey, toggleSection, toggleSide } from "./side";
+import { isLocal } from "./web";
 import { setupUsage } from "./usage";
 import { apply, groundOf, look, themes, watch } from "./theme";
 import "./tip";
-import type { Agent, Direction, Domain, DomainId, FilesReply, Hit, HostsReply, Layout, MissingSession, PaneId, PaneReply, Session, SessionKey, Snapshot, Target } from "./types";
-import { turnCells, turnedPalette, turnText } from "./turn";
+import type { Agent, ChatAnswer, ChatEvent, ChatReply, Direction, Domain, DomainId, FilesReply, Hit, HostsReply, Layout, MissingSession, PaneId, PaneReply, Picture, Session, SessionKey, Snapshot, Target } from "./types";
+import { type Recolour, recolourCells, recolourText, type Tone, toned, turned, turnedPalette } from "./turn";
 import { type CompositionHelper, coreOf } from "./xterm";
 
-/** An open pane: a terminal that runs an agent on a session, or a shell. */
+/** An open pane: a tab whose body runs an agent on a session, or a shell. */
 export interface Pane {
   serial: number; // Its own number, which names it in the layout.
   id: PaneId | null; // The core's number for it, once its process runs.
   key: string | null; // Its session, or null for a shell and for a session not yet started.
-  keeper: string | null; // The name of the process that holds its terminal, and may outlive Deck.
-  replaying?: boolean; // Whether it is drawing what its keeper kept, whose questions are long answered.
+  keeper: string | null; // The name of the process that holds its program, and may outlive Deck.
   agent: Agent | undefined;
   folder: string | null | undefined;
   shell?: boolean;
   name?: string; // What a shell was renamed to.
   host?: string; // The host it runs on, over SSH. This machine when none.
-  node: HTMLElement; // Its terminal, which shows while its tab is in front.
+  node: HTMLElement; // Its body, which shows while its tab is in front.
+  face: Face; // What fills its body.
   tab: HTMLElement; // Its tab in its group's strip.
   title: HTMLElement;
   mood: HTMLElement; // The mark on its tab that shows how it is doing.
   hint?: string; // What its tab says under the pointer.
-  tools: HTMLElement; // Its folder and its own buttons, which its group's strip shows while it is in front.
-  sub: HTMLElement;
-  locate: HTMLElement;
+  tools: HTMLElement; // Its own buttons, which its group's strip shows while it is in front.
+  where?: string; // Where a shell is now, as it changes folder.
   again: HTMLElement;
-  sides: Record<"changes" | "files", HTMLElement>; // Its buttons that show the side panel's sections for it.
   dots: HTMLElement[]; // Its marks in the lists, which show how it is doing.
-  term: Terminal;
-  fit: FitAddon;
-  search: SearchAddon;
-  find: { node: HTMLElement; input: HTMLInputElement; count: HTMLElement; colours?: string };
-  watch: ResizeObserver;
   status: Status;
-  sent: Promise<unknown>; // The last keystroke on its way.
-  wheel: number; // What is left of a line the wheel turned.
   born: number; // When its process started.
   heard: number; // When it last printed.
   ended: boolean;
   unseen?: boolean; // Whether it printed out of sight.
   fresh?: boolean; // Whether it finished out of sight.
+  told?: string; // How it was marked last, so news of it is told once.
+}
+
+/**
+ * What fills a pane's body: a terminal. Whatever the rest of the page asks of
+ * a body it asks here, so a body of another kind can answer as well.
+ */
+export interface Face {
+  focus(): void;
+  /** Fits it to the room its pane has now. */
+  fit(): void;
+  /** Clears what it shows, where that is its own to clear. */
+  clear(): void;
+  /** Opens its bar for finding text. */
+  find(): void;
+  /** Takes the files dropped on it, by their paths. */
+  drop(paths: string[]): void;
+  /** Takes on the page's look. `turned` says the page has just gone from light to dark, or back. */
+  restyle(turned: boolean): void;
+  /** Whether it still shows in the colours of the mode the page has left. */
+  foreign(): boolean;
+  /** Lets go of what it holds, as its pane closes. */
+  close(): void;
+}
+
+/** A pane whose body is a terminal, with what Deck keeps about that terminal. */
+export interface TermPane extends Pane {
+  body: HTMLElement; // Where its terminal is drawn.
+  term: Terminal;
+  fit: FitAddon;
+  search: SearchAddon;
+  find: { node: HTMLElement; input: HTMLInputElement; count: HTMLElement; colours?: string };
+  watch: ResizeObserver;
+  replaying?: boolean; // Whether it is drawing what its keeper kept, whose questions are long answered.
+  sent: Promise<unknown>; // The last keystroke on its way.
+  wheel: number; // What is left of a line the wheel turned.
   hears?: boolean; // Whether its program asked to hear of light and dark.
   light?: boolean; // Whether it started in light mode.
   turned?: boolean; // Whether its colours are turned over for the other mode.
+  tone?: Tone; // How the look softens its colours, if it does.
   cut?: string; // The start of a colour sequence its program has yet to finish.
   located?: Map<string, { path: string | null; at: number }>; // What the paths in its text name.
   held?: Held; // What its program drew since its size changed, kept off the screen.
   resized?: number; // When its size last changed.
+  asked?: boolean; // Whether a process was asked for it.
+  runs?: "terminal" | "chat"; // Which of the session's two programs its process is: the agent's own interface, or the agent as a chat.
+  starting?: Promise<boolean>; // Its chat's agent on its way to running, so two things typed start one.
+  faces?: HTMLElement; // The switch between its chat and its terminal, for a session that reads as a chat.
+  chat?: Chat; // Its session as a chat, once that was asked for.
+  reads?: boolean; // Whether the chat shows in place of the terminal.
+  early?: ChatEvent[]; // What its chat's agent told before the chat was there to take it.
+  draft?: string; // What was typed in its chat when Deck last stopped.
+  wanted?: Record<string, string>; // What a fork's agent is to run with: what the chat it came from ran with.
+  begun?: object; // How its new session was started, which starts it again in the other face until the agent stores it.
 }
 
 /** Where a reader is in a pane's scrollback, from `placeOf`, or null at its foot. */
@@ -97,8 +138,8 @@ type Tiling<Part> = Part | { dir: Direction; items: Tiling<Part>[]; sizes: numbe
 type Leaf = { tabs: Pane[]; front: Pane; box?: Box; dir?: undefined; items?: undefined; sizes?: undefined };
 type Split = { tabs?: undefined; front?: undefined; box?: undefined; dir: Direction; items: Tile[]; sizes: number[] };
 type Tile = Leaf | Split;
-/** A group on the page: its box, the empty part of its strip, and where the strip shows the front tab's tools. */
-type Box = { node: HTMLElement; gap: HTMLElement; slot: HTMLElement };
+/** A group on the page: its box, the empty part of its strip, where the strip shows the front tab's tools, and its end, which holds the window's own at the top right. */
+type Box = { node: HTMLElement; gap: HTMLElement; slot: HTMLElement; end: HTMLElement };
 /** A group as kept for the next run: its panes by their place among the open ones. */
 type Kept = { tabs: number[]; front: number };
 
@@ -170,6 +211,7 @@ const ICONS = {
   file: "M4.5 2.5h4.6l2.9 2.9v8.1h-7.5zM9 2.5v3h3",
   outside: "M9.5 2.5h4v4M13.5 2.5L8 8M11.5 9.5v3c0 .6-.4 1-1 1h-7c-.6 0-1-.4-1-1v-7c0-.6.4-1 1-1h3",
   changes: "M3.5 2.5h9v11h-9zM8 5v4M6 7h4M6 11h4",
+  web: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM2.5 8h11M8 2.5c1.6 1.6 2.2 3.4 2.2 5.5S9.6 11.9 8 13.5C6.4 11.9 5.8 10.1 5.8 8S6.4 4.1 8 2.5z",
   eye: "M1.8 8s2.3-4.3 6.2-4.3S14.2 8 14.2 8s-2.3 4.3-6.2 4.3S1.8 8 1.8 8zM8 9.8a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z",
   code: "M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10",
   diff: "M5 2.5v7M5 9.5a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zM11 6.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6zM11 6.5c0 2.4-2.2 3.2-6 3.2",
@@ -179,6 +221,12 @@ const ICONS = {
   edit: "M3 13l.6-2.9 7.1-7.1a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2L5.9 12.4zM9.5 4.2l2.3 2.3",
   trash: "M3 4.5h10M6.4 4.5V3.3c0-.4.4-.8.8-.8h1.6c.4 0 .8.4.8.8v1.2M4.4 4.5l.5 8c0 .6.5 1 1.1 1h4c.6 0 1.1-.4 1.1-1l.5-8M6.8 7v4M9.2 7v4",
   more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
+  chat: "M3.2 3h9.6c.7 0 1.2.5 1.2 1.2v6c0 .7-.5 1.2-1.2 1.2H7.4L4.6 13.8v-2.4H3.2c-.7 0-1.2-.5-1.2-1.2v-6C2 3.5 2.5 3 3.2 3z",
+  search: "M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM10.3 10.3l3.2 3.2",
+  thought: "M6 10.6a3.8 3.8 0 1 1 4 0v1.3H6zM6.6 14h2.8",
+  send: "M8 13V3.5M4 7.5l4-4 4 4",
+  copy: "M6 6h7v7.5H6zM10 6V3.5H3V11h3",
+  stop: "M4.8 4.8h6.4v6.4H4.8z",
 };
 
 /** The list's parts, in the order they come in until a person moves them. */
@@ -187,7 +235,9 @@ type Part = (typeof PARTS)[number];
 const PART_NAMES: Record<Part, string> = { open: "Open", hosts: "Hosts", tree: "Domains" };
 
 /** The agents a session can run in, by the name the core uses. */
-const AGENTS: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+const AGENTS: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", acp: "ACP agent" };
+/** What a session's agent is called: the name given in Settings, for an agent that speaks ACP. */
+const agentName = (session: { agent?: Agent | null; acp?: string }) => session.acp ?? AGENTS[session.agent!];
 
 // Each agent's logo on a 24-unit square, from Simple Icons (CC0). Antigravity's
 // is in colour, so the page holds it once as `#logo-antigravity`. The marks
@@ -197,23 +247,29 @@ const LOGOS: Partial<Record<Agent, string>> = {
   codex: "M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z",
 };
 
+/** An agent to choose: one Deck knows, one named in Settings by `acp`, or every agent when null. */
+type Chosen = { agent: Agent | null; acp?: string };
+
 /**
  * Fills a segmented control with a button per agent, the `chosen` one on, and
- * first a button for every agent when `all` names it. `pick` gets the agent
- * clicked, or null for every agent.
+ * first a button for every agent when `all` names it. With `named`, the agents
+ * named in Settings each have one in place of one for them all. `pick` gets
+ * what was clicked.
  */
-function agentChoice(box: HTMLElement, chosen: Agent | null, pick: (agent: Agent | null) => void, all?: string, only?: Agent) {
-  const choices: [Agent | null, string][] = [...(all ? [[null, all] as [null, string]] : []), ...(Object.entries(AGENTS) as [Agent, string][])];
-  box.replaceChildren(...choices.map(([agent, name]) => {
-    const option = el("button", { type: "button" }, ...(agent ? [agentMark(agent)] : []), name);
-    option.classList.toggle("on", agent === chosen);
-    option.setAttribute("aria-pressed", String(agent === chosen));
+function agentChoice(box: HTMLElement, chosen: Chosen, pick: (chosen: Chosen) => void, all?: string, only?: Agent, named?: string[]) {
+  const known = (Object.keys(AGENTS) as Agent[]).filter((agent) => !named || agent !== "acp");
+  const choices: Chosen[] = [...(all ? [{ agent: null }] : []), ...known.map((agent) => ({ agent })), ...(named ?? []).map((acp) => ({ agent: "acp" as const, acp }))];
+  box.replaceChildren(...choices.map((choice) => {
+    const option = el("button", { type: "button" }, ...(choice.agent ? [agentMark(choice.agent)] : []), choice.agent ? agentName(choice) : all!);
+    const on = choice.agent === chosen.agent && choice.acp === chosen.acp;
+    option.classList.toggle("on", on);
+    option.setAttribute("aria-pressed", String(on));
     // With `only`, the others cannot be chosen, and say why under the pointer.
-    option.disabled = Boolean(only) && agent !== only;
+    option.disabled = Boolean(only) && choice.agent !== only;
     if (option.disabled) option.title = `On a host, Deck starts ${AGENTS[only!]} sessions for now`;
     option.addEventListener("click", () => {
-      agentChoice(box, agent, pick, all, only);
-      pick(agent);
+      agentChoice(box, choice, pick, all, only, named);
+      pick(choice);
     });
     return option;
   }));
@@ -221,6 +277,11 @@ function agentChoice(box: HTMLElement, chosen: Agent | null, pick: (agent: Agent
 
 /** The logo of the agent a session runs in, or a terminal window for a shell, a machine for one on a host. */
 function agentMark(agent?: Agent, host?: string) {
+  if (agent === "acp") {
+    const mark = icon("chat");
+    mark.classList.add("agent", "acp");
+    return mark;
+  }
   const artwork = agent && document.getElementById(`logo-${agent}`);
   const logo = agent && LOGOS[agent];
   if (!agent || (!artwork && !logo)) {
@@ -358,7 +419,7 @@ const phraseOf = (query: string) => query.trim().toLowerCase();
 const hitOf = (session: Partial<SessionKey>, query: string) => said.get(phraseOf(query))?.get(keyOf(session));
 /** Whether a search keeps a session: by its title, folder or agent, or by what was said in it. */
 const matches = (session: Listed, query: string) =>
-  `${session.title}\n${session.folder ?? ""}\n${AGENTS[session.agent!]}`.toLowerCase().includes(phraseOf(query)) || Boolean(hitOf(session, query));
+  `${session.title}\n${session.folder ?? ""}\n${agentName(session)}`.toLowerCase().includes(phraseOf(query)) || Boolean(hitOf(session, query));
 
 /**
  * Asks in which sessions a search's phrase was said, once typing pauses, and
@@ -547,12 +608,9 @@ function render() {
   }
 }
 
-/** Where a pane runs, for its strip: its folder, after its host when it is on one. */
-const whereOf = (host: string | undefined, folder: string | null | undefined) => (host ? `${host}:${folder || "~"}` : folder ?? "");
-
-/** What runs in a pane or behind a row, and where: `Claude Code on lab · ~/work`. */
+/** What runs in a pane or behind a row, and where: `Claude Code on lab · ~/work`. On a host, no folder is its home. */
 const sourceOf = (agent: Agent | undefined, host: string | undefined, folder: string | null | undefined) =>
-  `${AGENTS[agent!] ?? "Shell"}${host ? ` on ${host}` : ""} · ${folder || "No folder"}`;
+  `${AGENTS[agent!] ?? "Shell"}${host ? ` on ${host}` : ""} · ${folder || (host ? "~" : "No folder")}`;
 
 /** What a pane is called: its session's title, or the name given to its shell. */
 function paneName(pane: Pane): string {
@@ -658,7 +716,10 @@ function sessionNode(session: Listed, pane: Pane | undefined, depth: number, dom
   // A row of the open list always has its pane, and a row of the tree a session its agent lists.
   const listed = session as Session;
   if (domain === undefined) tools.append(button("close", icon("close"), "Stop and close", () => stopPane(pane!)));
-  else tools.append(button("close", icon("close"), "Remove from this domain", () => run("unassign", { domain, session: refOf(listed) })));
+  else {
+    if (readable(listed.agent, listed.host)) tools.append(button("", icon("chat"), "Read as a chat", () => openSession(listed, "tab", true)));
+    tools.append(button("close", icon("close"), "Remove from this domain", () => run("unassign", { domain, session: refOf(listed) })));
+  }
   row.classList.toggle("current", Boolean(pane) && state.view === "shell" && shown.includes(pane!));
   const open = () => (pane ? showPane(pane) : openSession(listed));
   clicks(row, open, () => rename(title, apply));
@@ -779,6 +840,8 @@ function domainRows(tree: ReturnType<typeof treeOf>, domain: Domain, depth: numb
   return [row, ...inner, ...leaves];
 }
 
+let agentsDrawn = ""; // The agents Settings › Agents last drew.
+
 function renderList() {
   if (typingIn("list")) return;
   const { domains } = state.snapshot;
@@ -790,6 +853,9 @@ function renderList() {
   const tree = treeOf();
   const rows = tree.roots.flatMap((root) => domainRows(tree, root, 0, `${root.id}`));
   const hosts = drawHosts(state.snapshot.hosts ?? [], state.query);
+  // Settings › Agents is drawn again only when the agents changed.
+  const agents = JSON.stringify(state.snapshot.agents ?? []);
+  if (agents !== agentsDrawn) drawAgents(JSON.parse((agentsDrawn = agents)));
 
   // Drawing the tree again replaces the row the keyboard was on, so the keyboard moves to the row drawn in its place.
   const held = document.activeElement?.closest?.<HTMLElement>("#tree .node")?.dataset.path;
@@ -995,6 +1061,19 @@ function moodOf(pane: Pane, now: number) {
   return now - pane.heard < timing.quiet ? "active" : pane.unseen ? "ready" : "quiet";
 }
 
+/**
+ * Tells the system that an agent which says what it does waits for the
+ * person, or finished, while Deck is away: in the background, or hidden.
+ */
+function news(pane: Pane, mood: "blocked" | "ready") {
+  if (notifies !== "on" || (document.hasFocus() && !document.hidden)) return;
+  const title = pane.title.textContent || "Noema Deck";
+  const body = mood === "blocked" ? waits(pane.status.now!) : pane.status.now?.state === "error" ? "Failed" : "Finished";
+  // The window tells the system itself; a browser, once the person allowed it.
+  if (tauri) tauri.core.invoke("notify", { title, body }).catch(() => {});
+  else if (window.Notification?.permission === "granted") new Notification(title, { body, tag: String(pane.serial) });
+}
+
 /** Marks each open session as active, blocked, ready, quiet or ended. */
 function tick() {
   const now = Date.now();
@@ -1003,6 +1082,8 @@ function tick() {
   for (const pane of panes) {
     if (seen(pane)) pane.unseen = pane.fresh = false;
     const mood = moodOf(pane, now);
+    if (mood !== pane.told && (mood === "blocked" || mood === "ready") && pane.status.now) news(pane, mood);
+    pane.told = mood;
     moods.add(mood);
     const waiting = mood === "blocked" ? waits(pane.status.now!) : "";
     for (const dot of pane.dots ?? []) {
@@ -1011,7 +1092,7 @@ function tick() {
     }
     // Its tab says the same, and what it is, under the pointer.
     pane.mood.className = `dot ${mood}`;
-    const hint = [paneName(pane), waiting, sourceOf(pane.agent, pane.host, pane.folder), renamer(pane) && "Double-click to rename"].filter(Boolean).join("\n");
+    const hint = [paneName(pane), waiting, sourceOf(pane.agent, pane.host, pane.where ?? pane.folder), renamer(pane) && "Double-click to rename"].filter(Boolean).join("\n");
     if (hint !== pane.hint) pane.tab.title = pane.hint = hint;
     if (mood === "active") live.push(...(sessionByKey(pane.key)?.domains ?? []));
   }
@@ -1045,7 +1126,7 @@ function sessionRow(session: Session, domain: DomainId) {
   const title = el("div", { className: "title", textContent: session.title, title: `${session.title}\nDouble-click to rename` });
   const tools = el("div", { className: "tools" }, button("open", "Open", "Open in a terminal", () => openSession(session)));
   if (session.domains.includes(domain)) tools.append(removeButton(domain, session));
-  const folder = el("div", { className: "folder", title: `${AGENTS[session.agent]} · ${session.folder ?? "No folder"}` }, agentMark(session.agent), session.folder ?? "No folder");
+  const folder = el("div", { className: "folder", title: `${agentName(session)} · ${session.folder ?? "No folder"}` }, agentMark(session.agent), session.folder ?? "No folder");
   const when = el("div", { className: "when", textContent: ago(session.updated) });
   const row: Row = el("li", { className: "session" }, title, tools, folder, when, chips(session, domain));
   row.addEventListener("dblclick", (event) => !targetOf(event).closest("button, input") && rename(title, renamer(null, session)));
@@ -1145,7 +1226,7 @@ $("nested").addEventListener("change", () => {
 
 // Starting a session: choose an agent, a domain and a folder
 
-const starting = { anchor: null as HTMLElement | null, agent: "claude" as Agent, folder: "~" }; // What the starter opened from, the agent chosen in it, and the folder it offers on this machine.
+const starting = { anchor: null as HTMLElement | null, chosen: { agent: "claude" } as Chosen, folder: "~", face: "terminal" as Opening }; // What the starter opened from, the agent and face chosen in it, and the folder it offers on this machine.
 
 /**
  * Fits the starter to the machine chosen in it. On a host only Claude Code
@@ -1154,14 +1235,30 @@ const starting = { anchor: null as HTMLElement | null, agent: "claude" as Agent,
  */
 function fitStarter() {
   const host = listedHosts().find((item) => item.name === $("starter-host").value);
-  if (host) starting.agent = "claude";
-  agentChoice($("starter-agent"), starting.agent, (agent) => (starting.agent = agent!), undefined, host ? "claude" : undefined);
+  if (host) starting.chosen = { agent: "claude" };
+  const named = (state.snapshot.agents ?? []).map((agent) => agent.name);
+  agentChoice($("starter-agent"), starting.chosen, (chosen) => ((starting.chosen = chosen), faceChoice()), undefined, host ? "claude" : undefined, named);
+  faceChoice();
   $("starter-folder").value = host ? (host.folder ?? "~") : starting.folder;
   $("starter-folder").placeholder = host ? `Folder on ${host.name}, such as ~/project` : "Folder, such as ~/project";
   // The folders offered are this machine's.
   host ? $("starter-folder").removeAttribute("list") : $("starter-folder").setAttribute("list", "folders");
 }
 $("starter-host").addEventListener("change", fitStarter);
+
+/** Draws the choice of how the new session opens: as a chat, where its agent and machine allow one, or in a terminal, which an agent named in Settings has none of. */
+function faceChoice() {
+  const { agent } = starting.chosen;
+  const can = { chat: readable(agent ?? undefined, $("starter-host").value || null), terminal: agent !== "acp" };
+  if (!can[starting.face]) starting.face = can.chat ? "chat" : "terminal";
+  const faces = (["chat", "terminal"] as const).map((face) => {
+    const option = button(face === starting.face ? "on" : "", icon(face === "chat" ? "chat" : "shell"), face === "chat" ? "Start as a chat" : "Start in a terminal", () => ((starting.face = face), faceChoice()));
+    option.setAttribute("aria-pressed", String(face === starting.face));
+    option.disabled = !can[face];
+    return option;
+  });
+  $("starter-face").replaceChildren(...faces);
+}
 
 function openStarter(anchor: HTMLElement, domain?: DomainId | null) {
   if (!$("starter").hidden && starting.anchor === anchor) return closeStarter();
@@ -1176,7 +1273,10 @@ function openStarter(anchor: HTMLElement, domain?: DomainId | null) {
   $("folders").replaceChildren(...folders.map((value) => el("option", { value })));
   starting.folder = last ?? folders[0] ?? "~";
   $("starter-name").value = "";
-  starting.agent = state.snapshot.last_agent ?? "claude";
+  // An agent named in Settings is chosen by its name each time.
+  const used = state.snapshot.last_agent === "acp" ? "claude" : (state.snapshot.last_agent ?? "claude");
+  starting.chosen = { agent: firstAgent === "last" ? used : (firstAgent as Agent) };
+  starting.face = opensAs;
   // Where it runs: this machine, or a host, as the active pane is on one.
   const hosts = listedHosts();
   $("starter-host").replaceChildren(el("option", { value: "", textContent: "This Mac" }), ...hosts.map(({ name }) => el("option", { value: name, textContent: `On ${name}` })));
@@ -1201,7 +1301,8 @@ $("starter").addEventListener("submit", (event) => {
   const folder = $("starter-folder").value.trim();
   if (!folder) return toast("Enter a folder for the session.");
   closeStarter();
-  startSession(Number($("starter-domain").value), folder, $("starter-name").value.trim() || null, starting.agent, $("starter-host").value || undefined);
+  const { agent, acp } = starting.chosen;
+  startSession(Number($("starter-domain").value), folder, $("starter-name").value.trim() || null, agent!, { host: $("starter-host").value || undefined, acp, chat: starting.face === "chat" });
 });
 
 document.addEventListener("pointerdown", (event) => {
@@ -1217,7 +1318,7 @@ function openPicker() {
   state.picked.clear();
   $("picker-search").value = "";
   state.pickAgent = null;
-  agentChoice($("picker-agent"), null, (agent) => {
+  agentChoice($("picker-agent"), { agent: null }, ({ agent }) => {
     state.pickAgent = agent;
     renderPicker();
   }, "All");
@@ -1242,7 +1343,7 @@ function renderPicker() {
       const key = keyOf(session);
       const title = el("div", { className: "title", textContent: session.title, title: session.title });
       const when = el("div", { className: "when", textContent: ago(session.updated) });
-      const folder = el("div", { className: "folder", title: AGENTS[session.agent] }, agentMark(session.agent), session.folder ?? "No folder");
+      const folder = el("div", { className: "folder", title: agentName(session) }, agentMark(session.agent), session.folder ?? "No folder");
       const row = el("li", { className: "session pick", tabIndex: 0 }, title, when, folder, hit && saidLine(hit), chips(session));
       row.setAttribute("role", "option");
       const mark = () => {
@@ -1650,16 +1751,15 @@ function build(node: Tile): HTMLElement {
 }
 
 /**
- * The page for a group: a strip with its tabs, a button for one more, the
- * tools of the tab in front and the group's own, then its terminals, of
- * which the one in front shows.
+ * The page for a group: a strip with its tabs, a button for one more and the
+ * tools of the tab in front, then its terminals, of which the one in front
+ * shows. The group at the top right also holds the window's own tools.
  */
 function groupBox(leaf: Leaf) {
-  const act = (does: () => unknown) => () => {
+  const add = button("add", icon("add"), "New shell", () => {
     active = leaf.front;
-    return does();
-  };
-  const add = button("add", icon("add"), "New shell", act(() => openShell()));
+    return openShell();
+  });
   add.dataset.action = "new_shell";
   const tabs = el("div", { className: "tabs" }, ...leaf.tabs.map((pane) => pane.tab));
   tabs.setAttribute("role", "tablist");
@@ -1667,15 +1767,29 @@ function groupBox(leaf: Leaf) {
   tabs.addEventListener("wheel", (event) => (tabs.scrollLeft += event.deltaX || event.deltaY), { passive: true });
   const gap = el("span", { className: "gap" });
   const slot = el("span", { className: "slot" });
-  const right = button("", icon("right"), "Split right with a shell", act(() => split("row")));
-  const down = button("", icon("down"), "Split down with a shell", act(() => split("column")));
-  right.dataset.action = "split_right";
-  down.dataset.action = "split_down";
-  const strip = el("header", { className: "strip" }, tabs, add, gap, slot, el("i", { className: "rule" }), right, down);
+  const end = el("span", { className: "end" });
+  const strip = el("header", { className: "strip" }, tabs, add, gap, slot, end);
   const node = el("div", { className: "group" }, strip, ...leaf.tabs.map((pane) => pane.node));
-  leaf.box = { node, gap, slot };
+  leaf.box = { node, gap, slot, end };
   return node;
 }
+
+/**
+ * The window's own tools, once, at the right of the top strip, as in Claude's
+ * desktop app: the side panel's sections for the active pane, and the splits
+ * of its group.
+ */
+const sides = {
+  changes: button("side-tool", icon("changes"), "Changes", () => active && sideFor(active, "changes")),
+  files: button("side-tool", icon("folder"), "Files", () => active && sideFor(active, "files")),
+  web: button("side-tool", icon("web"), "Web", () => active && sideFor(active, "web")),
+};
+sides.changes.dataset.action = "changes";
+sides.files.dataset.action = "files";
+const splits = [button("split", icon("right"), "Split right with a shell", () => split("row")), button("split", icon("down"), "Split down with a shell", () => split("column"))];
+splits[0].dataset.action = "split_right";
+splits[1].dataset.action = "split_down";
+const windowTools = el("span", { className: "window-tools" }, el("i", { className: "rule" }), ...Object.values(sides), el("i", { className: "rule split" }), ...splits);
 
 /** Brings a tab into sight in its row, which scrolls once it is full. */
 function reveal(tab: HTMLElement) {
@@ -1750,8 +1864,9 @@ function arrange() {
     pane.again.hidden = !pane.ended && !kept;
     pane.again.title = kept ? `Reopen in the agent's own ${look.mode} colours` : "Run again";
     pane.again.setAttribute("aria-label", pane.again.title);
-    pane.locate.hidden = !sessionByKey(pane.key)?.domains.length;
   }
+  // The side panel shows this machine's files, and a host's are not on it.
+  for (const side of Object.values(sides)) side.hidden = Boolean(active?.host);
   $("shell-empty").hidden = shown.length > 0;
   if (state.view === "shell") {
     // The strips along the top stand in for a title bar: their empty part
@@ -1763,12 +1878,13 @@ function arrange() {
       const top = at.top - edge.top < 2;
       box!.gap.toggleAttribute("data-tauri-drag-region", top);
       box!.node.classList.toggle("corner", top && at.left - edge.left < 2);
+      if (top && edge.right - at.right < 2 && windowTools.parentElement !== box!.end) box!.end.append(windowTools);
       reveal(front.tab);
     }
-    for (const pane of shown) fitPane(pane);
-    // The terminal takes the keys, unless they are being typed somewhere else.
-    const elsewhere = document.activeElement?.matches("input, select") || ["settings", "picker", "starter", "namer", "connect"].some((id) => !$(id).hidden);
-    if (!elsewhere) active?.term.focus();
+    for (const pane of shown) pane.face.fit();
+    // The pane takes the keys, unless they are being typed somewhere else.
+    const elsewhere = document.activeElement?.matches("input, select, textarea, [contenteditable]") || ["settings", "picker", "starter", "namer", "connect"].some((id) => !$(id).hidden);
+    if (!elsewhere) active?.face.focus();
   }
   renderList();
   remember();
@@ -1798,7 +1914,9 @@ function remember() {
   const kept = panes.filter((pane) => sessionByKey(pane.key) || pane.shell);
   const open = kept.map((pane) => {
     const session = sessionByKey(pane.key);
-    const item = session ? { kind: "session", session: refOf(session) } : { kind: "shell", folder: pane.folder, name: pane.name ?? null, ...(pane.host && { host: pane.host }) };
+    const chat = pane as TermPane;
+    const draft = chat.chat ? chat.chat.draft() : chat.draft;
+    const item = session ? { kind: "session", session: refOf(session), ...(chat.reads && { chat: true }), ...(chat.runs === "chat" && { driven: true }), ...(draft && { draft }) } : { kind: "shell", folder: pane.folder, name: pane.name ?? null, ...(pane.host && { host: pane.host }) };
     return { ...item, keeper: pane.keeper };
   });
   // A group keeps the tabs that can open again, and goes when none can.
@@ -1834,9 +1952,13 @@ export async function reopen() {
     }
     const session = sessionByKey(keyOf(item.session));
     if (!session) return null;
-    const pane = paneFor(session);
-    // A session at work when Deck quit may still be: its keeper is found again.
-    return { pane, command: "open", args: { session: refOf(session), keeper: item.keeper } };
+    const pane = Object.assign(paneFor(session), { draft: item.draft });
+    if (item.chat) showChat(pane, true);
+    // A session at work when Deck quit may still be: its keeper is found
+    // again, as its terminal's program or as its chat's. One that was only
+    // read has no keeper, and runs nothing now either.
+    if (item.driven) converse(pane, item.keeper);
+    return { pane, command: item.driven || (item.chat && !item.keeper) ? null : "open", args: { session: refOf(session), keeper: item.keeper } };
   });
   // Turns the saved layout back into groups, leaving out the panes that could
   // not open. A pane alone, as Deck kept it before it had tabs, is a group of one.
@@ -1849,13 +1971,13 @@ export async function reopen() {
   reopened = true;
   arrange();
   for (const { pane, command, args } of opened.filter((item) => item !== null)) {
-    launch(pane, command, args).then((reply) => reply && follow(pane));
+    if (command) launch(pane, command, args).then((reply) => reply && follow(pane));
   }
 }
 
 /** The text a pane's terminal holds, for the self-test: the pane given, or one of those shown, by its place. */
 export function screenText(of: Pane | number = 0) {
-  const buffer = (typeof of === "number" ? shown[of] : of)?.term.buffer.active;
+  const buffer = ((typeof of === "number" ? shown[of] : of) as TermPane | undefined)?.term.buffer.active;
   if (!buffer) return "";
   const lines = Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)?.translateToString(true) ?? "");
   return lines.join("\n");
@@ -1880,12 +2002,243 @@ function showPane(pane: Pane, spot: Spot = "tab") {
 /** A new pane for a session, on its host if it has one. */
 const paneFor = (session: Session) => addPane(session.title, session.folder, keyOf(session), undefined, session.host);
 
-async function openSession(session: Session, spot: Spot = "tab") {
-  const open = panes.find((pane) => pane.key === keyOf(session));
-  if (open) return showPane(open, spot);
-  const pane = paneFor(session);
+/**
+ * Opens a session in a tab, or brings its tab forward. To `read`, or where
+ * sessions open so, it shows as a chat, and a session not yet open then runs
+ * nothing.
+ */
+async function openSession(session: Session, spot: Spot = "tab", read?: boolean) {
+  const open = panes.find((pane) => pane.key === keyOf(session)) as TermPane | undefined;
+  const pane = open ?? paneFor(session);
   showPane(pane, spot); // A pane is measured only while it is on screen.
+  // A tab already open keeps its face, unless its chat was asked for.
+  if (read ?? (!open && chatFirst(session.agent, session.host))) return showChat(pane, true);
+  if (!open && (await launch(pane, "open", { session: refOf(session) }))) follow(pane);
+}
+
+/** Whether Deck can show an agent's session as a chat: any agent's on this machine, and Claude Code's on a host. */
+// On a host, Deck starts only Claude Code, which also runs there as a chat.
+const readable = (agent?: Agent, host?: string | null) => !!agent && (!host || agent === "claude");
+/** Whether a session opens as a chat: where it can, once the person chose so in Settings. */
+// An agent named in Settings runs only as a chat.
+const chatFirst = (agent?: Agent, host?: string | null) => (opensAs === "chat" || agent === "acp") && readable(agent, host);
+type Opening = "chat" | "terminal";
+let opensAs = (kept("face") ?? "terminal") as Opening; // The face sessions open with, a choice about the layout kept with the window's.
+let notifies = kept("notify") ?? "on"; // Whether an agent that waits or finishes while Deck is away is told of.
+let wakesOn = kept("wake") ?? "open"; // Whether a chat starts its agent as it opens, or only once something is typed.
+let firstAgent = kept("first-agent") ?? "last"; // The agent New session offers first, or the one last used.
+let chatSize = kept("chat-size") ?? "14"; // The size of a chat's text, in pixels.
+document.documentElement.style.setProperty("--chat-size", `${chatSize}px`);
+
+/**
+ * Shows a session's tab as a chat, read from the agent's own record, or as
+ * its terminal again. A tab opened only to read starts its session once its
+ * terminal is wanted.
+ */
+async function showChat(pane: TermPane, on: boolean) {
+  if (!pane.key || !pane.faces || !panes.includes(pane)) return;
+  // An agent named in Settings has no terminal.
+  if (!on && pane.agent === "acp") return;
+  // The terminal runs the session itself, so the chat's agent ends first, unless it is at work.
+  if (!on && pane.runs === "chat" && atWork(pane)) return;
+  if (on && !pane.chat) {
+    const { makeChat } = await import("./chat");
+    if (pane.chat) return showChat(pane, on);
+    // A tab closed while the chat loaded has no use for one.
+    if (!panes.includes(pane)) return;
+    // A new session is known by the agent's own ID once the agent chose it.
+    const session = () => ({ agent: pane.key!.split("/")[0], id: pane.key!.split("/")[1] });
+    const asked = (error: Error) => toast(error.message);
+    // A session started in a folder as it was typed is told its full path once it is listed.
+    const folder = sessionByKey(pane.key)?.folder ?? pane.folder;
+    // This Mac's files are no host's: a chat on a host lists, opens and compares none.
+    const here = !pane.host;
+    const chat = makeChat(
+      folder,
+      {
+        agent: agentName(sessionByKey(pane.key) ?? { agent: session().agent as Agent }),
+        mark: () => agentMark(pane.agent, pane.host),
+        // Antigravity's rows as it runs are not its transcript's; an agent named in Settings has none Deck reads.
+        record: pane.agent === "antigravity" ? "own" : pane.agent === "acp" ? "none" : "same",
+        read: (bounds) => send<ChatReply>("chat", { command: "read", args: { session: session(), ...bounds } }),
+        open: here ? (path, line) => openTarget(path, line) : undefined,
+        changes: here ? () => (activate(pane), showSection("changes", true)) : undefined,
+        // A page on this Mac shows in the side panel, others in the browser.
+        web: (address) => (isLocal(address) ? openPage(address) : send("files", { command: "outside", args: { path: address } }).catch(asked)),
+        icon: (name) => icon(name as keyof typeof ICONS),
+        wake: () => converse(pane),
+        wakes: () => wakesOn === "open",
+        send: (text, pictures) => say(pane, text, pictures),
+        stop: () => pane.runs === "chat" && paneCall("interrupt", { pane: pane.id }).catch(asked),
+        answer: (ask, answer) => answerAsk(pane, ask, answer),
+        // An agent that takes a setting with its next turn tells it at once.
+        set: (setting, value) => pane.runs === "chat" && paneCall("set", { pane: pane.id, setting, value }).then((reply) => reply.events && pane.chat?.tell(reply.events), asked),
+        take: () => release(pane).then(() => pane.face.focus()),
+        terminal: () => showChat(pane, false),
+        names: here ? async () => (await send<FilesReply>("files", { command: "names", args: { folder } })).names ?? [] : undefined,
+        file: async (path) => (await send<FilesReply>("files", { command: "read", args: { path } }).catch(() => null))?.file?.picture ?? null,
+        picture: async (row, nth, from) => {
+          const found = (await send<ChatReply>("chat", { command: "picture", args: { session: session(), row, nth, from } }).catch(() => null))?.picture;
+          return found ? `data:${found.kind};base64,${found.data}` : null;
+        },
+        drafted: rememberSoon,
+        tell: toast,
+        subagent: (id) => send<ChatReply>("chat", { command: "agent", args: { session: session(), agent: id } }),
+        halt: (job) => pane.runs === "chat" && paneCall("halt", { pane: pane.id, job }).catch(asked),
+        fork:
+          pane.agent === "antigravity" || pane.agent === "acp" || pane.host
+            ? undefined
+            : (row, text, settings) => {
+                const listed = sessionByKey(pane.key);
+                if (listed) startSession(listed.domains[0], listed.folder ?? pane.folder ?? "~", `${listed.title} (fork)`, listed.agent, {}, { session: refOf(listed), row, text, settings });
+              },
+        // Claude Code keeps the files it edits as they were before each message.
+        restore: pane.agent === "claude" ? (row) => restoreFiles(pane, row) : undefined,
+        run: (code) => runBeside(pane, code),
+      },
+      pane.draft,
+      pane.wanted,
+    );
+    pane.chat = chat;
+    chat.set({ live: pane.runs === "chat", held: pane.runs === "terminal" });
+    if (pane.early) chat.tell(pane.early.splice(0));
+    pane.node.append(chat.node);
+  }
+  pane.reads = on;
+  pane.body.hidden = on;
+  pane.chat?.show(on);
+  [...pane.faces.children].forEach((face, at) => face.classList.toggle("on", at === (on ? 0 : 1)));
+  pane.face.focus();
+  rememberSoon();
+  if (on) return;
+  fitPane(pane);
+  // The face turns at once, and the session's program changes after.
+  if (pane.runs === "chat" && !(await release(pane))) return;
+  if (pane.asked) return;
+  pane.asked = true;
+  const session = await listed(pane);
+  pane.asked = false;
+  if (!session) return void (pane.begun && (await begin(pane, false)));
   if (await launch(pane, "open", { session: refOf(session) })) follow(pane);
+}
+
+/** Whether the agent a pane runs is at work, so it is not ended for the other face; says so when it is. */
+function atWork(pane: TermPane) {
+  const busy = ["active", "blocked"].includes(moodOf(pane, Date.now())) && Boolean(pane.status.now);
+  if (busy) toast("The agent is at work. Stop it, or wait for it.");
+  return busy;
+}
+
+/**
+ * Ends the program a session's tab runs, so the session's other face can run
+ * it, and leaves the tab. An agent at work is left to it: false then.
+ */
+async function release(pane: TermPane) {
+  const id = pane.id;
+  if (id === null) return true;
+  if (atWork(pane)) return false;
+  // What followed its output sees that the process is no longer the pane's.
+  Object.assign(pane, { id: null, keeper: null, asked: false, runs: undefined });
+  pane.status.clear();
+  pane.chat?.set({ live: false, held: false });
+  pane.term.reset();
+  await paneCall("close", { pane: id }).catch(() => {});
+  rememberSoon();
+  tick();
+  return true;
+}
+
+/**
+ * Runs a session's agent as a chat on its tab, with no terminal, or finds
+ * the one `keeper` still runs so, and passes on what it tells until it ends.
+ * True once it runs.
+ */
+function converse(pane: TermPane, keeper?: string | null) {
+  if (pane.runs === "chat") return Promise.resolve(true);
+  return (pane.starting ??= startChat(pane, keeper).finally(() => (pane.starting = undefined)));
+}
+
+async function startChat(pane: TermPane, keeper?: string | null) {
+  if (pane.asked) return false;
+  // Asked at once, so a terminal wanted meanwhile waits its turn.
+  pane.asked = true;
+  const session = await listed(pane);
+  pane.asked = false;
+  if (!session) return Boolean(pane.begun) && begin(pane, true);
+  pane.asked = true;
+  try {
+    const reply = await paneCall("open", { session: refOf(session), rows: pane.term.rows, cols: pane.term.cols, chat: true, keeper });
+    // A keeper that has gone ran a chat with nothing left to do: one starts when it is told something.
+    if (reply.pane === undefined || !panes.includes(pane)) {
+      if (reply.pane !== undefined) paneCall("close", { pane: reply.pane }).catch(() => {});
+      pane.asked = false;
+      return false;
+    }
+    Object.assign(pane, { id: reply.pane, keeper: reply.keeper ?? null, born: Date.now(), runs: "chat", ended: false });
+    pane.chat?.set({ live: true, held: false });
+    if (reply.events) hear(pane, reply.events);
+    rememberSoon();
+    listen(pane);
+    return true;
+  } catch (error) {
+    toast((error as Error).message);
+    pane.asked = false;
+    return false;
+  }
+}
+
+/** Passes on what a chat's agent tells, and marks the tab by it: at work, waiting for the person, or done. */
+function hear(pane: TermPane, events: NonNullable<PaneReply["events"]>) {
+  // A chat still on its way takes it once it is there.
+  if (pane.chat) pane.chat.tell(events);
+  else (pane.early ??= []).push(...events);
+  for (const event of events) {
+    // What the agent says of itself is no work.
+    if (event.event === "facts") continue;
+    if (event.event === "ask") pane.status.take(`state=blocked:kind=${event.ask === "question" ? "question" : "permission"}`);
+    else if (event.event === "turn") pane.status.take(`state=${event.failed ? "error" : "done"}`);
+    else if (pane.status.now?.state !== "blocked") pane.status.take("state=working");
+    if (event.event === "turn") pane.fresh = !seen(pane);
+  }
+  if (events.length) pane.heard = Date.now();
+  tick();
+}
+
+/** Follows a chat's agent until it ends or the tab lets it go. The tab stays, and reads the record again. */
+async function listen(pane: TermPane) {
+  const id = pane.id;
+  while (panes.includes(pane) && pane.id === id) {
+    const reply = await paneCall("read", { pane: id }).catch(() => null);
+    if (!reply || pane.id !== id) return;
+    // A new session goes by the ID its agent chose, from the moment it chose it.
+    if (reply.session) {
+      pane.key = keyOf(reply.session);
+      rememberSoon();
+    }
+    if (reply.events) hear(pane, reply.events);
+    if (reply.exited) {
+      Object.assign(pane, { id: null, keeper: null, asked: false, runs: undefined });
+      pane.status.clear();
+      pane.chat?.set({ live: false, held: false, said: reply.note ?? "" });
+      rememberSoon();
+      return tick();
+    }
+  }
+}
+
+/** Tells a chat's agent what was typed, with the pictures attached, starting the agent if the tab runs none. */
+async function say(pane: TermPane, text: string, pictures: Picture[]) {
+  if (!(await converse(pane))) return pane.chat?.set({ live: false, held: pane.runs === "terminal", said: "The agent did not start." });
+  pane.status.take("state=working");
+  tick();
+  // A send the agent cannot take ends its turn at once.
+  paneCall("send", { pane: pane.id, text, pictures }).then((reply) => reply.events?.length && hear(pane, reply.events), (error) => toast(error.message));
+}
+
+function answerAsk(pane: TermPane, ask: string, answer: ChatAnswer) {
+  pane.status.take("state=working");
+  tick();
+  paneCall("answer", { pane: pane.id, ask, ...answer }).catch((error) => toast(error.message));
 }
 
 /** Makes `pane` the one the keys go to, marked as such while more than one is on screen. */
@@ -1899,7 +2252,7 @@ function activate(pane: Pane) {
 }
 
 /** Shows a section of the side panel for `pane`, or hides it when it already shows for that pane. */
-function sideFor(pane: Pane, section: "changes" | "files") {
+function sideFor(pane: Pane, section: "changes" | "files" | "web") {
   const showing = sectionShown(section) && active === pane;
   activate(pane);
   if (showing) return showSection(section, false);
@@ -1907,9 +2260,9 @@ function sideFor(pane: Pane, section: "changes" | "files") {
   showSection(section, true);
 }
 
-/** Lights each pane's side buttons while their section shows for it. */
+/** Lights the side buttons while their section shows, which is for the active pane. */
 function markSides() {
-  for (const pane of panes) for (const section of ["changes", "files"] as const) pane.sides[section].classList.toggle("on", sectionShown(section) && pane === active);
+  for (const section of ["changes", "files", "web"] as const) sides[section].classList.toggle("on", sectionShown(section));
 }
 document.addEventListener("deck-side", markSides);
 
@@ -1930,9 +2283,9 @@ async function contextOf(pane: Pane | null) {
   if (pane.id === null) return null;
   const { folder } = await paneCall("folder", { pane: pane.id }).catch(() => ({ folder: undefined }));
   if (!folder) return null;
-  // A shell's header names where it is now, as it changes folder.
+  // A shell's tab names where it is now, as it changes folder.
   const shown = folder.replace(/^\/Users\/[^/]+/, "~");
-  if (pane.shell && pane.sub.textContent !== shown) pane.sub.textContent = shown;
+  if (pane.shell) pane.where = shown;
   return { root: folder, session: null };
 }
 
@@ -1966,7 +2319,7 @@ function goToPane(by: number | "left" | "right" | "up" | "down") {
   }
   if (!to) return;
   activate(to);
-  to.term.focus();
+  to.face.focus();
 }
 
 /** Splits the active pane's group with a shell where that pane works now: to the right ("row") or below ("column"). */
@@ -1981,33 +2334,97 @@ function split(dir: Direction) {
  * Beside a pane on a host it opens on that host, as it does given a `host`,
  * by a name Deck knows or an address.
  */
-async function openShell(folder?: string | null, how: Direction | "tab" = "tab", name?: string, host = folder ? undefined : active?.host) {
+async function openShell(folder?: string | null, how: Direction | "tab" = "tab", name?: string, host = folder ? undefined : active?.host): Promise<TermPane | null> {
   const beside = folder || host ? null : active?.id ?? null;
   // On a host, no folder asks for the one kept for it, or its home.
   folder ??= host ? "" : active?.folder ?? state.snapshot.last_folder ?? "~";
   const pane = Object.assign(addPane(name ?? host ?? "Shell", folder, null, undefined, host), { shell: true, name });
   showPane(pane, how);
   const reply = await launch(pane, "shell", { folder, beside, host });
-  if (!reply) return;
+  if (!reply) return null;
   pane.folder = reply.folder ?? folder;
-  pane.sub.textContent = whereOf(host, pane.folder);
   follow(pane);
+  return pane;
 }
 
-/** Starts a new session with `agent` in a domain, under `name` if one is given, and opens it in a pane. */
-async function startSession(domain: DomainId, folder: string, name: string | null, agent: Agent = "claude", host?: string) {
+/** Runs a chat's shell block in a shell that waits in the session's folder, opening one below the chat if none does. */
+async function runBeside(chat: TermPane, code: string) {
+  const folder = sessionByKey(chat.key)?.folder ?? chat.folder;
+  let open: TermPane | undefined;
+  // A chat on a host runs its blocks in a shell there.
+  for (const pane of panes as TermPane[]) {
+    if (folder && pane.shell && pane.id !== null && pane.host === chat.host && (await waitsIn(pane, folder))) {
+      open = pane;
+      break;
+    }
+  }
+  const shell = open ?? (await openShell(folder, "column", undefined, chat.host));
+  if (!shell || shell.id === null) return;
+  if (open) showPane(open, "tab");
+  const typed = code.trim().split("\n").join("\r");
+  paneCall("write", { pane: shell.id, data: `${typed}\r` }).catch((error) => toast(error.message));
+  shell.face.focus();
+}
+
+/** Whether the shell `pane` waits at its prompt in `folder`: one on this Mac as the core finds it now, one on a host as far as its output tells. */
+async function waitsIn(pane: TermPane, folder: string) {
+  if (pane.host) return moodOf(pane, Date.now()) !== "active" && pane.term.buffer.active.type === "normal" && shortPath(pane.where ?? pane.folder ?? "") === shortPath(folder);
+  return Boolean((await paneCall("waits", { pane: pane.id, folder }).catch(() => null))?.prompt);
+}
+
+/** Puts the files a chat's agent changed back as they were before the row `row`, starting the agent if the tab runs none. */
+async function restoreFiles(pane: TermPane, row: string) {
+  if (!(await converse(pane))) return;
+  paneCall("restore", { pane: pane.id, row }).catch((error) => toast(error.message));
+}
+
+/**
+ * Starts a new session with `agent` in a domain, under `name` if one is
+ * given, and opens it in a pane. A fork of a session runs as a chat that
+ * holds what came before the row it forks from, with that row's words typed.
+ */
+async function startSession(domain: DomainId, folder: string, name: string | null, agent: Agent = "claude", { host, acp, chat: asked }: { host?: string; acp?: string; chat?: boolean } = {}, fork?: { session: SessionKey; row: string; text: string; settings: Record<string, string> }) {
   const pane = addPane(name ?? "New session", folder, null, agent, host);
   showPane(pane);
-  const reply = await launch(pane, "start", { domain, agent, folder, name, host });
-  if (!reply) return;
-  pane.key = keyOf(reply.session!);
-  follow(pane);
-  await run("snapshot");
+  const chat = !!fork || (asked ?? chatFirst(agent, host));
+  pane.draft = fork?.text;
+  pane.wanted = fork?.settings;
+  pane.begun = { domain, agent, folder, name, host, acp, fork: fork && { session: fork.session, row: fork.row } };
+  if (!(await begin(pane, chat))) return;
   arrange();
+  if (chat) showChat(pane, true);
+}
+
+/** The session `pane` runs. One begun there is asked for again: since the last snapshot its agent may have stored it, or the core let it go with its program. */
+async function listed(pane: TermPane) {
+  if (pane.begun) await run("snapshot");
+  return sessionByKey(pane.key);
+}
+
+/**
+ * Starts `pane`'s new session as it was begun, as a chat or in its terminal.
+ * An agent stores a session only once it is told something, and one the pane
+ * let go before then is gone, so a new session that changes face starts again.
+ */
+async function begin(pane: TermPane, chat: boolean) {
+  const reply = await launch(pane, "start", { ...pane.begun, chat });
+  if (!reply) return false;
+  pane.key = keyOf(reply.session!);
+  if (chat) {
+    // Its agent runs with no terminal, and tells its chat what it does.
+    pane.runs = "chat";
+    pane.chat?.set({ live: true, held: false });
+    listen(pane);
+  } else {
+    follow(pane);
+  }
+  await run("snapshot");
+  return true;
 }
 
 /** Asks the core to run a process in a pane. Resolves to the reply, or to null when refused. */
-async function launch(pane: Pane, command: string, args: object) {
+async function launch(pane: TermPane, command: string, args: object) {
+  pane.asked = true;
   try {
     const { rows, cols } = pane.term;
     const light = look.mode === "light";
@@ -2016,7 +2433,8 @@ async function launch(pane: Pane, command: string, args: object) {
       paneCall("close", { pane: reply.pane }).catch(() => {});
       return null;
     }
-    Object.assign(pane, { id: reply.pane, keeper: reply.keeper ?? null, born: Date.now(), light: pane.host ? undefined : light });
+    Object.assign(pane, { id: reply.pane, keeper: reply.keeper ?? null, born: Date.now(), light: pane.host ? undefined : light, runs: "terminal", ended: false });
+    pane.chat?.set({ live: false, held: true });
     if (reply.note) toast(reply.note);
     // A keeper found again sends what it kept. The questions in it were
     // answered long ago, and the answers would now reach the program as typing.
@@ -2037,23 +2455,14 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
   const mark = agentMark(agent, host);
   mark.setAttribute("aria-label", AGENTS[agent!] ?? "Shell");
   const title = el("span", { className: "title", textContent: name });
-  const sub = el("span", { className: "sub", textContent: whereOf(host, folder) });
   const body = el("div", { className: "term" });
   // Its parts are made one after another below, as each needs the pane to act on.
-  const pane = { serial: ++serials, id: null, key, keeper: null, agent, folder, host, title, dots: [], ended: false, heard: Date.now(), sent: Promise.resolve(), wheel: 0 } as unknown as Pane;
+  const pane = { serial: ++serials, id: null, key, keeper: null, agent, folder, host, title, dots: [], ended: false, heard: Date.now(), sent: Promise.resolve(), wheel: 0 } as unknown as TermPane;
   pane.status = new Status();
-  pane.locate = button("", icon("locate"), "Show on the map", () => locate(pane));
   pane.again = button("", icon("again"), "Run again", () => restart(pane));
-  pane.sides = {
-    changes: button("side-tool", icon("changes"), "Changes", () => sideFor(pane, "changes")),
-    files: button("side-tool", icon("folder"), "Files", () => sideFor(pane, "files")),
-  };
-  pane.sides.changes.dataset.action = "changes";
-  pane.sides.files.dataset.action = "files";
-  // The side panel shows this machine's files, and a host's are not on it.
-  for (const side of Object.values(pane.sides)) side.hidden = Boolean(host);
-  pane.sub = sub;
-  pane.tools = el("span", { className: "tools" }, sub, pane.locate, pane.again, pane.sides.changes, pane.sides.files);
+  pane.body = body;
+  if (readable(agent, host)) pane.faces = el("span", { className: "faces", hidden: agent === "acp" }, button("", icon("chat"), "Chat", () => showChat(pane, true)), button("on", icon("shell"), "Terminal", () => showChat(pane, false)));
+  pane.tools = el("span", { className: "tools" }, pane.faces, pane.again);
   // Its tab: the agent's sign with how it is doing in its corner, its name, and a button to close it.
   pane.mood = el("span", { className: "dot idle" });
   const close = button("close", icon("close"), "Stop and close", () => stopPane(pane));
@@ -2063,7 +2472,7 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
   // carry it. The click that ends it gives the keys back to the terminal.
   const onTab = (event: MouseEvent) => !targetOf(event).closest("button, input");
   pane.tab.addEventListener("pointerdown", (event) => event.button === 0 && onTab(event) && (active !== pane || !shown.includes(pane)) && showPane(pane));
-  pane.tab.addEventListener("click", (event) => onTab(event) && pane.term.focus());
+  pane.tab.addEventListener("click", (event) => onTab(event) && pane.face.focus());
   pane.tab.addEventListener("auxclick", (event) => event.button === 1 && stopPane(pane));
   pane.tab.addEventListener("dblclick", (event) => onTab(event) && rename(title, renamer(pane)));
   carriable(pane.tab, () => ({ pane, session: sessionByKey(pane.key) }));
@@ -2079,6 +2488,7 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
   // keyboard protocol), so ⇧⏎ or ⌃⏎ reach it as themselves, as in iTerm2.
   const options = { cursorBlink: true, scrollback: 5000, smoothScrollDuration: 120, macOptionClickForcesSelection: true, allowProposedApi: true, vtExtensions: { kittyKeyboard: true } };
   pane.term = new Terminal({ ...options, linkHandler, ...look.terminal });
+  pane.tone = look.tone ?? undefined;
   pane.fit = new FitAddon();
   pane.term.loadAddon(pane.fit);
   pane.search = new SearchAddon();
@@ -2165,6 +2575,22 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
     fitPane(pane);
   });
   pane.watch.observe(body);
+  // While its chat shows, the keys go there, and the terminal's own text is left as it is.
+  pane.face = {
+    focus: () => (pane.reads ? pane.chat!.focus() : pane.term.focus()),
+    fit: () => fitPane(pane),
+    // A program on the alternate screen draws all of it, and keeps what it drew.
+    clear: () => !pane.reads && pane.term.buffer.active.type === "normal" && pane.term.clear(),
+    find: () => !pane.reads && openFind(pane),
+    drop: (paths) => (pane.reads ? pane.chat!.drop(paths) : pastePaths(pane, paths)),
+    restyle: (turned) => restyle(pane, turned),
+    foreign: () => foreign(pane),
+    close() {
+      pane.chat?.show(false);
+      pane.watch.disconnect();
+      pane.term.dispose();
+    },
+  };
   pane.node.addEventListener("focusin", () => active !== pane && activate(pane));
   panes.push(pane);
   labelKeys();
@@ -2172,7 +2598,7 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
 }
 
 /** Sends text to a pane's process as if typed. Keystrokes go one after another, so they arrive in the order typed. */
-function type(pane: Pane, data: string) {
+function type(pane: TermPane, data: string) {
   if (pane.replaying) return;
   pane.sent = pane.sent.then(() => paneCall("write", { pane: pane.id, data })).catch(() => {});
 }
@@ -2186,7 +2612,7 @@ function type(pane: Pane, data: string) {
  * keys on the alternate screen. The scrollback of a shell stays xterm.js's.
  * Returns whether xterm.js should handle the event after all.
  */
-function wheel(pane: Pane, event: WheelEvent) {
+function wheel(pane: TermPane, event: WheelEvent) {
   const { term } = pane;
   const core = coreOf(term);
   const mouse = term.modes.mouseTrackingMode !== "none";
@@ -2259,7 +2685,7 @@ function catchLateText(term: Terminal) {
  * type, ignoring case unless the text has a capital; ⏎ and ⌘G go to the next
  * match, with ⇧ to the one before, and ⎋ closes it.
  */
-function findBar(pane: Pane) {
+function findBar(pane: TermPane) {
   const input = el("input", { type: "text", placeholder: "Find", spellcheck: false, autocomplete: "off" });
   input.setAttribute("aria-label", "Find in the pane");
   const count = el("span", { className: "count" });
@@ -2289,21 +2715,21 @@ function findBar(pane: Pane) {
   return { node, input, count };
 }
 
-function openFind(pane: Pane) {
+function openFind(pane: TermPane) {
   pane.find.node.hidden = false;
   pane.find.input.focus();
   pane.find.input.select();
   if (pane.find.input.value) seekIn(pane, 1, true);
 }
 
-function closeFind(pane: Pane) {
+function closeFind(pane: TermPane) {
   pane.find.node.hidden = true;
   pane.search.clearDecorations();
   pane.term.focus();
 }
 
 /** Goes to the next match, `by` 1, or the one before, -1. As one types, the match under way grows instead. */
-function seekIn(pane: Pane, by: number, incremental = false) {
+function seekIn(pane: TermPane, by: number, incremental = false) {
   const { input, node, count } = pane.find;
   const text = input.value;
   node.classList.remove("missing");
@@ -2346,7 +2772,7 @@ const PATH_LINK = /(?:~|\.{1,2})?\/[^\s<>"'`()[\]{}|]+|[\w@+-][\w.@+-]*\/[^\s<>"
 const KEPT = 5000; // Milliseconds a pane remembers whether a path names something.
 
 /** The links in the text around buffer row `row`, counted from 1, as xterm.js asks for them. */
-async function textLinks(pane: Pane, row: number): Promise<ILink[]> {
+async function textLinks(pane: TermPane, row: number): Promise<ILink[]> {
   const { text, cells } = lineAround(pane.term.buffer.active, row - 1);
   const trim = (match: RegExpExecArray) => {
     const found = match[0].replace(/[.,;:!?'")\]}>]+$/, "");
@@ -2389,7 +2815,7 @@ function lineAround(buffer: IBuffer, row: number) {
 }
 
 /** Asks the core which of `texts` name a file or a folder, and answers by text. */
-async function located(pane: Pane, texts: string[]) {
+async function located(pane: TermPane, texts: string[]) {
   const now = Date.now();
   const known = (pane.located ??= new Map());
   if (known.size > 1000) known.clear();
@@ -2405,7 +2831,7 @@ async function located(pane: Pane, texts: string[]) {
  * Opens the link under the pointer on ⌘-click, Control-click elsewhere than
  * macOS, before xterm.js passes the click to a program that asked for the mouse.
  */
-function followLink(pane: Pane, event: MouseEvent) {
+function followLink(pane: TermPane, event: MouseEvent) {
   if (!(mac ? event.metaKey : event.ctrlKey) || event.button !== 0 || pane.id === null) return;
   const core = coreOf(pane.term);
   const link = core.linkifier?.currentLink?.link;
@@ -2429,7 +2855,7 @@ function followLink(pane: Pane, event: MouseEvent) {
  * gives, as `src/main.rs:12:5`, or `file:///…#L12`. A web address or an app
  * names none.
  */
-function fileOf(pane: Pane, text: string) {
+function fileOf(pane: TermPane, text: string) {
   if (pane.host) return null; // Its files are not on this machine.
   const address = text.startsWith("file://");
   const path = address ? decodeURIComponent(text.replace(/^file:\/\/[^/]*/, "").split(/[?#]/)[0]) : pane.located?.get(text)?.path;
@@ -2440,19 +2866,23 @@ function fileOf(pane: Pane, text: string) {
 
 const SPECIAL = /[\s!"#$&'()*;<=>?[\\\]^`{|}~]/g; // What a shell reads as more than itself.
 
-/**
- * Pastes the paths of files dropped at `x`, `y` on a pane, as Terminal does:
- * a shell's special characters escaped, and a space after them. A paste of a
- * picture's path is how Claude Code takes a dropped picture. True when a pane
- * took them.
- */
+/** Gives the files dropped at `x`, `y` to the pane there, by their paths. True when a pane took them. */
 export function dropFiles(paths: string[], x: number, y: number) {
-  const pane = panes.find((item) => item.id !== null && item.node.contains(document.elementFromPoint(x, y)));
+  const pane = panes.find((item) => (item.id !== null || (item as TermPane).reads) && item.node.contains(document.elementFromPoint(x, y)));
   if (!pane || !paths.length) return false;
   activate(pane);
+  pane.face.drop(paths);
+  return true;
+}
+
+/**
+ * Pastes paths into a pane's terminal, as Terminal does with dropped files: a
+ * shell's special characters escaped, and a space after them. A paste of a
+ * picture's path is how Claude Code takes a dropped picture.
+ */
+function pastePaths(pane: TermPane, paths: string[]) {
   pane.term.focus();
   pane.term.paste(`${paths.map((path) => path.replace(SPECIAL, "\\$&")).join(" ")} `);
-  return true;
 }
 
 // The window takes files dropped on it from Finder, and says where, in the
@@ -2482,13 +2912,13 @@ const MAC_KEYS: Record<string, string> = {
 const FULL_KEYS: Record<string, string | undefined> = { "shift+Enter": undefined, "alt+Enter": "\x1b[13;3u" };
 
 /** Whether the pane's program asked to be told of keys in full. */
-const fullKeys = (pane: Pane) => Boolean(coreOf(pane.term).coreService.kittyKeyboard?.flags);
+const fullKeys = (pane: TermPane) => Boolean(coreOf(pane.term).coreService.kittyKeyboard?.flags);
 
 /** The keys that change what another means, in the order a key is written with them. */
 const HELD = ["meta", "alt", "shift", "ctrl"] as const;
 
 /** Types what a Mac terminal sends for `event`, if it is one of those keys. True when it was. */
-function macKey(pane: Pane, event: KeyboardEvent) {
+function macKey(pane: TermPane, event: KeyboardEvent) {
   if (event.type !== "keydown") return false;
   const held = HELD.filter((name) => event[`${name}Key`]);
   const key = held.length === 1 ? `${held[0]}+${event.key}` : "";
@@ -2504,7 +2934,7 @@ function macKey(pane: Pane, event: KeyboardEvent) {
  * Terminal and iTerm2, where ⌘A selects all the pane holds. Told of keys in
  * full, a program would otherwise take ⌘C or ⌘Q, and the menu never hear it.
  */
-function menuKey(pane: Pane, event: KeyboardEvent) {
+function menuKey(pane: TermPane, event: KeyboardEvent) {
   if (!mac || !event.metaKey) return false;
   if (event.type === "keydown" && pressedKey(event) === "meta+KeyA") pane.term.selectAll();
   return true;
@@ -2524,16 +2954,18 @@ tauri?.app
 const scheme = () => `\x1b[?997;${look.mode === "dark" ? 1 : 2}n`;
 
 /** Copies the pane's output to its terminal until the process ends or the pane closes. */
-async function follow(pane: Pane) {
+async function follow(pane: TermPane) {
+  const id = pane.id;
   while (panes.includes(pane)) {
     let reply: PaneReply;
     try {
-      reply = await paneCall("read", { pane: pane.id });
+      reply = await paneCall("read", { pane: id });
     } catch {
       return;
     }
-    // Closing a pane ends its last read, which then has nothing to show.
-    if (!panes.includes(pane)) return;
+    // Closing a pane ends its last read, which then has nothing to show, and
+    // so does a tab that let its terminal's program go to run its chat's.
+    if (!panes.includes(pane) || pane.id !== id) return;
     if (reply.data) {
       if (pane.host && pane.heard <= pane.born) checkHosts(); // Its first words: the connection is open.
       pane.heard = Date.now();
@@ -2554,6 +2986,9 @@ async function follow(pane: Pane) {
       // A process that ends at once most likely failed, and what it printed says why.
       if (Date.now() - pane.born > timing.linger) return closePane(pane);
       pane.ended = true;
+      // The session is free for its chat to run.
+      Object.assign(pane, { runs: undefined, asked: false });
+      pane.chat?.set({ live: false, held: false });
       pane.term.write("\r\n\x1b[2mEnded.\x1b[0m\r\n");
       return arrange();
     }
@@ -2568,10 +3003,14 @@ async function follow(pane: Pane) {
  * again, an agent maybe everything it shows, which is kept off the screen
  * until it is done.
  */
-function fitPane(pane: Pane) {
+function fitPane(pane: TermPane) {
   const { term } = pane;
+  // A terminal out of sight, behind its chat or another tab, has no box, and
+  // xterm.js would fit it to two columns and one row, which its program would
+  // then draw for. It keeps its size until it shows again.
+  if (!pane.body.offsetWidth || !pane.body.offsetHeight) return;
   const size = pane.fit.proposeDimensions();
-  if (!size || isNaN(size.cols) || isNaN(size.rows) || (size.cols === term.cols && size.rows === term.rows)) return;
+  if (!size || (size.cols === term.cols && size.rows === term.rows)) return;
   const place = pane.held ? pane.held.place : placeOf(term);
   pane.fit.fit();
   goBack(term, place);
@@ -2581,14 +3020,14 @@ function fitPane(pane: Pane) {
 }
 
 /** Keeps what a pane's program draws off the screen until it pauses, or for long enough. */
-function holdRedraw(pane: Pane, place: Place) {
+function holdRedraw(pane: TermPane, place: Place) {
   pane.held ??= { place, top: 0, data: "", timer: 0, until: Date.now() + REDRAW.most };
   pane.held.top = pane.term.buffer.active.viewportY;
   waitRedraw(pane, REDRAW.start);
 }
 
 /** Shows what a pane holds after `wait` milliseconds more without output, or once it has held it long enough. */
-function waitRedraw(pane: Pane, wait: number) {
+function waitRedraw(pane: TermPane, wait: number) {
   const held = pane.held;
   if (!held) return;
   clearTimeout(held.timer);
@@ -2596,7 +3035,7 @@ function waitRedraw(pane: Pane, wait: number) {
 }
 
 /** Shows what a pane's program drew while held, all at once, and the reader where they were. */
-function showRedraw(pane: Pane) {
+function showRedraw(pane: TermPane) {
   const held = pane.held;
   if (!held) return;
   clearTimeout(held.timer);
@@ -2712,8 +3151,7 @@ function closePane(pane: Pane) {
       .catch(() => {})
       .then(() => run("snapshot"));
   }
-  pane.watch.disconnect();
-  pane.term.dispose();
+  pane.face.close();
   for (const part of [pane.node, pane.tab, pane.tools]) part.remove();
   panes.splice(panes.indexOf(pane), 1);
   // The tab that comes forward in its group takes the keys, and the map takes over when no pane is left.
@@ -2729,7 +3167,7 @@ async function restart(pane: Pane) {
   const session = sessionByKey(pane.key);
   if (!panes.includes(pane) || (!session && !pane.shell)) return;
   const fresh = Object.assign(addPane(paneName(pane), pane.folder, pane.key, pane.agent, pane.host), { shell: pane.shell, name: pane.name });
-  fresh.sub.textContent = pane.sub.textContent; // Where a shell has moved to since it started.
+  fresh.where = pane.where; // Where a shell has moved to since it started.
   // The new pane takes the old one's tab place before the old one closes.
   const group = leafOf(pane)?.leaf;
   if (group) {
@@ -2748,7 +3186,7 @@ async function restart(pane: Pane) {
 const THEMED = new Set<Agent | undefined>(["claude", "antigravity"]);
 
 /** Whether a pane's agent draws in the colours of the mode it started in, which Deck has since left. */
-const foreign = (pane: Pane) => THEMED.has(pane.agent) && pane.light !== undefined && pane.light !== (look.mode === "light") && !pane.hears;
+const foreign = (pane: TermPane) => THEMED.has(pane.agent) && pane.light !== undefined && pane.light !== (look.mode === "light") && !pane.hears;
 
 /**
  * Whether such a pane can start again on its session, to take its agent's own
@@ -2756,7 +3194,7 @@ const foreign = (pane: Pane) => THEMED.has(pane.agent) && pane.light !== undefin
  * found again.
  */
 const reopens = (pane: Pane) =>
-  foreign(pane) && !pane.ended && Boolean(sessionByKey(pane.key)) && !state.snapshot.waiting.some((session) => keyOf(session) === pane.key);
+  (pane as TermPane).runs === "terminal" && pane.face.foreign() && !pane.ended && Boolean(sessionByKey(pane.key)) && !state.snapshot.waiting.some((session) => keyOf(session) === pane.key);
 
 /**
  * How a pane's terminal is drawn. An agent that draws for the other mode
@@ -2765,37 +3203,59 @@ const reopens = (pane: Pane) =>
  * the agent names in full are, and text still too faint is shifted until it
  * reads. A theme with one mode borrows the other's sixteen from the first theme.
  */
-function dressOf(pane: Pane) {
+function dressOf(pane: TermPane) {
   if (!foreign(pane)) return look.terminal;
   const mode = pane.light ? "light" : "dark";
   const own = look.theme?.terminal[mode] ?? [...themes.values()][0].terminal[mode] ?? {};
   return { ...look.terminal, theme: { ...look.terminal?.theme, ...turnedPalette(own) }, minimumContrastRatio: 4.5 };
 }
 
+/** Takes a new look on in a pane's terminal, and tells a program that asked when the page turned light or dark. */
+function restyle(pane: TermPane, turned: boolean) {
+  dress(pane);
+  // The graphics card keeps each glyph drawn in its colours, which a new
+  // palette or contrast leaves stale until they are drawn again.
+  pane.term.clearTextureAtlas();
+  fitPane(pane);
+  if (pane.hears && turned && pane.id !== null && !pane.ended) type(pane, scheme());
+}
+
 /**
  * Dresses a pane's terminal for the look. An agent that keeps the other
  * mode's colours goes on working: what it has drawn is turned over, and
- * turned back once the look is its own again.
+ * turned back once the look is its own again. What any program has drawn
+ * takes the look's tone, given its own colours back first.
  */
-function dress(pane: Pane) {
+function dress(pane: TermPane) {
   Object.assign(pane.term.options, dressOf(pane));
-  if (foreign(pane) === Boolean(pane.turned)) return;
-  pane.turned = !pane.turned;
-  turnCells(pane.term);
+  const over = foreign(pane);
+  const [was, tone] = [pane.tone, look.tone ?? undefined];
+  const turn = over !== Boolean(pane.turned);
+  if (!turn && was?.keep === tone?.keep && was?.ground === tone?.ground) return;
+  Object.assign(pane, { turned: over, tone });
+  const onward = painting(turn, tone);
+  recolourCells(pane.term, (colour, ground) => {
+    const own = was ? toned(colour, ground, was, true) : colour;
+    return onward ? onward(own, ground) : own;
+  });
 }
 
-/** What reaches a pane's terminal of what its program wrote: as written, or with its colours turned over for the other mode. */
-function asDrawn(pane: Pane, data: string) {
+/** What becomes of colours a program names in full: turned over, softened, both or neither. */
+function painting(over: boolean, tone?: Tone): Recolour | null {
+  if (!over && !tone) return null;
+  return (colour, ground) => {
+    const shown = over ? turned(colour, ground) : colour;
+    return tone ? toned(shown, ground, tone) : shown;
+  };
+}
+
+/** What reaches a pane's terminal of what its program wrote: as written, or with its colours redrawn. */
+function asDrawn(pane: TermPane, data: string) {
   const whole = (pane.cut ?? "") + data;
-  const { text, rest } = pane.turned ? turnText(whole) : { text: whole, rest: "" };
+  const recolour = painting(Boolean(pane.turned), pane.tone);
+  const { text, rest } = recolour ? recolourText(whole, recolour) : { text: whole, rest: "" };
   pane.cut = rest;
   return text;
-}
-
-function locate(pane: Pane) {
-  const domain = sessionByKey(pane.key)?.domains[0];
-  show("map");
-  if (domain !== undefined) focus(domain);
 }
 
 // Keys
@@ -2821,11 +3281,11 @@ const SHORTCUTS: Record<string, () => unknown> = {
   next_open: () => goToTab(1),
   previous_open: () => goToTab(-1),
   needs_you: () => goToWaiting(),
+  face: () => state.view === "shell" && active && showChat(active as TermPane, !(active as TermPane).reads),
   new_shell: () => openShell(),
   connect: () => openConnect(),
-  // A program on the alternate screen draws all of it, and keeps what it drew.
-  clear: () => active?.term.buffer.active.type === "normal" && active.term.clear(),
-  find: () => state.view === "shell" && active && openFind(active),
+  clear: () => active?.face.clear(),
+  find: () => state.view === "shell" && active?.face.find(),
   // A sheet in front closes first; out of the terminal there is no pane to close.
   close_pane: () => closeFront() || (state.view === "shell" && active && stopPane(active)),
   reopen_pane: () => reopenClosed(),
@@ -2928,18 +3388,11 @@ window.deckTest = () => import("./selftest");
 
 // The desktop window on macOS draws under its title bar, where the window's buttons sit.
 document.body.classList.toggle("overlaid", Boolean(tauri) && navigator.userAgent.includes("Mac"));
-// A new look repaints the map and restyles every terminal.
-let shownMode: typeof look.mode = null; // Light or dark, as the terminals were last told.
+// A new look repaints the map and restyles every pane.
+let shownMode: typeof look.mode = null; // Light or dark, as the panes were last told.
 watch(({ painter, mode }) => {
   map.paintWith(painter);
-  for (const pane of panes) {
-    dress(pane);
-    // The graphics card keeps each glyph drawn in its colours, which a new
-    // palette or contrast leaves stale until they are drawn again.
-    pane.term.clearTextureAtlas();
-    fitPane(pane);
-    if (pane.hears && shownMode && mode !== shownMode && pane.id !== null && !pane.ended) type(pane, scheme());
-  }
+  for (const pane of panes) pane.face.restyle(Boolean(shownMode) && mode !== shownMode);
   shownMode = mode;
   restyleMonitor();
   // A pane whose agent kept the old colours gains its button to reopen it in its own, and one that is in step again loses it.
@@ -2949,6 +3402,22 @@ setupSettings({
   appearance: (appearance) => run("set_appearance", { appearance }),
   shortcuts: (shortcuts) => run("set_shortcuts", { shortcuts }),
   fonts: () => send("fonts", {}),
+  choices: {
+    "face-choice": (chosen) => (chosen && keep("face", (opensAs = chosen as Opening)), opensAs),
+    "wake-choice": (chosen) => (chosen && keep("wake", (wakesOn = chosen)), wakesOn),
+    "first-agent-choice": (chosen) => (chosen && keep("first-agent", (firstAgent = chosen)), firstAgent),
+    "notify-choice": (chosen) => {
+      if (chosen) keep("notify", (notifies = chosen));
+      // A browser asks leave once it is wanted.
+      if (chosen === "on" && !tauri && window.Notification?.permission === "default") Notification.requestPermission();
+      return notifies;
+    },
+    "chat-size-choice": (chosen) => {
+      if (chosen) keep("chat-size", (chatSize = chosen));
+      document.documentElement.style.setProperty("--chat-size", `${chatSize}px`);
+      return chatSize;
+    },
+  },
 });
 setupProfile((profile) => run("set_profile", { profile }));
 setupUsage({
@@ -2970,6 +3439,11 @@ setupMonitor({
     const pane = panes.find((item) => item.id === id);
     return pane ? { id, name: paneName(pane), mark: () => agentMark(pane.agent, pane.host), show: () => showPane(pane) } : null;
   },
+});
+setupAgents({
+  keep: (agents) => run("set_agents", { agents }),
+  icon: (name) => icon(name),
+  mark: () => agentMark("acp"),
 });
 setupHosts({
   ask: (command, args) => send<HostsReply>("hosts", { command, args }),
@@ -2999,10 +3473,18 @@ setupSide({
   toast,
   icon: (name) => icon(name as keyof typeof ICONS),
   showTerminal: () => state.view !== "shell" && show("shell"),
-  focusPane: () => active?.term.focus(),
+  focusPane: () => active?.face.focus(),
   outside: (path) => send("files", { command: "outside", args: { path } }).catch((error) => toast(error.message)),
   context: () => contextOf(active),
   activePane: () => active?.serial ?? null,
+  served: async () => (active?.id == null ? [] : ((await paneCall("served", { pane: active.id })).ports ?? [])),
+  // Notes on the changes go to the active session's chat, unless its terminal runs it.
+  say(text) {
+    const pane = active as TermPane | null;
+    if (!pane?.key || !readable(pane.agent, pane.host) || pane.runs === "terminal") return false;
+    showChat(pane, true).then(() => pane.chat?.say(text));
+    return true;
+  },
 });
 const zoom = Number(kept("zoom"));
 if (tauri && zoom !== 1 && ZOOMS.includes(zoom)) zoomTo(zoom);
@@ -3022,6 +3504,8 @@ show("map");
 restoreSide();
 if ((await run("snapshot")) && map.fresh) fit();
 await reopen();
+// The chat and its Markdown load once the window has settled, so the first chat opens as fast as the next.
+setTimeout(() => import("./chat").then(() => import("./markdown")).catch(() => {}), 2000);
 
 // Files other programs ask the window to show: the Finder's Open With, and
 // `noema-deck open` or a `noema-deck://` link elsewhere.

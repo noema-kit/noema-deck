@@ -2,7 +2,8 @@
 // at once, each against a base, as Claude's and Codex's desktop apps review
 // changes. A file's comparison is an editor made only when it scrolls into
 // view; each change can be put back, which writes the file at once and offers
-// an undo.
+// an undo. A click on a line's number notes it, and the notes on the
+// repository shown go to the session's chat as one message.
 
 import { $, button, el, hold } from "./dom";
 import type { Editor } from "./editor";
@@ -53,6 +54,11 @@ const state = {
   opened: new Map<string, boolean>(), // Files the person folded or unfolded, by full path.
 };
 const byBody = new WeakMap<Element, Shown>();
+/** What the person noted on lines of the changes, by repository, file and line, until sent. */
+const notes: { root: string; path: string; line: number; text: string; note: string }[] = [];
+let notesBox: HTMLElement;
+let notesOn: string | null = null; // The repository whose notes show: only those show and go.
+const here = () => notes.filter((kept) => kept.root === notesOn);
 let watcher: IntersectionObserver;
 
 const fullOf = (change: Change) => `${state.changes?.root}/${change.path}`;
@@ -130,6 +136,7 @@ function drawError(message: string) {
 
 function draw() {
   drawPicker();
+  if ((state.changes?.root ?? null) !== notesOn) drawNotes();
   const { changes } = state;
   const list = $("changes-list");
   const summary = $("changes-summary");
@@ -341,8 +348,54 @@ async function make(shown: Shown) {
     revertable: base !== "staged" && Boolean(diff.file?.writable),
     reverted: () => (shown.saving = shown.saving.then(() => saveRevert(shown))),
     opened: (line) => host.open(path, line),
+    noted: (line, text) => addNote(shown.change.path, line, text),
     inline: true,
   });
+}
+
+/** Notes a line of the repository shown, or brings its note forward to type in. */
+function addNote(path: string, line: number, text: string) {
+  const root = state.changes?.root;
+  if (!root) return;
+  let found = notes.find((kept) => kept.root === root && kept.path === path && kept.line === line);
+  if (!found) {
+    found = { root, path, line, text, note: "" };
+    notes.push(found);
+  }
+  drawNotes();
+  notesBox.querySelectorAll("textarea")[here().indexOf(found)]?.focus();
+}
+
+/** The notes shown as one message to the agent: where each is, the line it is on, and what was said of it. */
+const noted = () => ["Notes on the changes:", ...here().filter((kept) => kept.note.trim()).map((kept) => `${kept.path}:${kept.line}: ${kept.note.trim()}\n> ${kept.text.trim()}`)].join("\n\n");
+
+/** Sends the notes shown to the session's chat, and lets them go once it took them. */
+function sendNotes() {
+  if (!here().some((kept) => kept.note.trim())) return;
+  if (!shared.lent.say(noted())) return shared.lent.toast("Notes go to a session that runs as a chat");
+  for (const kept of here()) notes.splice(notes.indexOf(kept), 1);
+  drawNotes();
+}
+
+/** Draws the notes on the repository shown over its changes, each with the file and line it is on, which opens there. */
+function drawNotes() {
+  notesOn = state.changes?.root ?? null;
+  const shown = here();
+  notesBox.hidden = !shown.length;
+  const rows = shown.map((kept) => {
+    const field = el("textarea", { rows: 1, value: kept.note, placeholder: "Note for the agent" });
+    field.addEventListener("input", () => (kept.note = field.value));
+    field.addEventListener("keydown", (event) => event.key === "Enter" && (event.metaKey || event.ctrlKey) && (event.preventDefault(), sendNotes()));
+    const where = el("button", { type: "button", className: "where", textContent: `${nameOf(kept.path)}:${kept.line}`, title: kept.text.trim() });
+    where.addEventListener("click", () => host.open(`${kept.root}/${kept.path}`, kept.line));
+    const drop = button("tool", icon("close"), "Drop this note", () => {
+      notes.splice(notes.indexOf(kept), 1);
+      drawNotes();
+    });
+    return el("div", { className: "change-note" }, where, field, drop);
+  });
+  const send = button("send", "Send to agent", "Send the notes to the session's chat as one message (⌘⏎)", sendNotes);
+  notesBox.replaceChildren(...rows, send);
 }
 
 /** Makes a file's comparison again, after the file changed. */
@@ -384,6 +437,8 @@ async function saveRevert(shown: Shown) {
 
 export function setupChanges(given: ChangesHost) {
   host = given;
+  notesBox = el("div", { className: "change-notes", hidden: true });
+  $("changes-list").before(notesBox);
   watcher = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       const shown = byBody.get(entry.target);

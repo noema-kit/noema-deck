@@ -6,7 +6,7 @@
 import { $, button, el, hold } from "./dom";
 import type { Editor } from "./editor";
 import type { Links } from "./markdown";
-import { fileMenu, files, icon, inside, letter, menu, menuItem, nameOf, note, parentOf, rowKeys, same, shared, shortPath, slash } from "./panel";
+import { fileMenu, files, icon, inside, letter, menu, menuItem, nameOf, note, parentOf, rowKeys, same, score, shared, shortPath, slash } from "./panel";
 import { watch } from "./theme";
 import type { ChangeKind, Listing, OpenedFile, Stamp } from "./types";
 
@@ -183,23 +183,6 @@ function names() {
     state.names = { root, at: Date.now(), names: asked };
   }
   return state.names.names;
-}
-
-/** How well `name` matches `query`, its letters in order, or -1. Earlier, closer and in the file's own name counts for more. */
-function score(name: string, query: string) {
-  const lower = name.toLowerCase();
-  const base = lower.lastIndexOf("/") + 1;
-  let at = 0;
-  let total = 0;
-  let last = -2;
-  for (const letter of query) {
-    const found = lower.indexOf(letter, at);
-    if (found < 0) return -1;
-    total += (found === last + 1 ? 3 : 1) + (found >= base ? 2 : 0);
-    last = found;
-    at = found + 1;
-  }
-  return total - name.length / 100;
 }
 
 /** A row the filter found: a file's name and folder. */

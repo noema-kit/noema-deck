@@ -40,6 +40,8 @@ export interface Options {
   reverted?(): void;
   /** Called with the line a double click lands on. */
   opened?(line: number): void;
+  /** Called with the number and the text of a line whose number is clicked. */
+  noted?(line: number, text: string): void;
   /** Whether it sits in a list, as tall as its text, rather than filling and scrolling its place. */
   inline?: boolean;
   /** Called when the text comes to differ from what was saved, and when it no longer does. */
@@ -122,7 +124,15 @@ export function makeEditor(parent: HTMLElement, options: Options): Editor {
     options.changed?.(now);
   };
   const extensions: Extension[] = [
-    lineNumbers(),
+    lineNumbers({
+      domEventHandlers: {
+        mousedown: (view, block) => {
+          const line = view.state.doc.lineAt(block.from);
+          options.noted?.(line.number, line.text);
+          return Boolean(options.noted);
+        },
+      },
+    }),
     highlightActiveLineGutter(),
     highlightSpecialChars(),
     history(),

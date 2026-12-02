@@ -3,15 +3,15 @@
 // real desktop window, with fixtures in place of the store, the sessions and
 // the agents, and only then is this file loaded.
 
-import { dropFiles, map, type Pane, panes, reopen, screenText, send, setWidth, showList, state, timing } from "./app";
+import { dropFiles, map, panes, reopen, screenText, send, setWidth, showList, state, type TermPane, timing } from "./app";
 import { $ } from "./dom";
 import { shared } from "./panel";
 import { sideTiming } from "./side";
 import { EditorView } from "@codemirror/view";
 import type { ILink, Terminal } from "@xterm/xterm";
 import { look } from "./theme";
-import { turnText } from "./turn";
-import type { FilesReply, Snapshot } from "./types";
+import { recolourText, turned } from "./turn";
+import type { FilesReply, PaneReply, Snapshot } from "./types";
 import { coreOf } from "./xterm";
 
 /** The page itself, for the screenshot script. */
@@ -47,7 +47,7 @@ function one(selector: string, within: ParentNode = document) {
 const all = (selector: string, within: ParentNode = document) => [...within.querySelectorAll<HTMLElement>(selector)];
 
 /** The pane opened last. */
-const newest = () => panes.at(-1)!;
+const newest = () => panes.at(-1) as TermPane;
 
 /** Clicks the item of the open menu that says `label`. */
 const choose = (label: string) => all(".side-menu .item").find((node) => node.querySelector(".label")!.textContent === label)!.click();
@@ -457,7 +457,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     pointer(beta.tab, "pointerdown", centre(beta.tab));
     pointer(document.body, "pointerup", centre(beta.tab));
     expect(!beta.node.hidden && alpha.node.hidden && beta.tab.classList.contains("front"), "a press on Beta's tab did not bring it forward");
-    expect(one(".slot .sub").textContent === beta.sub.textContent, "the strip did not show the folder of the tab in front");
+    expect(beta.tab.title.includes(beta.folder!), "Beta's tab did not name its folder under the pointer");
     const first = alpha.tab.getBoundingClientRect();
     await carryTo(beta.tab, [first.left + 6, first.top + first.height / 2]);
     const order = () => all(".tab .title").map((node) => node.textContent).join();
@@ -552,8 +552,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
   ["a split divides only its own pane, so panes tile in rows and columns", async () => {
     one('.strip [title^="Split down"]').click();
     await until("a shell below", () => onScreen() === 2);
-    const shellGroup = () => all(".group").find((node) => one(".tab.front .title", node).textContent === "Shell");
-    one('[title^="Split right"]', shellGroup()!).click();
+    one('.strip [title^="Split right"]').click();
     await until("a third pane", () => onScreen() === 3);
     const [alpha, left, right] = all(".group").map((node) => node.getBoundingClientRect());
     expect(left.top >= alpha.bottom && right.top === left.top && right.left >= left.right, "the shells did not sit side by side below");
@@ -698,7 +697,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const notes = `${repo}/notes.md`;
     const onDisk = async () => (await files("read", { path: notes })).file?.text;
 
-    one(".side-tool[data-action=changes]", newest().tools).click();
+    one(".side-tool[data-action=changes]").click();
     const heads = () => all(".change-head", $("changes-list")).map((head) => `${head.dataset.kind} ${head.querySelector(".name")!.textContent} ${head.querySelector(".counts")!.textContent}`);
     await until("the changes", () => heads().join() === "modified notes.md +1−1,untracked new.md +1").catch((error) => {
       throw new Error(`${error.message}: [${heads().join()}] picker ${$("changes-picker").textContent}`);
@@ -733,7 +732,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const repo = (await files("changes", { folder: `${state.snapshot.sessions.find((session) => session.folder)?.folder}/repo` })).changes!.root!;
     const notes = `${repo}/notes.md`;
     const onDisk = async () => (await files("read", { path: notes })).file?.text;
-    one(".side-tool[data-action=files]", pane.tools).click();
+    one(".side-tool[data-action=files]").click();
     // Everything in a section's top row shares one middle, as the buttons do.
     const middle = (node: Element) => {
       const box = node.getBoundingClientRect();
@@ -1067,7 +1066,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     // The terminal answers the question once, and the answer shows as typed.
     const script = "clear; printf 'kept words\\033[c'; cat -v\r";
     first.term.textarea!.dispatchEvent(new InputEvent("input", { data: script, inputType: "insertText", bubbles: true }));
-    const text = (pane: Pane) => Array.from({ length: pane.term.buffer.active.length }, (_, y) => pane.term.buffer.active.getLine(y)!.translateToString(true)).join("\n");
+    const text = (pane: TermPane) => Array.from({ length: pane.term.buffer.active.length }, (_, y) => pane.term.buffer.active.getLine(y)!.translateToString(true)).join("\n");
     const answered = "kept words^[[?1;2c";
     await until("the answer", () => text(first).includes(answered));
     expect(first.keeper, "the pane has no keeper");
@@ -1215,7 +1214,15 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const kept = () => state.snapshot.appearance!;
     const page = (name: string) => one(`section[data-page="${name}"]`, $("settings"));
     $("show-settings").click();
-    expect(!$("settings").hidden && !page("appearance").hidden, "the settings did not open at Appearance");
+    expect(!$("settings").hidden && !page("general").hidden, "the settings did not open at General");
+    const chosen = (id: string) => one(`#${id} .on`).dataset.value;
+    expect(chosen("face-choice") === "terminal" && chosen("wake-choice") === "open" && chosen("first-agent-choice") === "last", "General did not show how sessions open and start");
+    one('[data-page="appearance"]', $("settings-nav")).click();
+    // Chat text takes its size at once.
+    const size = () => getComputedStyle(root).getPropertyValue("--chat-size");
+    one('#chat-size-choice [data-value="15"]').click();
+    expect(size() === "15px" && chosen("chat-size-choice") === "15", `chat text was ${size()}`);
+    one('#chat-size-choice [data-value="14"]').click();
     const card = (theme: string) => one(`[data-theme="${theme}"]`, $("theme-choice"));
     card("galaxy").click();
     await until("the Galaxy theme", () => root.dataset.theme === "galaxy" && kept().theme === "galaxy");
@@ -1306,8 +1313,9 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     leaf("Alpha").click();
     await until("Alpha's agent", () => terminal().includes("fake agent --resume"));
     expect(terminal().includes('"theme":"light"'), `the agent was not given the light theme: ${terminal()}`);
-    const [first] = panes;
-    // The agent writes a word in a colour of its own on one of the 256, as it would for a light ground.
+    const first = panes[0] as TermPane;
+    // The agent writes a word in a colour of its own on one of the 256, as it would for a light ground,
+    // and the light mode softens both: the text toward a grey as dark, the pale ground nearer the page.
     const say = (word: string) => send("pane", { command: "write", args: { pane: first.id, data: `\x1b[38;2;10;20;30;48;5;255m${word}\x1b[0m\r` } });
     const colours = (word: string) => {
       const buffer = first.term.buffer.active;
@@ -1321,15 +1329,16 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
       return null;
     };
     await say("ink");
-    await until("the agent's colours", () => colours("ink") === "a141e on 255").catch((error) => {
+    await until("the agent's colours", () => colours("ink") === "101418 on f4f4f4").catch((error) => {
       throw new Error(`${error.message}: ${colours("ink")}`);
     });
     const palette = () => first.term.options.theme!;
     const lightBlack = palette().black;
 
-    // On a dark ground the same word is pale on deep, at once, with the agent still running.
+    // On a dark ground the same word is pale on deep, at once, with the agent still running;
+    // its pale ground turns to a faint one, not black, as grounds turn more gently than text.
     await mode("dark");
-    await until("the colours turned over", () => colours("ink") === "e1ebf5 on 111111").catch((error) => {
+    await until("the colours turned over", () => colours("ink") === "e1ebf5 on 2e2e2e").catch((error) => {
       throw new Error(`${error.message}: ${colours("ink")}`);
     });
     expect(first.term.options.minimumContrastRatio === 4.5, "text too faint to read was left so");
@@ -1337,14 +1346,16 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(!toast().includes("colours"), `the page said "${toast()}"`);
     // What it writes from now on is turned as it comes, even a sequence that comes in two pieces.
     await say("more");
-    await until("its new text turned over", () => colours("more") === "e1ebf5 on 111111");
-    const piece = turnText("a\x1b[38;2;10;20");
-    const whole = turnText(`${piece.rest};30;48:5:255;31;48;5;7mb`).text;
-    expect(piece.text === "a" && whole === "\x1b[38;2;225;235;245;48:2::17:17:17;31;48;5;7mb", `a sequence in two pieces came to ${JSON.stringify(whole)}`);
+    await until("its new text turned over", () => colours("more") === "e1ebf5 on 2e2e2e");
+    const piece = recolourText("a\x1b[38;2;10;20", turned);
+    const whole = recolourText(`${piece.rest};30;48:5:255;31;48;5;7mb`, turned).text;
+    expect(piece.text === "a" && whole === "\x1b[38;2;225;235;245;48:2::46:46:46;31;48;5;7mb", `a sequence in two pieces came to ${JSON.stringify(whole)}`);
 
-    // Back in the light, every colour is the agent's own again.
+    // Back in the light, every colour is the agent's own again, softened as before.
     await mode("light");
-    await until("the colours back", () => colours("ink") === "a141e on eeeeee" && colours("more") === "a141e on eeeeee");
+    await until("the colours back", () => colours("ink") === "101418 on f4f4f4" && colours("more") === "101418 on f4f4f4").catch((error) => {
+      throw new Error(`${error.message}: ${colours("ink")}, ${colours("more")}`);
+    });
     expect(palette().black === lightBlack && first.again.hidden, "the pane was still treated as out of step");
 
     // Its pane offers the agent's own dark colours, which take a reopening in place.
@@ -1354,7 +1365,8 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("Alpha again", () => !panes.includes(first) && terminal().includes("fake agent --resume"));
     expect(!terminal().includes("theme"), "the agent kept the light theme");
     expect(onScreen() === 1 && panes.length === 1, `${panes.length} panes were open`);
-    expect(panes[0].term.options.minimumContrastRatio === 1 && panes[0].again.hidden && !panes[0].turned, "the reopened agent was still treated as out of step");
+    const reopened = panes[0] as TermPane;
+    expect(reopened.term.options.minimumContrastRatio === 1 && reopened.again.hidden && !reopened.turned, "the reopened agent was still treated as out of step");
     await mode("system");
     one(".close", panes[0].tab).click();
     await until("the map", () => $("shell").hidden);
@@ -1440,8 +1452,8 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     row().click();
     await until("the shell there", () => newest()?.host === "lab" && screenText(newest()).includes("reached lab"));
     const pane = newest();
-    expect(pane.title.textContent === "lab" && pane.sub.textContent === "lab:~", `its tab read ${pane.title.textContent}, ${pane.sub.textContent}`);
-    expect(pane.sides.files.hidden && pane.sides.changes.hidden, "a pane on a host offered this machine's files");
+    await until("its tab to name the host", () => pane.title.textContent === "lab" && pane.tab.title.includes("Shell on lab · ~"));
+    await until("no files of this machine for it", () => all(".side-tool").every((side) => side.hidden));
     // It is kept with its host, so the next run reaches the host again.
     await until("the pane kept with its host", async () => (await snapshot()).panes.open.some((item) => item.kind === "shell" && item.host === "lab"));
     // A new tab beside it opens on the same host.
@@ -1639,6 +1651,662 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the session again", () => newest()?.host === "lab" && screenText(newest()).includes(`fake agent --resume ${kept()!.id}`));
     for (const node of all(".close", $("open-list"))) node.click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["a session reads as a chat from its record and starts its agent with no terminal, its work unfolds to a step's own, and its terminal starts it", async () => {
+    one('[aria-label="Read as a chat"]', leaf("Alpha")).click();
+    const chat = await until("the chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden]) .column"));
+    const rows = () => [...chat.children].map((row) => row.className.split(" ")[0]).join();
+    await until("the turn", () => rows() === "you,work,reply,turn");
+    const pane = newest();
+    await until("its agent, started as the chat showed", () => pane.runs === "chat" && pane.id !== null && pane.body.hidden);
+    expect(one(".you", chat).textContent === "Change the second line of the note.", "the chat did not show what was typed");
+    // The picture that came with it is read from the record once its row shows.
+    await until("the picture that was sent", () => chat.querySelector<HTMLImageElement>(".you .pictures img")?.naturalWidth === 1);
+    expect(one(".reply strong", chat).textContent === "Two, changed", "the reply was not drawn as Markdown");
+    const did = one(".sum .did", chat).textContent;
+    expect(did === "Thought 2s · read notes.md · edited notes.md · ran 1 command", `the work was told as "${did}"`);
+    expect(one(".sum .counts", chat).textContent === "+1−1", `the work's lines were counted as ${one(".sum .counts", chat).textContent}`);
+    expect(one(".turn", chat).textContent === "10s1 file changed+1−1", `the turn ended as "${one(".turn", chat).textContent}"`);
+
+    // The line unfolds to its steps, and a step to what it was given and answered.
+    one(".sum", chat).click();
+    const steps = () => all(".steps .line", chat);
+    await until("the steps", () => steps().length === 4);
+    // The fixture's folder is reached through a link, so its files' paths are told in full: only their ends are compared.
+    const told = steps().map((line) => one(".what", line).textContent!.replace(/\S*\/(repo\/notes\.md)/, "$1")).join(" | ");
+    expect(told === "ThoughtThe note has three lines. | Read repo/notes.md | Edited repo/notes.md+1−1 | Show the note", `the steps were told as "${told}"`);
+    steps()[2].click();
+    await until("the edit's lines", () => all(".hunk div", chat).map((line) => line.textContent).join() === "-Two,+Two, changed");
+    steps()[3].click();
+    await until("the command and what it printed", () => all(".detail pre", chat).map((box) => box.textContent).join(" | ") === "cat notes.md | One\nTwo, changed\nThree");
+    // What is unfolded stays so while the record is read again.
+    await sleep(1800);
+    expect(steps().length === 4 && all(".detail", chat).length === 2, "reading the record again folded the work");
+
+    // A file's name opens the file in the side panel, and the edit's lines show its changes.
+    one(".path", steps()[1]).click();
+    await until("the note in Files", () => !$("files-section").hidden && $("files-tabs").textContent!.includes("notes.md"));
+    one(".counts", steps()[2]).click();
+    await until("Changes", () => !$("changes-section").hidden);
+
+    // Its terminal starts the session on the same tab, and the chat is one switch away.
+    const [asChat, asTerminal] = all(".faces button", pane.tools);
+    asTerminal.click();
+    await until("its agent", () => screenText(pane).includes("fake agent --resume 00000001"));
+    expect(!pane.body.hidden && chat.closest<HTMLElement>(".chat")!.hidden && panes.length === 1, "the terminal did not take the chat's place");
+    asChat.click();
+    await until("the chat again", () => !chat.closest<HTMLElement>(".chat")!.hidden && pane.body.hidden);
+    expect((await snapshot()).panes.open.some((kept) => kept.kind === "session" && kept.chat), "the tab was not kept as a chat");
+    $("changes-close").click();
+    $("files-close").click();
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["a chat runs the agent itself: its asks are answered on the composer, a turn stops, and its terminal takes over and gives back", async () => {
+    one('[aria-label="Read as a chat"]', leaf("Alpha")).click();
+    const chat = await until("the chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    await until("the record's turn", () => chat.querySelector(".turn"));
+    const pane = newest();
+    const box = one("textarea", chat) as HTMLTextAreaElement;
+    const type = (text: string) => {
+      box.value = text;
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    };
+    const ask = () => chat.querySelector<HTMLElement>(".dock .ask");
+    const choices = () => all(".choices button", ask()!);
+    const mood = () => pane.mood.className.split(" ")[1];
+    await until("the agent, started with no terminal", () => pane.runs === "chat" && pane.id !== null && pane.body.hidden && !box.disabled);
+
+    // Its question waits on the composer, and marks the tab.
+    type("Add a word to the notes");
+    await until("its question", () => ask()?.textContent!.startsWith("Which word should I add to notes.txt?"));
+    await until("the tab to say it waits", () => mood() === "blocked");
+    const typed = all(".you", chat).at(-1)!;
+    expect(!typed.classList.contains("sent") && typed.textContent!.startsWith("Use the AskUserQuestion tool"), "what the agent repeated did not take the place of what was typed");
+    await until("the tab kept with its chat's agent", async () => (await snapshot()).panes.open.some((kept) => kept.kind === "session" && kept.driven));
+
+    // A choice answers it, and the agent goes on until it asks leave to change a file.
+    choices().find((choice) => choice.textContent === "alpha")!.click();
+    await until("its request", () => ask()?.textContent!.startsWith("Allow Edit · notes.txt?"));
+    expect(choices().map((choice) => choice.textContent).join() === "Allow,Allow edits this session,Deny", `the request offered ${choices().map((choice) => choice.textContent)}`);
+    choices()[0].click();
+    await until("the turn's end", () => !ask() && mood() !== "blocked" && all(".reply", chat).at(-1)?.textContent!.startsWith("I appended"));
+    const did = all(".sum .did", chat).at(-1)!.textContent;
+    expect(did === "Used AskUserQuestion · read notes.txt · thought 1s · edited notes.txt · ran 1 command", `the agent's work was told as "${did}"`);
+    expect(!chat.querySelector(".notice.working") && chat.lastElementChild !== null, "the chat still said the agent was at work");
+
+    // Typed to again, it asks again, and Stop ends the turn where it waits.
+    type("Once more");
+    await until("its question again", () => ask());
+    expect(one(".go", chat).title === "Stop", "an agent at work could not be stopped");
+    one(".go", chat).click();
+    await until("the turn stopped", () => !ask() && one(".go", chat).title === "Send" && mood() !== "blocked");
+
+    // Its terminal runs the session in the chat's place, and the chat then only reads, until it takes the session back.
+    const [asChat, asTerminal] = all(".faces button", pane.tools);
+    asTerminal.click();
+    await until("its agent in the terminal", () => pane.runs === "terminal" && screenText(pane).includes("fake agent --resume 00000001"));
+    const size = () => `${pane.term.cols}x${pane.term.rows}`;
+    const fitted = size();
+    asChat.click();
+    await until("the chat, which only reads", () => !chat.hidden && box.disabled && one(".handed", chat).offsetParent !== null);
+    // The terminal behind it keeps its size, as its agent goes on drawing for it.
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    expect(size() === fitted, `the terminal behind the chat came to ${size()} from ${fitted}`);
+    // Its bar turns to the terminal, or takes the session back.
+    one(".handed .show", chat).click();
+    await until("the terminal again", () => chat.hidden && !pane.body.hidden);
+    asChat.click();
+    await until("the chat again", () => !chat.hidden);
+    one(".take", chat).click();
+    await until("the composer again", () => !box.disabled && pane.id === null && panes.length === 1);
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["a chat's composer finishes a command and a file's name, sends a picture, holds what is typed while the agent works, names what the agent runs with, and keeps a draft", async () => {
+    one('[aria-label="Read as a chat"]', leaf("Alpha")).click();
+    const chat = await until("the chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    await until("the record's turn", () => chat.querySelector(".turn"));
+    const pane = newest();
+    const box = one("textarea", chat) as HTMLTextAreaElement;
+    const type = (text: string) => {
+      box.value = text;
+      box.setSelectionRange(text.length, text.length);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const press = (key: string) => box.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const typed = (): string => box.value; // Asked anew each time, as what is typed changes.
+    const offers = () => all(".offers:not([hidden]) .offer .name", chat).map((name) => name.textContent).join();
+    const options = () => [...all(".options .setting", chat), ...all(".modes .setting", chat)].map((option) => option.textContent).join();
+    const queued = () => all(".queued .text", chat).map((row) => row.textContent).join();
+    const ask = () => chat.querySelector<HTMLElement>(".dock .ask");
+    const answer = (label: string) => all(".choices button", ask()!).find((choice) => choice.textContent === label)!.click();
+
+    // What the agent last started with shows at once, and it starts as the chat shows.
+    expect(options() === "Sonnet 5.5,Medium,Ask before edits", `the chat showed "${options()}" before its agent ran`);
+    await until("the agent", () => pane.runs === "chat" && pane.id !== null);
+    await until("what it runs with", () => options() === "Sonnet 5.5,Medium,Ask before edits");
+    // A `/` lists the agent's commands, and Tab finishes the one chosen.
+    type("/co");
+    await until("its commands", () => offers() === "/compact,/context");
+    press("ArrowDown");
+    press("Tab");
+    expect(typed() === "/context " && !offers(), `the command was finished as "${typed()}"`);
+    // An `@` finds a file by its name, as Files does, and ⏎ finishes it without sending.
+    type("See @readme.m");
+    // The file whose name fits best comes first.
+    await until("the file", () => offers().startsWith("README.md,"));
+    press("Enter");
+    expect(typed() === "See @repo/README.md " && !offers() && pane.status.now?.state !== "working", `the file was mentioned as "${typed()}"`);
+
+    // A picture chosen is attached, and goes with what is typed.
+    const dot = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (letter) => letter.charCodeAt(0));
+    const chosen = new DataTransfer();
+    chosen.items.add(new File([dot], "dot.png", { type: "image/png" }));
+    const chooser = one<HTMLInputElement>('input[type="file"]', chat);
+    chooser.files = chosen.files;
+    chooser.dispatchEvent(new Event("change"));
+    await until("the picture attached", () => chat.querySelector(".attached img"));
+    press("Enter");
+    const sent = all(".you", chat).at(-1)!;
+    expect(sent.classList.contains("sent") && sent.textContent === "See @repo/README.md" && sent.querySelector("img"), "what was sent did not show with its picture");
+    expect(typed() === "" && !chat.querySelector(".attached img"), "what was sent stayed in the composer");
+
+    // What is typed while the agent works waits for the turn's end. It can be taken back, and Stop gives it back.
+    type("Then this");
+    press("Enter");
+    type("And this");
+    press("Enter");
+    expect(queued() === "Then this,And this" && typed() === "", `what waited was "${queued()}"`);
+    one('.queued [aria-label="Edit"]', chat).click();
+    expect(queued() === "And this" && typed() === "Then this", "a waiting message was not given back to change");
+    type("");
+    await until("the agent's question", () => ask());
+    press("Escape");
+    await until("the turn stopped", () => !ask() && one(".go", chat).title === "Send");
+    expect(!queued() && typed() === "And this", `stopping left "${queued()}" waiting and "${typed()}" typed`);
+    // ⌘⏎ sends at once, though the agent works. What waits when a turn ends is sent then.
+    press("Enter");
+    type("Now");
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+    expect(!queued() && all(".you.sent", chat).some((row) => row.textContent === "Now"), "⌘⏎ did not send at once");
+    type("Last");
+    press("Enter");
+    expect(queued() === "Last", `what waited was "${queued()}"`);
+    await until("the agent's question", () => ask());
+    answer("alpha");
+    await until("its request", () => ask()?.textContent!.startsWith("Allow Edit"));
+    const turns = all(".turn", chat).length;
+    answer("Allow");
+    await until("the next turn, with what waited", () => !queued() && all(".turn", chat).length === turns + 1 && ask());
+    press("Escape");
+    await until("that turn stopped", () => !ask() && one(".go", chat).title === "Send");
+
+    // The agent's model, effort and mode are menus, and show a change once the agent has made it.
+    const choose = async (setting: string, label: string) => {
+      one(`.composer [data-setting="${setting}"]`, chat).click();
+      (await until(`the choice ${label}`, () => all(".side-menu .item").find((item) => one(".label", item).textContent === label))).click();
+    };
+    one('.composer [data-setting="model"]', chat).click();
+    const models = all(".side-menu .item").map((item) => one(".label", item).textContent + (item.getAttribute("aria-checked") === "true" ? "*" : ""));
+    expect(models.join() === "Opus 5.5,Fable 5.2,Sonnet 5.5*,Haiku 4.5", `the models offered were ${models}`);
+    // A second click on the menu's button puts it away, and leaves the keys to the composer.
+    one('.composer [data-setting="model"]', chat).click();
+    expect(!document.querySelector(".side-menu"), "a second click left the menu open");
+    await choose("model", "Haiku 4.5");
+    await until("a model with no effort to choose", () => options() === "Haiku 4.5,Ask before edits");
+    await choose("model", "Opus 5.5");
+    await until("the efforts of a model that has some", () => options() === "Opus 5.5,Medium,Ask before edits");
+    await choose("effort", "High");
+    await choose("mode", "Plan");
+    await until("what it runs with now", () => options() === "Opus 5.5,High,Plan");
+    // ⇧⇥ turns to the agent's next mode, and ↑ in an empty box brings back what was sent last.
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
+    await until("the next mode", () => options().startsWith("Opus 5.5,High,") && !options().endsWith(",Plan"));
+    type("");
+    press("ArrowUp");
+    expect(typed() === "Last", `↑ brought back "${typed()}"`);
+    type("");
+
+    // What is typed and not sent is kept with the tab.
+    type("Half a thought");
+    await until("the draft kept", async () => (await snapshot()).panes.open.some((kept) => kept.kind === "session" && kept.draft === "Half a thought"));
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["a Codex session reads as a chat from its rollout and runs through Codex's app server: its asks name the command, a mode shows at once, and a turn stops", async () => {
+    // Delta joins a domain for this step, to be read from the tree.
+    await clickDomain("Memory");
+    $("add-existing").click();
+    await until("the history", () => row("picker-list", "Delta"));
+    row("picker-list", "Delta")!.click();
+    one("form", $("picker")).requestSubmit();
+    await until("Delta in Memory", () => $("picker").hidden && leaves().includes("Delta"));
+    one('[aria-label="Read as a chat"]', leaf("Delta")).click();
+    const chat = await until("the chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    await until("the rollout's turn", () => chat.querySelector(".turn"));
+    const pane = newest();
+    const box = one("textarea", chat) as HTMLTextAreaElement;
+    const ask = () => chat.querySelector<HTMLElement>(".dock .ask");
+    const choices = () => all(".choices button", ask()!).map((choice) => choice.textContent).join();
+    const answer = (label: string) => all(".choices button", ask()!).find((choice) => choice.textContent === label)!.click();
+    const options = () => [...all(".options .setting", chat), ...all(".modes .setting", chat)].map((option) => option.textContent).join();
+    const told = `${all(".you", chat).map((said) => said.textContent)} | ${one(".sum .did", chat).textContent} | ${one(".reply", chat).textContent}`;
+    expect(told === "Delta | Read notes.md | Journal written to disk.", `the rollout read as "${told}"`);
+    expect(box.placeholder === "Message Codex", "a Codex chat did not name Codex");
+
+    // The app server starts as the chat shows, and tells what the thread runs with.
+    await until("the app server", () => pane.runs === "chat" && pane.id !== null && pane.body.hidden);
+    await until("what it runs with", () => options() === "GPT-6.2-Sol,Low,Read only");
+    box.value = "Add a word";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    // Codex asks before each command, and the ask names it.
+    await until("its first ask", () => ask()?.textContent!.startsWith("Allow Command · cat notes.txt?"));
+    expect(choices() === "Allow,Always allow cat notes.txt,Deny", `the ask offered ${choices()}`);
+    answer("Allow");
+    await until("its edit", () => ask()?.textContent!.startsWith("Allow Edit · notes.txt?"));
+    expect(choices() === "Allow,Allow edits this session,Deny", `the edit offered ${choices()}`);
+    answer("Allow edits this session");
+    await until("its command", () => ask()?.textContent!.startsWith("Allow Command · touch stamp.txt?"));
+    expect(!ask()!.querySelector("pre"), "a command the ask names was shown twice");
+    answer("Allow");
+    await until("the turn's end", () => !ask() && all(".reply", chat).at(-1)?.textContent!.startsWith("I read notes.txt, added alpha"));
+    const did = all(".sum .did", chat).at(-1)!.textContent;
+    expect(did === "Read notes.txt · edited notes.txt · ran 1 command", `the agent's work was told as "${did}"`);
+    expect(one(".ring", chat).title === "8% of the context used", `the context was told as "${one(".ring", chat).title}"`);
+
+    // Codex takes a mode with its next turn, so the menu shows it at once.
+    one('.composer [data-setting="mode"]', chat).click();
+    (await until("the mode Full access", () => all(".side-menu .item").find((item) => one(".label", item).textContent === "Full access"))).click();
+    await until("the mode shown", () => options() === "GPT-6.2-Sol,Low,Full access");
+
+    // Typed to again, it asks again, and Stop ends the turn where it waits.
+    box.value = "Once more";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until("its ask again", () => ask());
+    one(".go", chat).click();
+    await until("the turn stopped", () => !ask() && one(".go", chat).title === "Send" && all(".notice", chat).some((note) => note.textContent === "Stopped"));
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+    one('[aria-label="Remove from this domain"]', leaf("Delta")).click();
+    await until("Delta out of Memory", () => !leaves().includes("Delta"));
+  }],
+  ["a chat forks from a message, tells how full the context is, keeps the task list and background work on the composer, runs a shell block beside, takes notes from Changes and puts files back", async () => {
+    one('[aria-label="Read as a chat"]', leaf("Alpha")).click();
+    const chat = await until("the chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    await until("the record's turn", () => chat.querySelector(".turn"));
+    const pane = newest();
+    const box = one("textarea", chat) as HTMLTextAreaElement;
+    const type = (text: string) => {
+      box.value = text;
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    };
+    const ask = () => chat.querySelector<HTMLElement>(".dock .ask");
+    const choose = (label: string) => all(".choices button", ask()!).find((choice) => choice.textContent === label)!.click();
+
+    // A message the record holds forks the session into a new chat, with that message typed.
+    one('[aria-label="Fork from here"]', one(".you", chat)).click();
+    const fork = await until("the fork", () => (panes.length === 2 && newest().runs === "chat" && newest().chat ? newest() : null));
+    const forked = one(".chat textarea", fork.node) as HTMLTextAreaElement;
+    expect(fork.title.textContent!.endsWith("(fork)") && forked.value === "Change the second line of the note.", `the fork opened as "${fork.title.textContent}" with "${forked.value}"`);
+    one(".close", fork.tab).click();
+    await until("Alpha again", () => panes.length === 1 && !chat.closest<HTMLElement>(".pane")!.hidden);
+
+    // Told of a plan, the agent makes a task list, starts work in the background and offers a command, while it asks.
+    type("Make a plan, then add a word");
+    await until("its question", () => ask()?.textContent!.startsWith("Which word should I add to notes.txt?"));
+    const ring = one(".ring", chat);
+    await until("how full its context is", () => !ring.hidden && /^\d+% of the context used$/.test(ring.title));
+    const tasks = await until("the task list", () => chat.querySelector<HTMLElement>(".dock .tasks"));
+    expect(tasks.textContent === "1 of 3 doneAdd a word", `the task list read "${tasks.textContent}"`);
+    one("button", tasks).click();
+    await until("the tasks unfolded", () => all(".dock .tasks .list > div", chat).map((task) => task.className).join() === "done,running,pending");
+    ring.click();
+    await until("what takes the context", () => all(".side-menu .part .label").map((part) => part.textContent).join() === `${/^\d+/.exec(ring.title)![0]}% used,System prompt,Messages`);
+    expect(all(".side-menu .item .label").some((item) => item.textContent === "Compact"), "the context's menu had no Compact");
+    ring.click();
+    const job = one(".dock .job", chat);
+    expect(job.textContent === "Watch the tests", `the background work read "${job.textContent}"`);
+    one('[aria-label="Stop"]', job).click();
+    await until("the background work stopped", () => !chat.querySelector(".dock .job"));
+
+    // A shell block runs in a shell below the chat, in the session's folder, and the next in one that waits there.
+    const shells = () => panes.filter((open) => (open as TermPane).shell) as TermPane[];
+    const run = () => all(".reply .code-head button", chat).find((button) => button.textContent === "Run")!.click();
+    const ran = (shell: TermPane) => screenText(shell).split("\n").filter((line) => line.trim() === "ran-beside").length;
+    run();
+    const shell = await until("the shell", () => shells()[0]);
+    await until("the command run", () => ran(shell) === 1);
+    // The block went into `repo`, so the next runs in a new shell.
+    run();
+    const second = await until("a second shell", () => shells()[1]);
+    await until("the command run there", () => ran(second) === 1);
+    await send("pane", { command: "write", args: { pane: shell.id, data: "cd ..\r" } });
+    await until("the first shell back", async () => !(await send<PaneReply>("pane", { command: "folder", args: { pane: shell.id } })).folder!.endsWith("/repo"));
+    run();
+    await until("the command run in the first again", () => ran(shell) === 2);
+    expect(shells().length === 2 && ran(second) === 1, `the blocks ran in ${shells().length} shells`);
+    one(".close", second.tab).click();
+
+    choose("alpha");
+    await until("its request", () => ask()?.textContent!.startsWith("Allow Edit · notes.txt?"));
+    choose("Allow");
+    await until("the turn's end", () => !ask() && all(".reply", chat).at(-1)?.textContent!.startsWith("I appended"));
+
+    // A line's number in Changes takes a note, and the notes go to the session's chat as one message.
+    // The window's Changes is for the active pane, here the shell.
+    pointer(shell.tab, "pointerdown", centre(shell.tab));
+    pointer(document.body, "pointerup", centre(shell.tab));
+    one(".side-tool[data-action=changes]").click();
+    await until("a line's number", () => all(".changes-list .cm-lineNumbers .cm-gutterElement").some((line) => line.textContent === "2"));
+    // The comparison takes its lines' real heights a moment after it is made.
+    await sleep(400);
+    const number = all(".changes-list .cm-lineNumbers .cm-gutterElement").find((line) => line.textContent === "2")!;
+    const at = number.getBoundingClientRect();
+    number.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: at.left + 2, clientY: at.top + at.height / 2 }));
+    const field = await until("the note", () => document.querySelector<HTMLTextAreaElement>(".change-notes .change-note textarea"));
+    expect(one(".change-notes .where").textContent === "notes.md:2", `the note was put on ${one(".change-notes .where").textContent}`);
+    field.value = "Keep it short";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    // A shell takes no notes.
+    one(".change-notes .send").click();
+    await until("the notes refused", () => !$("toast").hidden && $("toast").textContent!.includes("Notes go to a session that runs as a chat"));
+    // The chat's own folder holds no repository: the notes on `repo` wait until Changes shows it again.
+    pane.tab.click();
+    await until("the notes put away", () => one(".change-notes").hidden && $("changes-list").querySelector(".side-empty .lead")?.textContent === "Not in a Git repository");
+    $("changes-picker").click();
+    const picked = await until("repo in the picker", () => all(".side-menu .item").find((node) => node.querySelector(".label")?.textContent === "repo"));
+    picked.click();
+    await until("the notes back", () => !one(".change-notes").hidden);
+    const before = all(".you", chat).length;
+    one(".change-notes .send").click();
+    // The stand-in repeats its own words for what it was told, which take the place of the notes.
+    await until("the notes sent", () => one(".change-notes").hidden && all(".you", chat).length === before + 1);
+    $("changes-close").click();
+    await until("its question again", () => ask());
+    one(".go", chat).click();
+    await until("the turn stopped", () => !ask() && one(".go", chat).title === "Send");
+    one(".close", shell.tab).click();
+    await until("the chat alone", () => panes.length === 1);
+
+    // A message's files are put back once the person says so, and a note says which.
+    one('[aria-label="Put back files changed since"]', one(".you", chat)).click();
+    expect(ask()!.textContent!.startsWith("Put back the files the agent changed since this message?"), "putting back was not asked first");
+    choose("Put back");
+    await until("the files put back", () => all(".notice.restored", chat).some((note) => note.textContent === "Put back notes.txt"));
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["where Settings says so, a session opens as a chat and a new one runs its agent with no terminal", async () => {
+    $("show-settings").click();
+    one('#settings-nav [data-page="general"]').click();
+    one('#face-choice [data-value="chat"]').click();
+    expect(one("#face-choice .on").textContent === "Chat", "the choice did not show");
+    $("close-settings").click();
+
+    // A session opens as a chat, read from its record, with its agent and no terminal.
+    leaf("Alpha").click();
+    const read = await until("Alpha as a chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    await until("the record's turn", () => read.querySelector(".turn"));
+    await until("its agent as a chat", () => newest().runs === "chat" && newest().body.hidden);
+    one(".close", newest().tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+
+    // Where General says to wait for typing, a chat opens and starts nothing.
+    $("show-settings").click();
+    one('#wake-choice [data-value="typing"]').click();
+    $("close-settings").click();
+    leaf("Alpha").click();
+    const waiting = await until("Alpha as a chat again", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    await until("the record's turn", () => waiting.querySelector(".turn"));
+    await sleep(600);
+    expect(newest().id === null, "a chat started its agent before anything was typed");
+    one(".close", newest().tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+    $("show-settings").click();
+    one('#wake-choice [data-value="open"]').click();
+    $("close-settings").click();
+
+    // A new session runs its agent as a chat at once, so its menus are there before anything is said.
+    key("n", { metaKey: true });
+    await until("the folder box", () => !$("starter").hidden && $("starter-folder").value);
+    // The starter offers a chat or a terminal, as Settings says first.
+    const face = () => one("#starter-face .on").getAttribute("aria-label");
+    expect(face() === "Start as a chat", `the starter chose "${face()}"`);
+    one('#starter-face [aria-label="Start in a terminal"]').click();
+    expect(face() === "Start in a terminal", "the starter did not take the terminal");
+    one('#starter-face [aria-label="Start as a chat"]').click();
+    $("starter-name").value = "Chat start";
+    $("starter").requestSubmit();
+    const chat = await until("the new chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    const pane = newest();
+    await until("what its agent runs with", () => [...all(".options .setting", chat), ...all(".modes .setting", chat)].map((option) => option.textContent).join() === "Sonnet 5.5,Medium,Ask before edits");
+    expect(pane.runs === "chat" && pane.body.hidden && one(".empty .who", chat).textContent === "Claude Code", "the new session did not start as an empty chat that names its agent");
+    expect(titles("domain-sessions").includes("Chat start") || (await snapshot()).sessions.some((session) => session.title === "Chat start"), "the new session joined no domain");
+    // Told something, it takes a turn.
+    const box = one("textarea", chat) as HTMLTextAreaElement;
+    box.value = "Add a word";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await until("its question", () => chat.querySelector(".dock .ask"));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until("the turn stopped", () => !chat.querySelector(".dock .ask"));
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+
+    one("#show-settings").click();
+    one('#face-choice [data-value="terminal"]').click();
+    $("close-settings").click();
+  }],
+  ["a new session that changes face before anything is said starts again there, and its chat takes the first message", async () => {
+    key("n", { metaKey: true });
+    await until("the folder box", () => !$("starter").hidden && $("starter-folder").value);
+    all("#starter-agent button").find((choice) => choice.textContent === "Claude Code")!.click();
+    one('#starter-face [aria-label="Start in a terminal"]').click();
+    $("starter-name").value = "Face change";
+    $("starter").requestSubmit();
+    const pane = await until("its terminal", () => (newest()?.runs === "terminal" && newest()?.id !== null ? newest() : null));
+    await until("its agent", () => screenText(pane).includes("fake agent"));
+    // Its agent has stored nothing yet, so the chat starts the session again.
+    one('.faces [aria-label="Chat"]', pane.tools).click();
+    const chat = await until("the chat", () => pane.node.querySelector<HTMLElement>(".chat:not([hidden])"));
+    one(".handed .take", chat).click();
+    const box = one("textarea", chat) as HTMLTextAreaElement;
+    await until("the composer", () => !box.disabled && pane.id === null);
+    box.value = "Add a word";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await until("its question", () => chat.querySelector(".dock .ask"));
+    expect(pane.runs === "chat" && !chat.querySelector(".notice.failed"), "the chat did not run the new session");
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until("the turn stopped", () => !chat.querySelector(".dock .ask"));
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["an Antigravity chat runs agy over ACP: it tells its options, asks by file and command, takes the ID agy chose, and once it ends its transcript tells the turn", async () => {
+    $("show-settings").click();
+    one('#settings-nav [data-page="general"]').click();
+    one('#face-choice [data-value="chat"]').click();
+    $("close-settings").click();
+    key("n", { metaKey: true });
+    await until("the folder box", () => !$("starter").hidden && $("starter-folder").value);
+    [...$("starter-agent").children].find((option) => option.textContent === "Antigravity")!.click();
+    $("starter-name").value = "Agy chat";
+    $("starter").requestSubmit();
+    const chat = await until("the new chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    const pane = newest();
+    const options = () => [...all(".options .setting", chat), ...all(".modes .setting", chat)].map((option) => option.textContent).join();
+    await until("what agy runs with", () => options() === "Gemini 4 Neon,High,Default");
+    await until("the ID agy chose", () => pane.key === "antigravity/6b4c3a20-0000-4000-8000-00000000000c");
+    expect(!all(".you [aria-label]", chat).length, "Antigravity offered something it cannot do");
+
+    const box = one("textarea", chat) as HTMLTextAreaElement;
+    box.value = "Append alpha";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const ask = () => chat.querySelector<HTMLElement>(".dock .ask");
+    const answer = (label: string) => all(".choices button", ask()!).find((choice) => choice.textContent === label)!.click();
+    await until("its edit", () => ask()?.textContent!.startsWith("Allow Edit · notes.txt?"));
+    answer("Allow");
+    await until("its command", () => ask()?.textContent!.startsWith("Allow Run · cat notes.txt?"));
+    answer("Allow");
+    await until("the turn's end", () => !ask() && all(".reply", chat).at(-1)?.textContent!.endsWith("followed by alpha."));
+    const did = all(".sum .did", chat).at(-1)!.textContent;
+    expect(did === "Thought · read notes.txt · edited notes.txt · ran 1 command", `the agent's work was told as "${did}"`);
+    expect(all(".you", chat).map((said) => said.textContent).join() === "Append alpha", "what was sent did not show once");
+    expect(one(".ring", chat).title === "1% of the context used", `the context was told as "${one(".ring", chat).title}"`);
+
+    // Closed, its agent ends, and read again the chat is its transcript's.
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+    one('[aria-label="Read as a chat"]', await until("its row", () => leaf("Agy chat"))).click();
+    const read = await until("the chat read", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    await until("the transcript's turn", () => read.querySelector(".turn"));
+    const told = `${one(".you", read).textContent!.slice(0, 22)} | ${one(".sum .did", read).textContent}`;
+    expect(told === "Append the word alpha  | Thought · read notes.txt · edited notes.txt · ran 1 command", `the transcript read as "${told}"`);
+    one(".close", newest().tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+    one("#show-settings").click();
+    one('#face-choice [data-value="terminal"]').click();
+    $("close-settings").click();
+  }],
+  ["a Claude Code session on a host runs there as a chat, and reads as one from its record there", async () => {
+    $("show-settings").click();
+    one('#settings-nav [data-page="general"]').click();
+    one('#face-choice [data-value="chat"]').click();
+    $("close-settings").click();
+    await clickDomain("Memory");
+    $("start-here").click();
+    await until("the starter", () => !$("starter").hidden);
+    $("starter-host").value = "lab";
+    $("starter-host").dispatchEvent(new Event("change"));
+    $("starter-name").value = "Chat on the lab";
+    $("starter").requestSubmit();
+    const chat = await until("its chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    const pane = newest();
+    await until("what its agent runs with there", () => [...all(".options .setting", chat), ...all(".modes .setting", chat)].map((option) => option.textContent).join() === "Sonnet 5.5,Medium,Ask before edits");
+    expect(pane.host === "lab" && pane.runs === "chat", "the chat did not run on the host");
+    const box = one("textarea", chat) as HTMLTextAreaElement;
+    // This Mac's files are no host's: an `@` lists none.
+    box.value = "See @readme";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(400);
+    expect(!chat.querySelector(".offers:not([hidden]) .offer"), "a chat on a host listed this Mac's files");
+    box.value = "Add a word";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await until("its question", () => chat.querySelector(".dock .ask"));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until("the turn stopped", () => !chat.querySelector(".dock .ask"));
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+
+    // Read again, what was said comes from the record on the host, and the agent starts there.
+    one('[aria-label="Read as a chat"]', leaf("Chat on the lab")).click();
+    const read = await until("the chat read", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    await until("the record's turn", () => read.querySelector(".turn"));
+    const said = one(".you", read).textContent;
+    expect(said!.startsWith("Use the AskUserQuestion tool"), `the host's record read as "${said}"`);
+    await until("its agent on the host", () => newest().runs === "chat" && newest().id !== null);
+    one(".close", newest().tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+    one('[aria-label="Remove from this domain"]', leaf("Chat on the lab")).click();
+    await until("the session gone", () => !leaves().includes("Chat on the lab"));
+    one("#show-settings").click();
+    one('#face-choice [data-value="terminal"]').click();
+    $("close-settings").click();
+  }],
+  ["Web shows the pages a pane serves: the port a program it started listens on, in a frame beside it", async () => {
+    $("new-shell").click();
+    await until("a shell", () => panes.at(-1)?.id != null);
+    const pane = newest();
+    const type = (data: string) => pane.term.textarea!.dispatchEvent(new InputEvent("input", { data, inputType: "insertText", bubbles: true }));
+    await until("the shell's prompt", () => screenText(0).includes("$"));
+    type(`python3 -c 'import http.server as h, socketserver as s; d=s.TCPServer(("127.0.0.1", 0), h.SimpleHTTPRequestHandler); print("serving", d.server_address[1], flush=True); d.serve_forever()'\r`);
+    const port = (await until("the server's port", () => /serving (\d+)/.exec(screenText(0))))[1];
+    one('.window-tools [aria-label="Web"]').click();
+    await until("its page", () => ($("web-frame") as HTMLIFrameElement).src === `http://localhost:${port}/`);
+    const chips = all("#web-served .port").map((chip) => chip.textContent).join();
+    expect(chips === `localhost:${port}` && !$("web-frame").hidden && $("web-address").value === `localhost:${port}`, `Web showed ${chips} at ${$("web-address").value}`);
+    // Another address on this Mac shows there too, as typed.
+    $("web-address").value = `127.0.0.1:${port}/README`;
+    $("web-form").requestSubmit();
+    await until("the address typed", () => ($("web-frame") as HTMLIFrameElement).src === `http://127.0.0.1:${port}/README`);
+    one('[aria-label="Close Web"]').click();
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
+  ["an agent named in Settings runs as a chat over ACP: Deck keeps its session, takes the title the agent gives, and the agent replays the session when it opens again", async () => {
+    $("show-settings").click();
+    one('#settings-nav [data-page="agents"]').click();
+    $("agent-new").click();
+    $("agent-name").value = "Stand";
+    $("agent-command").value = '"$(dirname "$NOEMA_DECK_ANTIGRAVITY")/chat/agy" named';
+    $("agent-save").click();
+    await until("the agent kept", () => all("#agents-table h4").map((name) => name.textContent).join() === "Stand" && $("agent-form").hidden);
+    $("close-settings").click();
+
+    // The starter offers it by its name, and its session runs as a chat with no terminal to turn to.
+    key("n", { metaKey: true });
+    await until("the folder box", () => !$("starter").hidden && $("starter-folder").value);
+    [...$("starter-agent").children].find((option) => option.textContent === "Stand")!.click();
+    $("starter").requestSubmit();
+    const chat = await until("its chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    const pane = newest();
+    await until("the ID it chose", () => pane.key === "acp/ses_named1");
+    expect(pane.faces!.hidden && (one("textarea", chat) as HTMLTextAreaElement).placeholder === "Message Stand", "the chat offered a terminal, or did not name its agent");
+    const box = one("textarea", chat) as HTMLTextAreaElement;
+    box.value = "Append alpha";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const ask = () => chat.querySelector<HTMLElement>(".dock .ask");
+    for (const what of ["its edit", "its command"]) {
+      await until(what, () => ask());
+      all(".choices button", ask()!).find((choice) => choice.textContent === "Allow")!.click();
+      await until("the ask answered", () => !ask() || ask()!.textContent!.startsWith("Allow Run"));
+    }
+    await until("the turn's end", () => !ask() && all(".reply", chat).at(-1)?.textContent!.endsWith("followed by alpha."));
+    await until("the title its agent gave", () => leaves().includes("Appending Text And Viewing File"));
+
+    // Opened again, the agent replays what was said.
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+    one('[aria-label="Read as a chat"]', leaf("Appending Text And Viewing File")).click();
+    const again = await until("the chat again", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    await until("what was said", () => all(".reply", again).length === 1 && one(".go", again).title === "Send");
+    const told = `${all(".you", again).map((said) => said.textContent)} | ${one(".reply", again).textContent!.slice(-18)}`;
+    expect(told === "Append alpha | followed by alpha.", `the replay read as "${told}"`);
+    one(".close", newest().tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+
+    // An agent that cannot open the session says why, and what is sent then fails at once in its words.
+    const work = state.snapshot.sessions.find((session) => session.title === "Alpha")!.folder!;
+    await files("write", { path: `${work}/chat/said-ses_named1.jsonl`, text: "", force: true });
+    one('[aria-label="Read as a chat"]', leaf("Appending Text And Viewing File")).click();
+    const lost = await until("the chat once more", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    const failed = () => all(".notice.failed", lost).map((note) => note.textContent);
+    await until("why it could not open", () => failed().join() === "Session ses_named1 not found");
+    const typed = one("textarea", lost) as HTMLTextAreaElement;
+    typed.value = "Hello again";
+    typed.dispatchEvent(new Event("input", { bubbles: true }));
+    typed.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until("the message failed at once", () => failed().length === 2 && one(".go", lost).title === "Send");
+    one(".close", newest().tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+
+    // Out of its last domain it goes, as nothing else lists it; and the agent goes from Settings.
+    one('[aria-label="Remove from this domain"]', leaf("Appending Text And Viewing File")).click();
+    await until("the session gone", async () => !(await snapshot()).sessions.some((session) => session.agent === "acp"));
+    $("show-settings").click();
+    one('#settings-nav [data-page="agents"]').click();
+    one('#agents-table [aria-label="Delete"]').click();
+    await until("the agent gone", () => !all("#agents-table li").length);
+    $("close-settings").click();
   }],
 ];
 

@@ -28,7 +28,12 @@ export interface Links {
   picture(path: string): Promise<string | null>;
   /** The full path of the file an Obsidian link names, as `note` or `folder/note.md`, or null. */
   resolve(name: string): Promise<string | null>;
+  /** Runs a shell block's commands in a shell beside, where the page offers that. */
+  run?(code: string): void;
 }
+
+/** The languages a block of shell commands is named by. */
+const SHELL = new Set(["bash", "sh", "zsh", "shell", "console", "fish"]);
 
 const parser = commonMark.configure([GFM, Vault]);
 /** Marks the grammar keeps, such as `#` and `**`, which the page leaves out. */
@@ -70,7 +75,7 @@ function frontMatter(text: string): { properties: [string, string][]; body: stri
 }
 
 /** Draws `text`, a Markdown file in `folder`, into `into`. Answers with its headings, for an outline. */
-export function render(into: HTMLElement, text: string, folder: string, links: Links) {
+export function render(into: HTMLElement, text: string, folder: string, links: Links, still = false) {
   const { properties, body } = frontMatter(text);
   const page = el("article", { className: "markdown" });
   if (properties.length) {
@@ -78,7 +83,7 @@ export function render(into: HTMLElement, text: string, folder: string, links: L
     page.append(el("table", { className: "properties" }, el("tbody", {}, ...rows)));
   }
   const tree = parser.parse(body);
-  const writer = new Writer(body, folder, links);
+  const writer = new Writer(body, folder, links, still);
   writer.references(tree.topNode);
   writer.blocks(tree.topNode, page);
   writer.footnotes(page);
@@ -101,7 +106,8 @@ class Writer {
   #notes = new Map<string, SyntaxNode>(); // Footnotes, by label.
   #cited: string[] = []; // Footnotes in the order first cited, which numbers them.
 
-  constructor(readonly text: string, readonly folder: string, readonly links: Links) {}
+  /** `still`: the text is still being written, so its code waits plain, and a diagram as its code, rather than drawn again at each word. */
+  constructor(readonly text: string, readonly folder: string, readonly links: Links, readonly still = false) {}
 
   #of = (node: SyntaxNode | null) => (node ? this.text.slice(node.from, node.to) : "");
 
@@ -140,7 +146,8 @@ class Writer {
   }
 
   blocks(parent: SyntaxNode, into: Node) {
-    for (let node = parent.firstChild; node; node = node.nextSibling) this.block(node, into);
+    // A quotation's `>` and the like mark the blocks, and are no block.
+    for (let node = parent.firstChild; node; node = node.nextSibling) if (!MARKS.has(node.name)) this.block(node, into);
   }
 
   block(node: SyntaxNode, into: Node) {
@@ -190,7 +197,7 @@ class Writer {
         for (let part = node.firstChild; part; part = part.nextSibling) if (part.name === "CodeText") lines.push(this.#of(part));
         const code = (node.name === "CodeBlock" ? this.#of(node).replace(/^( {4}|\t)/gm, "") : lines.join("")).replace(/\n$/, "");
         const language = this.#of(node.getChild("CodeInfo")).trim().split(/\s/)[0].toLowerCase();
-        if (language === "mermaid") return into.appendChild(this.diagram(code));
+        if (language === "mermaid" && !this.still) return into.appendChild(this.diagram(code));
         if (language === "math" || language === "latex" && /^\s*\\begin/.test(code)) return into.appendChild(this.math(code, true));
         return into.appendChild(this.code(code, language));
       }
@@ -226,13 +233,23 @@ class Writer {
       if (row.name !== "TableHeader" && row.name !== "TableRow") continue;
       const line = el("tr");
       let column = 0;
-      for (let cell = row.firstChild; cell; cell = cell.nextSibling) {
-        if (cell.name !== "TableCell") continue;
+      const put = (cell: SyntaxNode | null) => {
         const made = el(row.name === "TableHeader" ? "th" : "td");
         if (aligns[column]) made.style.textAlign = aligns[column];
         column += 1;
-        this.inline(cell, cell.from, cell.to, made);
+        if (cell) this.inline(cell, cell.from, cell.to, made);
         line.append(made);
+      };
+      // An empty cell has no node of its own, only the two bars around it.
+      let barred = false;
+      for (let cell = row.firstChild; cell; cell = cell.nextSibling) {
+        if (cell.name === "TableDelimiter") {
+          if (barred) put(null);
+          barred = true;
+        } else if (cell.name === "TableCell") {
+          put(cell);
+          barred = false;
+        }
       }
       (row.name === "TableHeader" ? head : body).append(line);
     }
@@ -282,7 +299,7 @@ class Writer {
   /** A code block with its language named, a way to copy it, and its colours. */
   code(code: string, language: string) {
     const block = el("code", { textContent: code });
-    if (language) highlight(block, language);
+    if (language && !this.still) highlight(block, language);
     const copy = el("button", { type: "button", className: "copy", textContent: "Copy", title: "Copy the code" });
     copy.addEventListener("click", () => {
       navigator.clipboard?.writeText(code).then(() => {
@@ -290,7 +307,9 @@ class Writer {
         setTimeout(() => (copy.textContent = "Copy"), 1200);
       });
     });
-    return el("div", { className: "code" }, el("div", { className: "code-head" }, el("span", { textContent: language }), copy), el("pre", {}, block));
+    const run = this.links.run && SHELL.has(language) ? el("button", { type: "button", className: "copy", textContent: "Run", title: "Run in a shell beside" }) : null;
+    run?.addEventListener("click", () => this.links.run?.(code));
+    return el("div", { className: "code" }, el("div", { className: "code-head" }, el("span", { textContent: language }), run, copy), el("pre", {}, block));
   }
 
   /** A Mermaid diagram, drawn once its library loads; the code shows meanwhile, and stays if it cannot be drawn. */

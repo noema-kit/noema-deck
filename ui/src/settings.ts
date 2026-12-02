@@ -26,7 +26,7 @@ let recording: string | null = null; // The shortcut waiting for its new key.
 let listFonts: () => Promise<Font[]> = async () => []; // Asks the core for the installed fonts.
 let fonts: Font[] | null = null; // The installed fonts, once asked for.
 let menu: { id: MenuId; items: Choice[]; at: number } | null = null; // The font menu open now.
-let page = "appearance"; // The page shown, kept while the window stays open.
+let page = "general"; // The page shown, kept while the window stays open.
 
 /** Changes part of the appearance, shows it and keeps it. */
 function choose(change: Partial<Appearance>) {
@@ -279,8 +279,13 @@ export function closeSettings() {
   $("settings").hidden = true;
 }
 
-/** Wires the settings up: `appearance` and `shortcuts` hand a change to the core, and `fonts` lists the installed fonts. */
-export function setupSettings({ appearance, shortcuts, fonts: installed }: { appearance: typeof keep; shortcuts: typeof keepKeys; fonts: typeof listFonts }) {
+/**
+ * Wires the settings up: `appearance` and `shortcuts` hand a change to the
+ * core, `fonts` lists the installed fonts, and each of `choices`, by the ID of
+ * the buttons that make it, takes a choice the window keeps and says which it
+ * is now.
+ */
+export function setupSettings({ appearance, shortcuts, fonts: installed, choices }: { appearance: typeof keep; shortcuts: typeof keepKeys; fonts: typeof listFonts; choices: Record<string, (chosen?: string) => string> }) {
   [keep, keepKeys, listFonts] = [appearance, shortcuts, installed];
   // Before every other key handler, so the key being recorded runs nothing.
   window.addEventListener("keydown", recordKey, true);
@@ -311,6 +316,12 @@ export function setupSettings({ appearance, shortcuts, fonts: installed }: { app
   $("settings-sheet").addEventListener("submit", (event) => event.preventDefault());
   for (const button of $("mode-choice").children) {
     button.addEventListener("click", () => choose({ mode: button.dataset.mode as Mode }));
+  }
+  for (const [id, pick] of Object.entries(choices)) {
+    const buttons = [...document.getElementById(id)!.children] as HTMLElement[];
+    const show = (now: string) => buttons.forEach((button) => button.classList.toggle("on", button.dataset.value === now));
+    for (const button of buttons) button.addEventListener("click", () => show(pick(button.dataset.value)));
+    show(pick());
   }
   for (const [id, name, [least, most]] of [
     ["terminal-size", "terminal_size", [9, 24]],

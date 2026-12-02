@@ -31,6 +31,7 @@ export const ACTIONS: Action[] = [
   { id: "zoom_reset", label: "Actual size", group: "Window", key: "mod+Digit0" },
   { id: "new_session", label: "New session", group: "Sessions", key: "mod+KeyN" },
   { id: "needs_you", label: "Next session that needs you", group: "Sessions", key: "alt+mod+KeyA" },
+  { id: "face", label: "Chat or terminal", group: "Sessions", key: "shift+mod+KeyJ" },
   { id: "new_shell", label: "New shell", group: "Terminal", key: "mod+KeyT" },
   { id: "connect", label: "Connect to a host", group: "Terminal", key: "shift+mod+KeyK" },
   { id: "close_pane", label: "Close tab", group: "Terminal", key: "mod+KeyW" },

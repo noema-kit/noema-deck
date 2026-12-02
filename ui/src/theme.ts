@@ -8,6 +8,7 @@
 import type { ITheme } from "@xterm/xterm";
 import { $ } from "./dom";
 import type { Painter } from "./map";
+import { type Tone, toneFor } from "./turn";
 import type { Appearance, Mode } from "./types";
 
 type Shade = "light" | "dark";
@@ -21,6 +22,8 @@ interface Manifest {
   terminal: Record<Shade, ITheme>;
   /** Whether terminals paint no ground of their own, so what the theme draws behind them shows through their text. */
   clear?: boolean;
+  /** Per mode, the share of their strength the colours a program names in full keep, as `turn.ts` softens them. */
+  tone?: Partial<Record<Shade, number>>;
 }
 
 export interface Theme extends Manifest {
@@ -45,6 +48,7 @@ export interface Look {
   mode: Shade;
   painter: Painter;
   terminal: TerminalLook;
+  tone: Tone | null;
 }
 
 const KEPT = "noema-deck-look"; // What `boot.js` reads to open in the last run's look.
@@ -63,7 +67,7 @@ export const themes = new Map(
 );
 
 /** What is on the page now, and the appearance last asked for, which may still be on its way. */
-export const look: { [Part in keyof Look]: Look[Part] | null } = { appearance: null, wanted: null, theme: null, mode: null, painter: null, terminal: null };
+export const look: { [Part in keyof Look]: Look[Part] | null } = { appearance: null, wanted: null, theme: null, mode: null, painter: null, terminal: null, tone: null };
 
 const watchers: ((look: Look) => void)[] = [];
 let turn = 0; // The latest change asked for, so an older one that finishes later is dropped.
@@ -128,7 +132,8 @@ export async function apply(appearance: Appearance) {
     fontSize: appearance.terminal_size,
     lineHeight: appearance.line_height,
   };
-  const shown: Look = { appearance, wanted: appearance, theme, mode, painter, terminal };
+  const tone = toneFor(theme.tone?.[mode], own.background);
+  const shown: Look = { appearance, wanted: appearance, theme, mode, painter, terminal, tone };
   Object.assign(look, shown);
   try {
     localStorage.setItem(KEPT, JSON.stringify({ theme: theme.id, mode, fonts }));
