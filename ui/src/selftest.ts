@@ -1751,7 +1751,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the turn's end", () => !ask() && mood() !== "blocked" && all(".reply", chat).at(-1)?.textContent!.startsWith("I appended"));
     const did = all(".sum .did", chat).at(-1)!.textContent;
     expect(did === "Used AskUserQuestion · read notes.txt · thought 1s · edited notes.txt · ran 1 command", `the agent's work was told as "${did}"`);
-    expect(!chat.querySelector(".notice.working") && chat.lastElementChild !== null, "the chat still said the agent was at work");
+    expect(!chat.querySelector(".activity") && chat.lastElementChild !== null, "the chat still said the agent was at work");
 
     // Typed to again, it asks again, and Stop ends the turn where it waits.
     type("Once more");
@@ -1990,10 +1990,13 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("its question", () => ask()?.textContent!.startsWith("Which word should I add to notes.txt?"));
     const ring = one(".ring", chat);
     await until("how full its context is", () => !ring.hidden && /^\d+% of the context used$/.test(ring.title));
-    const tasks = await until("the task list", () => chat.querySelector<HTMLElement>(".dock .tasks"));
-    expect(tasks.textContent === "1 of 3 doneAdd a word", `the task list read "${tasks.textContent}"`);
-    one("button", tasks).click();
-    await until("the tasks unfolded", () => all(".dock .tasks .list > div", chat).map((task) => task.className).join() === "done,running,pending");
+    // The task list is a card in the transcript, as in Claude's desktop app, each task marked by how it stands.
+    const tasks = await until("the task list", () => chat.querySelector<HTMLElement>(".column .todo"));
+    const listed = () => all(".task", tasks).map((task) => `${task.className.replace("task ", "")}:${task.textContent}`).join();
+    expect(listed().startsWith("done:") && listed().includes("running:Add a word") && listed().split(",").length === 3, `the task list read "${listed()}"`);
+    // While it works, the chat says what it does and for how long.
+    const activity = chat.querySelector<HTMLElement>(".activity");
+    expect(!activity || /\d+(\.\d)?s$|\dm \d+s$/.test(one(".since", activity).textContent!), "the turn's time was not shown");
     // The ring's menu holds the plan's limits alone; how full the context is shows on the ring.
     ring.click();
     await until("the usage menu", () => document.querySelector(".usage-menu .quotas-head"));

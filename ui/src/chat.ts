@@ -96,7 +96,8 @@ const EVERY = 1500; // Milliseconds between looks at a record that may have grow
 const EDGE = 240; // How near an end of the transcript counts as at it, in pixels.
 const PINNED = 16; // How far below the top of the view what was sent stands, in pixels.
 const NOTES = { compacted: "Earlier turns were summarised", stopped: "Stopped", failed: "The agent could not go on", limit: "Reached a limit of your plan", restored: "Files put back" };
-const MARKS = { pending: "○", running: "◐", done: "✓", failed: "✕" }; // A task's state, before its words.
+/** A web address on this Mac, as a dev server prints it. */
+const LOCAL = /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/[^\s"'`<>)\]]*)?/g;
 const SIGNS: Record<Kind, string> = { thought: "thought", read: "file", edit: "edit", run: "shell", search: "search", fetch: "outside", agent: "diff", other: "more" };
 /** What a run of steps of one kind did, for the line that folds them. */
 const DID: Record<Kind, (steps: Step[]) => string> = {
@@ -261,6 +262,12 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   let live = false; // Whether the chat runs the agent, which then tells the rows itself.
   let held = false; // Whether the session's terminal runs it, so the chat only reads.
   let working = false; // Whether the agent is taking a turn.
+  let began = Date.now(); // When the turn it takes began.
+  // The time a turn has taken counts up while it shows, without drawing the chat again.
+  setInterval(() => {
+    const since = node.offsetParent && node.querySelector(".activity .since");
+    if (since) since.textContent = lasted(Date.now() - began);
+  }, 1000);
   let said = ""; // What an agent that could not go on said of it.
   const asks: ChatAsk[] = []; // What the agent waits to be answered, the oldest first.
   let asked: { id: string; node: HTMLElement } | null = null; // The ask on the composer, which keeps what was picked on it.
@@ -511,7 +518,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       // What the agent saw, as Claude's desktop app shows it, at the line's end.
       unfolded.has(key) ? null : shots(steps, 3),
     );
-    const box = el("div", { className: `work${running ? " running" : ""}` }, sum);
+    const box = el("div", { className: `work${running ? " running" : ""}` }, sum, ...pages(steps));
     if (!unfolded.has(key)) return box;
     // A thought the agent kept no words of has nothing to unfold, and only its time is told, above.
     const rows = work.filter((item) => item.row === "step" || item.text.trim()).map(line);
@@ -528,6 +535,41 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     if (item.note !== "compacted" || !item.text) return el("div", { className: `notice ${item.note}` }, el("span", { textContent: item.text || NOTES[item.note] }));
     const line = el("div", { className: `notice ${item.note}` }, opener(item.id, "summary", el("span", { textContent: NOTES.compacted })));
     return el("div", { className: "compaction" }, line, unfolded.has(item.id) ? el("div", { className: "detail" }, el("div", { className: "thinking", textContent: item.text.trim() })) : null);
+  }
+
+  /** The agent's task list, as Claude's desktop app draws it: each task with a mark for how it stands, the one in hand turning. */
+  function todo(tasks: (ChatItem & { row: "tasks" })["tasks"]) {
+    return el("div", { className: "todo" }, ...tasks.map((task) => el("div", { className: `task ${task.state}` }, el("span", { className: "mark" }), el("span", { className: "text", textContent: task.text }))));
+  }
+
+  /** What the agent is doing now, in a few words: the step it runs, or thinking, or writing. */
+  function doing() {
+    const turn = order.slice(order.findLastIndex((id) => { const item = items.get(id)!; return item.row === "said" && item.by === "you"; }) + 1).map((id) => items.get(id)!);
+    const step = turn.findLast((item): item is Step => isStep(item) && item.state === "running");
+    if (step) {
+      const what = step.title.length > 60 ? `${step.title.slice(0, 59)}…` : step.title;
+      const verbs: Record<ChatStep["does"], string> = { run: "Running", read: "Reading", edit: "Editing", search: "Searching", fetch: "Fetching", agent: "Handing over", other: "Using" };
+      return `${verbs[step.does]} ${step.does === "read" || step.does === "edit" ? nameOf(what) : what}…`;
+    }
+    const last = turn.at(-1);
+    return last?.row === "thought" ? "Thinking" : last?.row === "said" && last.by === "agent" ? "Writing" : "Working";
+  }
+
+  /** The turn under way, as Claude's desktop app shows it: a stirring mark, what the agent does, and how long the turn has taken. */
+  function activity(now: string) {
+    return el("div", { className: "activity" }, el("span", { className: "stir" }, el("i"), el("i"), el("i")), el("span", { className: "doing", textContent: now }), el("span", { className: "since", textContent: lasted(Date.now() - began) }));
+  }
+
+  /** The pages on this Mac a stretch of work names, such as the one a dev server serves, each to open in Web. */
+  function pages(steps: Step[]) {
+    const found = new Set<string>();
+    for (const step of steps) for (const [address] of `${step.input}\n${step.output}`.matchAll(LOCAL)) found.add(address.replace(/[.,;:]+$/, ""));
+    return [...found].slice(0, 2).map((address) => {
+      const at = new URL(address);
+      const open = el("button", { type: "button", className: "open", textContent: "Open" });
+      open.addEventListener("click", () => lent.web(address));
+      return el("div", { className: "page" }, el("span", { className: "sign" }, lent.icon("web")), el("div", { className: "said" }, el("b", { textContent: at.host }), el("span", { textContent: at.pathname === "/" ? "Served on this Mac" : at.pathname })), open);
+    });
   }
 
   /** A button that copies `text` and, as in Claude's desktop app, turns to a check for a moment to say so. */
@@ -645,8 +687,9 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       used.add(key);
       nodes.push(drawn);
     };
-    // The task list and word of a limit stand on the composer, not in the transcript.
-    const all = order.map((id) => items.get(id)!).filter((item) => !item.within && item.row !== "tasks" && !(item.row === "note" && item.note === "limit"));
+    // Word of a limit stands on the composer, not in the transcript; the task list shows where it was last told.
+    const lastTasks = order.findLast((id) => items.get(id)!.row === "tasks");
+    const all = order.map((id) => items.get(id)!).filter((item) => !item.within && (item.row !== "tasks" || item.id === lastTasks) && !(item.row === "note" && item.note === "limit"));
     // The reply still being written colours no code and draws no diagram until its turn ends.
     const writing = (working ? all.findLast((item) => item.row === "said" && item.by !== "you")?.id : undefined) ?? (flowing && flowing.shown < textOf(flowing.id).length ? flowing.id : undefined);
     let turn: ChatItem[] = [];
@@ -678,7 +721,10 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
         continue;
       }
       endRun();
-      if (item.row === "tasks") continue; // Never, as `all` holds none; it tells the types so.
+      if (item.row === "tasks") {
+        put(item.id, `${version(item.id)}`, () => todo(item.tasks));
+        continue;
+      }
       const shows = `${version(item.id)}`;
       if (item.row === "note") put(item.id, `${shows}:${unfolded.has(item.id)}`, () => notice(item));
       else if (item.by === "you") put(item.id, `${shows}:${faint.has(item.id)}`, () => you(item.id, item.text, item.pictures ?? 0));
@@ -691,7 +737,10 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
         });
     }
     endTurn(true);
-    if (working && !asks.length) put("working", "", () => el("div", { className: "notice working" }, el("span", { textContent: "Working" })));
+    if (working && !asks.length) {
+      const now = doing();
+      put("working", now, () => activity(now));
+    }
     if (said) put("said", said, () => el("div", { className: "notice failed" }, el("span", { textContent: said })));
     // A chat with nothing said yet says whom it speaks to, where, and how to begin.
     if (!nodes.length && (place || live)) {
@@ -791,6 +840,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
         faint.clear();
         continue;
       }
+      if (!working) began = Date.now();
       working = true;
       if (event.event === "ask") {
         asks.push(event);
@@ -859,6 +909,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     mine.push(id);
     faint.add(id);
     if (message.pictures.length) pics.set(id, message.pictures.map(address));
+    if (!working) began = Date.now();
     working = true;
     said = "";
     lent.send(message.text, message.pictures);
@@ -971,27 +1022,14 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   }
 
   /**
-   * The latest word of a limit of the person's plan, the agent's task list
-   * while something on it is not done, as a line that unfolds, and the work
-   * it runs in the background, each with a way to stop it.
+   * The latest word of a limit of the person's plan, and the work the agent
+   * runs in the background, each with a way to stop it.
    */
   function drawList() {
     const limit = order.map((id) => items.get(id)!).findLast((item) => item.row === "note" && item.note === "limit");
-    const last = order.map((id) => items.get(id)!).findLast((item) => item.row === "tasks");
-    const tasks = last?.row === "tasks" ? last.tasks : [];
-    const done = tasks.filter((task) => task.state === "done").length;
-    const now = tasks.find((task) => task.state === "running") ?? tasks.find((task) => task.state === "pending");
-    const open = unfolded.has("tasks");
-    const head = button("", "", "Show the task list", () => {
-      if (!unfolded.delete("tasks")) unfolded.add("tasks");
-      drawList();
-    });
-    head.setAttribute("aria-expanded", String(open));
-    head.append(lent.icon("fold"), el("span", { textContent: `${done} of ${tasks.length} done` }), now ? el("span", { className: "dim", textContent: now.text }) : "");
-    const all = open ? el("div", { className: "list" }, ...tasks.map((task) => el("div", { className: task.state }, el("span", { className: "mark", textContent: MARKS[task.state] }), task.text))) : null;
     const running = jobs.map((job) => el("div", { className: "job" }, el("span", { className: "sign" }, lent.icon(SIGNS[job.does])), el("span", { className: "text", textContent: job.title }), button("", lent.icon("stop"), "Stop", () => lent.halt(job.id))));
     const reached = limit?.row === "note" ? el("div", { className: "reached", textContent: limit.text || NOTES.limit }) : null;
-    listed.replaceChildren(...(reached ? [reached] : []), ...(tasks.length && done < tasks.length ? [el("div", { className: "tasks" }, head, all)] : []), ...running);
+    listed.replaceChildren(...(reached ? [reached] : []), ...running);
   }
 
   /** Asks whether to put back the files changed since a message of the person's. */
@@ -1022,8 +1060,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     // The task list, background work, word of a limit and what waits are made
     // again only when one of them changed, not as each row streams in.
     const limit = order.findLast((id) => { const item = items.get(id)!; return item.row === "note" && item.note === "limit"; });
-    const tasks = order.findLast((id) => items.get(id)!.row === "tasks");
-    const shows = JSON.stringify([limit && version(limit), tasks && version(tasks), unfolded.has("tasks"), jobs, queue.map((message) => [message.text, message.pictures.length])]);
+    const shows = JSON.stringify([limit && version(limit), jobs, queue.map((message) => [message.text, message.pictures.length])]);
     if (shows !== footShows) {
       footShows = shows;
       drawList();

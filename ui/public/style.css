@@ -948,12 +948,44 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 /* Word of what happened to the conversation, between hairlines; a failure in the agent's own words, at its side. */
 .chat .notice { display: flex; align-items: center; gap: 12px; color: var(--quiet); font-size: 12px; text-align: center; }
 .chat .notice::before, .chat .notice::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.chat .notice:is(.failed, .restored, .working) { display: block; text-align: left; white-space: pre-wrap; }
-.chat .notice:is(.failed, .restored, .working)::before, .chat .notice:is(.failed, .restored, .working)::after { content: none; }
+.chat .notice:is(.failed, .restored) { display: block; text-align: left; white-space: pre-wrap; }
+.chat .notice:is(.failed, .restored)::before, .chat .notice:is(.failed, .restored)::after { content: none; }
 .chat .notice:is(.failed, .restored) { padding: 8px 12px; border-radius: 10px; }
 .chat .notice.failed { background: var(--danger-wash); color: var(--danger); }
 .chat .notice.restored { background: var(--field); color: var(--muted); }
-.chat .notice.working { align-self: flex-start; }
+
+/* The task list, as Claude's desktop app draws it: a card of tasks, each
+   marked by how it stands, a check when done, a turning ring for the one in
+   hand, a dashed ring for what is to come. */
+.chat .todo { display: flex; flex-direction: column; gap: 9px; padding: 14px 16px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); font-size: 0.96em; }
+.chat .todo .task { display: flex; align-items: flex-start; gap: 10px; color: var(--muted); line-height: 1.45; }
+.chat .todo .task.running { color: var(--ink); }
+.chat .todo .mark { position: relative; flex: none; width: 15px; height: 15px; margin-top: 0.15em; border: 1.4px dashed var(--quiet); border-radius: 50%; }
+.chat .todo .running .mark { border: 1.6px solid var(--line); border-top-color: var(--accent); animation: turning 0.9s linear infinite; }
+.chat .todo .done .mark { border: 0; background: var(--muted); }
+.chat .todo .done .mark::after { position: absolute; top: 3.6px; left: 4.6px; width: 5px; height: 3px; border-bottom: 1.6px solid var(--surface); border-left: 1.6px solid var(--surface); transform: rotate(-45deg); content: ""; }
+.chat .todo .failed .mark { border: 1.4px solid var(--danger); }
+@keyframes turning { to { transform: rotate(360deg); } }
+
+/* The turn under way: a stirring mark in the accent, what the agent does, and the time the turn has taken. */
+.chat .activity { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 13px; }
+.chat .activity .doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: breathe 1.4s ease-in-out infinite alternate; }
+.chat .activity .since { flex: none; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.chat .activity .stir { position: relative; flex: none; width: 14px; height: 14px; animation: turning 2.4s linear infinite; }
+.chat .activity .stir i { position: absolute; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); animation: stir 1.2s ease-in-out infinite; }
+.chat .activity .stir i:nth-child(1) { top: 0; left: 5px; }
+.chat .activity .stir i:nth-child(2) { bottom: 1px; left: 0; animation-delay: 0.2s; }
+.chat .activity .stir i:nth-child(3) { right: 0; bottom: 1px; animation-delay: 0.4s; }
+@keyframes stir { 50% { opacity: 0.35; transform: scale(0.7); } }
+
+/* A page on this Mac the work names, to open in Web. */
+.chat .work .page { display: flex; align-items: center; gap: 12px; max-width: 460px; margin: 6px 0 4px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); color: var(--ink); }
+.chat .work .page .sign { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--field); color: var(--muted); }
+.chat .work .page .said { display: flex; flex: 1; flex-direction: column; min-width: 0; font-size: 13px; }
+.chat .work .page .said b { font-weight: 500; }
+.chat .work .page .said span { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.chat .work .page .open { width: auto; min-height: 0; margin: 0; padding: 5px 12px; border-radius: 8px; background: var(--field); color: var(--ink); font-size: 12.5px; }
+.chat .work .page .open:hover { background: var(--line); }
 /* A compaction's line unfolds the summary it left, as a thought does. */
 .chat .notice .summary { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; }
 .chat .notice .summary:hover { background: var(--field); color: var(--muted); }
@@ -963,10 +995,10 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 
 /* What is at work breathes, the one thing in the chat that moves by itself.
    Only its opacity changes, which the compositor draws without painting. */
-.chat .work.running .did, .chat .notice.working span { animation: breathe 1.4s ease-in-out infinite alternate; }
+.chat .work.running .did { animation: breathe 1.4s ease-in-out infinite alternate; }
 @keyframes breathe { from { opacity: 1; } to { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) {
-  .chat .work.running .did, .chat .notice.working span { animation: none; }
+  .chat .work.running .did, .chat .activity :is(.doing, .stir, .stir i), .chat .todo .running .mark { animation: none; }
 }
 
 /* A chat with nothing said yet: whom it speaks to, where, and how to begin. */
@@ -1107,18 +1139,7 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .queued button svg { width: 14px; height: 14px; }
 .chat .dock .reached { padding: 0 6px; color: var(--ready); font-size: 12.5px; }
 .chat .ask .hunk { max-height: 220px; }
-.chat .tasks, .chat .job { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--muted); font-size: 13px; }
-.chat .tasks > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 12px; border: 0; border-radius: 14px; background: none; color: inherit; font: inherit; text-align: left; }
-.chat .tasks > button:hover { color: var(--ink); }
-.chat .tasks > button > svg { flex: none; width: 13px; height: 13px; stroke-width: 1.6; transform: rotate(-90deg); transition: transform 120ms; }
-.chat .tasks > button[aria-expanded="true"] > svg { transform: none; }
-.chat .tasks > button span { flex: none; }
-.chat .tasks > button .dim { flex: 1; min-width: 0; white-space: nowrap; }
-.chat .tasks .list { display: flex; flex-direction: column; gap: 3px; padding: 0 14px 10px 33px; }
-.chat .tasks .list > div { display: flex; gap: 8px; }
-.chat .tasks .list .done { color: var(--quiet); text-decoration: line-through; }
-.chat .tasks .list .running { color: var(--ink); }
-.chat .tasks .mark { flex: none; width: 12px; }
+.chat .job { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--muted); font-size: 13px; }
 .chat .job { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 6px 0 12px; }
 .chat .job .sign { display: grid; flex: none; place-items: center; color: var(--live); }
 .chat .job .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
