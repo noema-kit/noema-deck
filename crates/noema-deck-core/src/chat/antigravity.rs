@@ -146,6 +146,7 @@ pub(super) fn step_of(name: &str, args: &Value) -> Step {
         line: args["StartLine"].as_u64(),
         hunks: edits(args),
         agent: None,
+        pictures: 0,
     }
 }
 

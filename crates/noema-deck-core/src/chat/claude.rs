@@ -254,6 +254,7 @@ impl Decoder {
             step.state = if block["is_error"] == true { State::Failed } else { State::Done };
             step.took = took;
             (step.output, step.cut) = clipped(&told(&block["content"]));
+            step.pictures = images(&block["content"]).count();
             let result = ["tool_use_result", "toolUseResult"].iter().map(|key| &line[key]);
             let result: Vec<&Value> = result.filter(|result| result.is_object()).collect();
             step.hunks =
@@ -345,9 +346,23 @@ fn typed(text: &str) -> Option<(By, String)> {
 pub(super) fn picture(line: &str, row: &str, nth: usize) -> Option<Picture> {
     // Only a line that names the row is read whole, for a picture makes a long one.
     let line: Value = line.contains(row).then(|| serde_json::from_str(line).ok())??;
-    let blocks = line["message"]["content"].as_array().filter(|_| line["uuid"] == row)?;
-    let source = &blocks.iter().filter(|block| block["type"] == "image").nth(nth)?["source"];
+    let content = &line["message"]["content"];
+    // The row is what the person said, or a step whose result holds pictures.
+    let blocks = if line["uuid"] == row {
+        content
+    } else {
+        let blocks = content.as_array()?.iter();
+        &blocks
+            .filter(|block| block["type"] == "tool_result")
+            .find(|block| block["tool_use_id"] == row)?["content"]
+    };
+    let source = &images(blocks).nth(nth)?["source"];
     Some(Picture { kind: word(source, "media_type"), data: word(source, "data") })
+}
+
+/// The pictures among a message's or a result's blocks.
+fn images(content: &Value) -> impl Iterator<Item = &Value> {
+    content.as_array().into_iter().flatten().filter(|block| block["type"] == "image")
 }
 
 /// A tool call as a step: what kind of work it is, and what names it.
@@ -382,6 +397,7 @@ fn step(tool: &str, input: &Value) -> Step {
         line: input["offset"].as_u64(),
         hunks: Vec::new(),
         agent: None,
+        pictures: 0,
     }
 }
 
@@ -1249,6 +1265,22 @@ mod tests {
         let next = r#"{"type":"assistant","uuid":"a1","parentUuid":"u2","message":{"content":[]}}"#;
         assert_eq!(super::picture(next, "u2", 0), None);
         Ok(())
+    }
+
+    #[test]
+    fn a_step_that_answered_with_a_picture_counts_it_and_finds_it() {
+        let call = r#"{"type":"assistant","uuid":"a1","message":{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_s","name":"mcp__browser__screenshot","input":{}}]}}"#;
+        let result = r#"{"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_s","content":[{"type":"text","text":"Captured"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"c2hvdA=="}}]}]}}"#;
+        let steps = rows(&read([call, result].into_iter()));
+        let Row::Step(step) = &steps[0].row else { panic!("no step: {steps:?}") };
+        assert_eq!(
+            (steps[0].id.as_str(), step.pictures, step.output.as_str()),
+            ("toolu_s", 1, "Captured")
+        );
+        let shot = Picture { kind: "image/png".into(), data: "c2hvdA==".into() };
+        assert_eq!(super::picture(result, "toolu_s", 0), Some(shot));
+        assert_eq!(super::picture(result, "toolu_s", 1), None);
+        assert_eq!(super::picture(result, "toolu_other", 0), None);
     }
 
     #[test]

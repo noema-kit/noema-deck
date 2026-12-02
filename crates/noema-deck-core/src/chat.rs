@@ -526,6 +526,10 @@ pub struct Step {
     /// The sub-agent it handed work to, where that keeps a record of its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// How many pictures it answered with, such as a screenshot, which
+    /// [`picture`] reads from the record under the step's ID.
+    #[serde(skip_serializing_if = "none")]
+    pub pictures: usize,
 }
 
 /// What kind of work a step is, whatever the agent calls its tool.
@@ -766,6 +770,7 @@ mod tests {
             line: None,
             hunks: vec![Hunk { old: 1, new: 1, lines: vec!["+alpha".into()] }],
             agent: None,
+            pictures: 0,
         };
         let item = Item { id: "toolu_1".into(), within: None, at: None, row: Row::Step(step) };
         assert_eq!(

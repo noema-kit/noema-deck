@@ -471,6 +471,8 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     if (item.does === "run") box.append(el("div", { className: "console" }, el("pre", { className: "given", textContent: item.input }), answered));
     else box.append(...(given ? [el("pre", { className: "given", textContent: given })] : []), ...(answered ? [answered] : []));
     if (item.cut) box.append(el("div", { className: "dim", textContent: "Cut at 4,000 characters" }));
+    const pictures = shots([item]);
+    if (pictures) box.append(pictures);
     return box;
   }
 
@@ -501,6 +503,8 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       el("span", { className: "did", textContent: said[0].toUpperCase() + said.slice(1) + (running ? "…" : "") }),
       added || removed ? counts(added, removed) : null,
       failed ? el("span", { className: "failed", textContent: `${failed} failed` }) : null,
+      // What the agent saw, as Claude's desktop app shows it, at the line's end.
+      unfolded.has(key) ? null : shots(steps, 3),
     );
     const box = el("div", { className: `work${running ? " running" : ""}` }, sum);
     if (!unfolded.has(key)) return box;
@@ -530,20 +534,49 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     return line;
   }
 
+  /**
+   * The `nth` picture of a row, what the person said or what a step answered,
+   * fetched from the record once and kept. A click shows it whole.
+   */
+  function pictureOf(id: string, nth: number) {
+    const picture = el("img", { alt: "Picture" });
+    const known = pics.get(id)?.[nth];
+    if (known) picture.src = known;
+    else
+      lent.picture(id, nth, place?.from ?? 0).then((found) => {
+        if (!found) return picture.replaceWith(el("span", { className: "dim", textContent: "Picture" }));
+        picture.src = found;
+        pics.set(id, Object.assign(pics.get(id) ?? [], { [nth]: found }));
+      });
+    picture.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (picture.src) enlarge(picture.src);
+    });
+    return picture;
+  }
+
+  /** A picture over the chat, whole, until a click or Escape puts it away. */
+  function enlarge(src: string) {
+    const shown = el("div", { className: "enlarged", tabIndex: -1 }, el("img", { src, alt: "Picture" }));
+    const away = () => shown.remove();
+    shown.addEventListener("click", away);
+    shown.addEventListener("keydown", (event) => event.key === "Escape" && (event.stopPropagation(), away()));
+    node.append(shown);
+    shown.focus();
+  }
+
+  /** The pictures steps answered with: the first few of a stretch of work's, as small as its line, or a step's own, larger. */
+  function shots(steps: Step[], most?: number) {
+    const all = steps.flatMap((step) => Array.from({ length: step.pictures ?? 0 }, (_, nth) => [step.id, nth] as const));
+    if (!all.length) return null;
+    const shown = all.slice(0, most).map(([id, nth]) => pictureOf(id, nth));
+    const more = all.length - shown.length;
+    return el("span", { className: most ? "shots" : "shots whole" }, ...shown, more > 0 ? el("span", { className: "more", textContent: `+${more}` }) : null);
+  }
+
   /** What the person said, on its own side: its pictures, fetched from the record unless they are known, over its words, with what can be done from it under them. */
   function you(id: string, text: string, pictures: number) {
-    const shown = Array.from({ length: pictures }, (_, nth) => {
-      const picture = el("img", { alt: "Picture" });
-      const known = pics.get(id)?.[nth];
-      if (known) picture.src = known;
-      else
-        lent.picture(id, nth, place?.from ?? 0).then((found) => {
-          if (!found) return picture.replaceWith(el("span", { className: "dim", textContent: "Picture" }));
-          picture.src = found;
-          pics.set(id, Object.assign(pics.get(id) ?? [], { [nth]: found }));
-        });
-      return picture;
-    });
+    const shown = Array.from({ length: pictures }, (_, nth) => pictureOf(id, nth));
     // What the agent has taken can be forked from, and its files put back as they were before it.
     const taken = !faint.has(id) && !id.startsWith("typed:");
     const acts = el(

@@ -219,6 +219,7 @@ fn begun() -> Step {
         line: None,
         hunks: Vec::new(),
         agent: None,
+        pictures: 0,
     }
 }
 

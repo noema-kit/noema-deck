@@ -327,6 +327,7 @@ export interface ChatStep {
   line: number | null;
   hunks?: Hunk[];
   agent?: string; // The sub-agent it handed work to, where that keeps a record of its own.
+  pictures?: number; // How many pictures it answered with, such as a screenshot.
 }
 
 export type ChatState = "pending" | "running" | "done" | "failed";

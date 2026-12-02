@@ -317,6 +317,7 @@ impl Decoder {
                             line: None,
                             hunks,
                             agent: None,
+                            pictures: 0,
                         };
                         Event::Item(Item { id, within: None, at: at.0, row: Row::Step(step) })
                     })
@@ -471,6 +472,7 @@ fn step(kind: &str, item: &Value, ended: bool) -> Option<Step> {
         line: None,
         hunks: Vec::new(),
         agent: None,
+        pictures: 0,
     };
     match kind {
         "commandExecution" => failed |= command(&mut step, item),
