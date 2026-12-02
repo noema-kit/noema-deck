@@ -505,6 +505,15 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the shell's prompt", () => shell().includes("$"));
     type("echo deck-$((6*7))\r");
     await until("the shell's answer", () => shell().includes("deck-42"));
+    // A shell shows the colours its person chose, as a prompt's, as they are: no tone, and no text darkened to read.
+    type("printf '\\033[38;5;254;48;5;146mlilac\\033[0m\\n'\r");
+    await until("the coloured word", () => shell().includes("lilac"));
+    const term = (panes.find((pane) => !pane.key) as TermPane).term;
+    const buffer = term.buffer.active;
+    const line = [...Array(buffer.length).keys()].map((row) => buffer.getLine(row)!).findLast((line) => line.translateToString(true) === "lilac")!;
+    const cell = line.getCell(0)!;
+    expect(document.documentElement.dataset.mode === "light", "the shell was not in light mode");
+    expect(cell.isFgPalette() && cell.getFgColor() === 254 && cell.isBgPalette() && cell.getBgColor() === 146 && term.options.minimumContrastRatio === 1, "the shell's own colours were changed");
     await sleep(timing.linger);
     type("exit\r");
     await until("the shell's pane to close", () => onScreen() === 1 && titles("open-list").join() === "Alpha");
@@ -1334,7 +1343,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
       return null;
     };
     await say("ink");
-    await until("the agent's colours", () => colours("ink") === "101418 on f4f4f4").catch((error) => {
+    await until("the agent's colours", () => colours("ink") === "15191d on f4f4f4").catch((error) => {
       throw new Error(`${error.message}: ${colours("ink")}`);
     });
     const palette = () => first.term.options.theme!;
@@ -1358,7 +1367,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
 
     // Back in the light, every colour is the agent's own again, softened as before.
     await mode("light");
-    await until("the colours back", () => colours("ink") === "101418 on f4f4f4" && colours("more") === "101418 on f4f4f4").catch((error) => {
+    await until("the colours back", () => colours("ink") === "15191d on f4f4f4" && colours("more") === "15191d on f4f4f4").catch((error) => {
       throw new Error(`${error.message}: ${colours("ink")}, ${colours("more")}`);
     });
     expect(palette().black === lightBlack && first.again.hidden, "the pane was still treated as out of step");

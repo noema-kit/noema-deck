@@ -2489,8 +2489,8 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
   // A program that asks, as each agent does, is told of keys in full (the kitty
   // keyboard protocol), so ⇧⏎ or ⌃⏎ reach it as themselves, as in iTerm2.
   const options = { cursorBlink: true, scrollback: 5000, smoothScrollDuration: 120, macOptionClickForcesSelection: true, allowProposedApi: true, vtExtensions: { kittyKeyboard: true } };
-  pane.term = new Terminal({ ...options, linkHandler, ...look.terminal });
-  pane.tone = look.tone ?? undefined;
+  pane.term = new Terminal({ ...options, linkHandler, ...dressOf(pane) });
+  pane.tone = toneOf(pane);
   pane.fit = new FitAddon();
   pane.term.loadAddon(pane.fit);
   pane.search = new SearchAddon();
@@ -3206,6 +3206,8 @@ const reopens = (pane: Pane) =>
  * reads. A theme with one mode borrows the other's sixteen from the first theme.
  */
 function dressOf(pane: TermPane) {
+  // A shell shows the colours its person chose, a prompt's among them, as they are.
+  if (!pane.agent) return { ...look.terminal, minimumContrastRatio: 1 };
   if (!foreign(pane)) return look.terminal;
   const mode = pane.light ? "light" : "dark";
   const own = look.theme?.terminal[mode] ?? [...themes.values()][0].terminal[mode] ?? {};
@@ -3223,6 +3225,13 @@ function restyle(pane: TermPane, turned: boolean) {
 }
 
 /**
+ * How the look softens the colours a pane's program names in full: an
+ * agent's own theme takes the theme's tone; a shell keeps what its person
+ * chose, as a prompt's colours, as they are.
+ */
+const toneOf = (pane: TermPane) => (pane.agent ? (look.tone ?? undefined) : undefined);
+
+/**
  * Dresses a pane's terminal for the look. An agent that keeps the other
  * mode's colours goes on working: what it has drawn is turned over, and
  * turned back once the look is its own again. What any program has drawn
@@ -3231,13 +3240,13 @@ function restyle(pane: TermPane, turned: boolean) {
 function dress(pane: TermPane) {
   Object.assign(pane.term.options, dressOf(pane));
   const over = foreign(pane);
-  const [was, tone] = [pane.tone, look.tone ?? undefined];
+  const [was, tone] = [pane.tone, toneOf(pane)];
   const turn = over !== Boolean(pane.turned);
   if (!turn && was?.keep === tone?.keep && was?.ground === tone?.ground) return;
   Object.assign(pane, { turned: over, tone });
   const onward = painting(turn, tone);
   recolourCells(pane.term, (colour, ground) => {
-    const own = was ? toned(colour, ground, was, true) : colour;
+    const own = was ? toned(colour, was, true) : colour;
     return onward ? onward(own, ground) : own;
   });
 }
@@ -3247,7 +3256,7 @@ function painting(over: boolean, tone?: Tone): Recolour | null {
   if (!over && !tone) return null;
   return (colour, ground) => {
     const shown = over ? turned(colour, ground) : colour;
-    return tone ? toned(shown, ground, tone) : shown;
+    return tone ? toned(shown, tone) : shown;
   };
 }
 

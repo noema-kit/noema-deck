@@ -11,8 +11,8 @@
     "light": {
       "background": "#fafaf8",
       "foreground": "#2c3542",
-      "cursor": "#445e7d",
-      "cursorAccent": "#fafaf8",
+      "cursor": "#9aabc2",
+      "cursorAccent": "#2c3542",
       "selectionBackground": "rgba(68, 94, 125, 0.18)",
       "black": "#2c3542",
       "red": "#a94b42",

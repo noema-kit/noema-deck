@@ -43,14 +43,14 @@ const lightness = (channels: number[]) => (Math.max(...channels) + Math.min(...c
 /**
  * How a theme softens, in one mode, the colours a program names in full: the
  * share of its strength each keeps, and the lightness of the terminal's
- * ground, which a paler ground draws nearer.
+ * ground, which each draws nearer.
  */
 export interface Tone {
   keep: number;
   ground: number;
 }
 
-/** How a ground draws toward the terminal's: its distance from it, as a share of the way to black, is raised to this power, so a pale plate comes much nearer and a dark one hardly moves. */
+/** How a colour draws toward the terminal's ground: its distance from it, as a share of the way to black, is raised to this power, so a pale plate comes much nearer and dark text hardly moves. */
 const NEAR = 1.25;
 
 /** A theme's tone for a mode, from the share it keeps and the terminal's ground. None where colours keep all their strength. */
@@ -61,15 +61,16 @@ export function toneFor(keep: number | undefined, ground: string | undefined): T
 
 /**
  * A colour softened by a tone, or, `back`, given its own again. It keeps its
- * hue and its lightness and comes nearer a grey of that lightness; a ground
- * darker than the terminal's also comes nearer it, the paler the nearer, so
- * the plate behind code is as faint as the chat's.
+ * hue and comes nearer a grey; and darker than the terminal's ground, it
+ * comes nearer that too, the paler the nearer, so the plate behind code is as
+ * faint as the chat's. Text and ground take the same, so a Powerline prompt's
+ * arrows, drawn as text in the colour of the plate they end, still match it.
  */
-export function toned(colour: number, ground: boolean, tone: Tone, back = false) {
+export function toned(colour: number, tone: Tone, back = false) {
   const channels = apart(colour);
   const light = lightness(channels);
   const far = (tone.ground - light) / tone.ground;
-  const to = ground && far > 0 ? tone.ground * (1 - far ** (back ? 1 / NEAR : NEAR)) : light;
+  const to = far > 0 ? tone.ground * (1 - far ** (back ? 1 / NEAR : NEAR)) : light;
   const keep = back ? 1 / tone.keep : tone.keep;
   return channels.reduce((out, channel) => (out << 8) | Math.max(0, Math.min(255, Math.round(to + (channel - light) * keep))), 0);
 }
