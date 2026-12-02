@@ -22,7 +22,7 @@ import { isLocal } from "./web";
 import { setupUsage } from "./usage";
 import { apply, groundOf, look, themes, watch } from "./theme";
 import "./tip";
-import type { Agent, ChatAnswer, ChatEvent, ChatReply, Direction, Domain, DomainId, FilesReply, Hit, HostsReply, Layout, MissingSession, PaneId, PaneReply, Picture, Session, SessionKey, Snapshot, Target } from "./types";
+import type { Agent, ChatAnswer, ChatEvent, ChatReply, Direction, Domain, DomainId, FilesReply, Hit, HostsReply, Layout, MissingSession, PaneId, PaneReply, Picture, Plan, Session, SessionKey, Snapshot, Target } from "./types";
 import { type Recolour, recolourCells, recolourText, type Tone, toned, turned, turnedPalette } from "./turn";
 import { type CompositionHelper, coreOf } from "./xterm";
 
@@ -2068,6 +2068,9 @@ async function showChat(pane: TermPane, on: boolean) {
         // A page on this Mac shows in the side panel, others in the browser.
         web: (address) => (isLocal(address) ? openPage(address) : send("files", { command: "outside", args: { path: address } }).catch(asked)),
         icon: (name) => icon(name as keyof typeof ICONS),
+        // A plan's limits, as Settings › Usage reads them: Claude Code and Antigravity are asked, Codex's are in its records. None on a host, or for an agent named in Settings.
+        limits: here && ["claude", "codex", "antigravity"].includes(pane.agent ?? "") ? (fresh) => planOf(pane.agent as Agent, fresh) : undefined,
+        usage: () => openSettings("usage"),
         wake: () => converse(pane),
         wakes: () => wakesOn === "open",
         send: (text, pictures) => say(pane, text, pictures),
@@ -2122,6 +2125,13 @@ async function showChat(pane: TermPane, on: boolean) {
   pane.asked = false;
   if (!session) return void (pane.begun && (await begin(pane, false)));
   if (await launch(pane, "open", { session: refOf(session) })) follow(pane);
+}
+
+/** An agent's plan limits, as last known, or `fresh` from the agent where it answers `/usage`. */
+async function planOf(agent: Agent, fresh: boolean) {
+  const ask = fresh && agent !== "codex";
+  const plans = await send<Plan[]>("limits", ask ? { ask, agent } : { ask: false });
+  return plans.find((plan) => plan.agent === agent) ?? null;
 }
 
 /** Whether the agent a pane runs is at work, so it is not ended for the other face; says so when it is. */

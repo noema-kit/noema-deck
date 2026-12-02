@@ -379,7 +379,7 @@ export interface ChatCommand {
 export interface ChatFacts {
   settings?: ChatSetting[];
   commands?: ChatCommand[];
-  context?: { used: number; window: number; parts?: { label: string; tokens: number }[] }; // How full its context is, in tokens.
+  context?: { used: number; window: number }; // How full its context is, in tokens.
   jobs?: ChatJob[]; // What it runs in the background, every one told.
 }
 

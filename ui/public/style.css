@@ -782,8 +782,9 @@ body:not(.listed) #monitor > header { padding-left: calc(var(--lights) + var(--c
    view. */
 .strip { display: flex; flex: none; align-items: center; gap: 2px; height: var(--top); padding: 0 6px 0 8px; border-bottom: 1px solid var(--line); container: strip / inline-size; }
 .strip .slot, .strip .tools, .strip .end { display: contents; }
-/* Its buttons on Claude's desktop pitch: 16 px icons, 32 px apart. */
-.strip > button, .strip .tools > button, .strip .window-tools button { width: 28px; height: 28px; }
+/* Its buttons on Claude's desktop pitch: 18 px icons in 30 px buttons. */
+.strip > button, .strip .tools > button, .strip .window-tools button { width: 30px; height: 30px; }
+.strip > button svg, .strip .tools > button svg, .strip .window-tools button svg, .strip .faces button svg { width: 18px; height: 18px; }
 .strip .window-tools { display: flex; flex: none; align-items: center; gap: 4px; }
 /* A narrow strip keeps its tabs: the buttons that split, which have keys, go first, then the rest. */
 @container strip (max-width: 400px) { .strip .window-tools .split { display: none; } }
@@ -843,7 +844,7 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 
 /* The switch between a session's two faces, its chat and its terminal. */
 .strip .faces { display: flex; flex: none; gap: 1px; margin: 0 2px; padding: 2px; border-radius: 7px; background: var(--field); }
-.strip .faces button { width: 26px; height: 24px; border-radius: 5px; }
+.strip .faces button { width: 30px; height: 26px; border-radius: 6px; }
 .strip .faces button.on { background: var(--raised); color: var(--ink); }
 
 /* A session as a chat, in its pane's body. Prose at a readable measure, in
@@ -1031,18 +1032,18 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .jump svg { width: 16px; height: 16px; }
 .chat .jump.fresh::after { position: absolute; top: 1px; right: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); content: ""; }
 .chat .foot { position: relative; display: flex; flex: none; flex-direction: column; gap: 8px; width: 100%; max-width: var(--measure); margin: 0 auto; padding: 0 var(--gutter) 18px; }
-/* The composer: a box with what is typed, `+` and the button that sends,
-   and under it, quiet and to the right, what the agent runs with and how
-   full its context is, as Claude's desktop app sets them. */
+/* The composer, as Claude's desktop app sets it: one line of `+`, what is
+   typed and the button that sends, which stay at its foot as the text grows;
+   under it, quiet and to the right, what the agent runs with and its usage. */
 .chat .composer { display: flex; flex-direction: column; gap: 4px; }
-.chat .composer .frame { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 14px 10px 10px 16px; border: 1px solid var(--lift-edge); border-radius: 16px; background: var(--lift); box-shadow: var(--lift-shade); cursor: text; transition: border-color 120ms; }
+.chat .composer .frame { position: relative; display: grid; grid-template-areas: "attached attached attached" "add box go"; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; column-gap: 6px; padding: 7px 8px 7px 7px; border: 1px solid var(--lift-edge); border-radius: 16px; background: var(--lift); box-shadow: var(--lift-shade); cursor: text; transition: border-color 120ms; }
 .chat .composer .frame:focus-within { border-color: var(--accent-line); }
-.chat .composer textarea { min-width: 0; min-height: 22px; max-height: 40vh; padding: 0 6px 0 0; border: 0; outline: none; background: none; color: var(--ink); font-size: var(--chat-size, 14px); line-height: 1.5; resize: none; tab-size: 4; }
+.chat .composer textarea { grid-area: box; align-self: center; min-width: 0; min-height: 30px; max-height: 40vh; padding: 4.5px 2px; box-sizing: border-box; border: 0; outline: none; background: none; color: var(--ink); font-size: var(--chat-size, 14px); line-height: 1.5; resize: none; tab-size: 4; }
 .chat .composer textarea::placeholder { color: var(--quiet); }
-.chat .composer .bar { display: flex; align-items: center; justify-content: space-between; margin: 0 0 0 -6px; cursor: default; }
+.chat .composer .bar { display: contents; cursor: default; }
 .chat .composer :is(.bar, .under) button { display: flex; align-items: center; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--muted); font: 12px var(--font-ui); white-space: nowrap; }
 .chat .composer :is(.bar, .under) button:hover:enabled { background: var(--field); color: var(--ink); }
-.chat .composer .bar .add { display: grid; flex: none; place-items: center; width: 28px; padding: 0; border-radius: 50%; }
+.chat .composer .bar .add { grid-area: add; display: grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 50%; }
 .chat .composer .bar .add svg { width: 16px; height: 16px; }
 .chat .composer .under { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: 26px; padding: 0 4px; }
 .chat .composer .under button { height: 24px; padding: 0 7px; color: var(--quiet); }
@@ -1050,17 +1051,18 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .composer .options { flex: 0 1 auto; }
 .chat .composer .setting { flex: 0 1 auto; min-width: 0; }
 .chat .composer .setting .value { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* The effort reads after the model as one, "Opus 5.5 High", the effort the quieter. */
-.chat .composer .setting[data-setting="model"] { padding-right: 3px; color: var(--muted); }
-.chat .composer .setting[data-setting="effort"] { padding-left: 3px; }
+/* The model and its effort are one chip, "Opus 5.5 Medium", as in Claude's desktop app: the model in the ink, the effort quieter, and the chip shaded while its menu is open. */
+.chat .composer .setting.model { gap: 6px; color: var(--ink); }
+.chat .composer .setting.model .effort { flex: none; color: var(--muted); }
+.chat .composer .under .setting[aria-expanded="true"] { background: var(--field); color: var(--ink); }
 /* The button is a quiet disc, filled with the accent once it would send or stop. */
-.chat .composer .bar .go { display: grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--field); color: var(--quiet); transition: background-color 120ms, color 120ms, transform 120ms; }
+.chat .composer .bar .go { grid-area: go; display: grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--field); color: var(--quiet); transition: background-color 120ms, color 120ms, transform 120ms; }
 .chat .composer .bar .go:hover:enabled { background: var(--field); color: var(--muted); }
 .chat .composer .bar .go.ready { background: var(--accent); color: var(--on-accent); }
 .chat .composer .bar .go.ready:hover:enabled { background: var(--accent); color: var(--on-accent); filter: brightness(1.08); }
 .chat .composer .bar .go:active:enabled { transform: scale(0.94); }
 .chat .composer .bar .go svg { width: 15px; height: 15px; stroke-width: 2; }
-.chat .attached { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 2px; }
+.chat .attached { grid-area: attached; display: flex; flex-wrap: wrap; gap: 8px; padding: 3px 3px 8px; }
 .chat .thumb { position: relative; }
 .chat .thumb img { display: block; width: 56px; height: 56px; border-radius: 10px; object-fit: cover; }
 .chat .thumb button { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--muted); font-size: 12px; line-height: 1; }
@@ -1095,7 +1097,7 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .queued button { display: grid; flex: none; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); }
 .chat .queued button:hover { background: var(--field); color: var(--ink); }
 .chat .queued button svg { width: 14px; height: 14px; }
-.chat .dock .near { padding: 0 6px; color: var(--ready); font-size: 12.5px; }
+.chat .dock .reached { padding: 0 6px; color: var(--ready); font-size: 12.5px; }
 .chat .ask .hunk { max-height: 220px; }
 .chat .tasks, .chat .job { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--muted); font-size: 13px; }
 .chat .tasks > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 12px; border: 0; border-radius: 14px; background: none; color: inherit; font: inherit; text-align: left; }
@@ -1120,6 +1122,19 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .menu .part { display: flex; gap: 16px; justify-content: space-between; padding: 4px 10px; color: var(--muted); font-size: 12.5px; cursor: default; }
 .menu .part .hint { font-variant-numeric: tabular-nums; }
 .menu .part.head { color: var(--ink); font-weight: 500; }
+/* The plan's limits head the usage menu as in Claude's desktop app: each a line, when it resets and how much is used, over a thin bar, with See all at the top. */
+.usage-menu { min-width: 320px; }
+.usage-menu .quotas-head { align-items: center; padding-top: 6px; color: var(--muted); font-weight: 400; }
+.usage-menu .quotas-head .all { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; }
+.usage-menu .quotas-head .all:hover { color: var(--accent); }
+.usage-menu .quota { display: flex; flex-direction: column; gap: 6px; padding: 6px 10px 8px; font-size: 12.5px; }
+.usage-menu .quota .said { display: flex; gap: 10px; }
+.usage-menu .quota .label { flex: 1; color: var(--ink); }
+.usage-menu .quota :is(.hint, .used) { color: var(--muted); font-variant-numeric: tabular-nums; }
+.usage-menu .quota .meter { height: 4px; overflow: hidden; border-radius: 2px; background: var(--field); }
+.usage-menu .quota .meter span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.usage-menu .quota .meter.high span { background: var(--danger); }
+.usage-menu .part.dim { color: var(--quiet); }
 .chat .ask { display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 12px 16px; border: 1px solid color-mix(in srgb, var(--ready) 45%, var(--line)); border-radius: 16px; background: var(--surface); box-shadow: 0 8px 24px -14px rgb(0 0 0 / 0.3); font-size: 14px; }
 .chat .ask p { margin: 0; line-height: 1.5; }
 .chat .ask .given, .chat .ask .plan { max-height: 240px; margin: 0; padding: 9px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--field); }

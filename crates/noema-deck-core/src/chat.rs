@@ -653,14 +653,6 @@ pub struct Facts {
 pub struct Fill {
     pub used: u64,
     pub window: u64,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub parts: Vec<Part>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Part {
-    pub label: String,
-    pub tokens: u64,
 }
 
 /// Work the agent runs in the background, which the person may stop.

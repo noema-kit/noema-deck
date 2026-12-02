@@ -12,7 +12,7 @@
 //! | `control_request`, `can_use_tool` | An ask |
 //! | `system`, `compact_boundary` | A note |
 //! | `system`, `local_command` | What a command of the agent's own printed |
-//! | `rate_limit_event`, nearing or past a limit | A note |
+//! | `rate_limit_event`, past a limit | A note |
 //! | `result` | The turn's end |
 //!
 //! A `TodoWrite` call is the agent's task list. An agent that runs also says
@@ -40,7 +40,7 @@ use serde_json::Value;
 
 use super::{
     About, Answer, Ask, By, Choice, Command, Does, Driver, Event, Facts, Fill, Hunk, Item, Job,
-    Noted, Offer, Part, Picture, Point, Question, Row, Setting, State, Step, Task, Turn, clipped,
+    Noted, Offer, Picture, Point, Question, Row, Setting, State, Step, Task, Turn, clipped,
     effort_label,
 };
 use crate::files::written::{CLAUDE_KEYS, CLAUDE_TOOLS};
@@ -132,13 +132,13 @@ impl Decoder {
         }
     }
 
-    /// A note that the person's plan nears a limit, or reached one, told once
-    /// for each change of how it stands.
+    /// A note that the person's plan reached a limit, told once for each
+    /// change of how it stands. How near one is shows in the plan's limits.
     fn limit(&mut self, line: &Value) -> Option<Event> {
         let info = &line["rate_limit_info"];
         let (status, kind) = (info["status"].as_str()?, word(info, "rateLimitType"));
         let now = format!("{status}:{kind}");
-        if std::mem::replace(&mut self.limit, now) == self.limit || status == "allowed" {
+        if std::mem::replace(&mut self.limit, now) == self.limit || status != "rejected" {
             return None;
         }
         let window = match kind.as_str() {
@@ -148,15 +148,13 @@ impl Decoder {
             "seven_day_sonnet" => "weekly Sonnet".into(),
             other => other.replace('_', " "),
         };
-        let mut text = match status {
-            "rejected" => format!("Reached your {window} limit"),
-            _ => format!("Near your {window} limit"),
-        };
+        let mut text = format!("Reached your {window} limit");
         if let Some(at) = info["resetsAt"].as_i64().and_then(|at| DateTime::from_timestamp(at, 0)) {
             let at = at.with_timezone(&Local);
             let soon = at - Local::now() < TimeDelta::hours(20);
-            text +=
-                &at.format(if soon { " · resets %H:%M" } else { " · resets %a %H:%M" }).to_string();
+            text += &at
+                .format(if soon { " · resets %-I:%M %p" } else { " · resets %a %-I:%M %p" })
+                .to_string();
         }
         item(line["uuid"].as_str(), line, Row::Note { note: Noted::Limit, text })
     }
@@ -837,21 +835,11 @@ fn models(offered: &Value) -> Vec<Model> {
     all.into_iter().zip(twice).filter(|(_, twice)| !twice).map(|(model, _)| model).collect()
 }
 
-/// How full the agent's context is, by what its answer to `get_context_usage`
-/// counts as used.
+/// How full the agent's context is, as its answer to `get_context_usage` says.
 fn context(usage: &Value) -> Option<Fill> {
-    let categories = usage["categories"].as_array().into_iter().flatten();
-    let used =
-        categories.filter(|part| part["kind"] == "used" && part["tokens"].as_u64() > Some(0));
     Some(Fill {
         used: usage["totalTokens"].as_u64()?,
         window: usage["maxTokens"].as_u64().filter(|window| *window > 0)?,
-        parts: used
-            .map(|part| Part {
-                label: word(part, "name"),
-                tokens: part["tokens"].as_u64().unwrap_or_default(),
-            })
-            .collect(),
     })
 }
 
@@ -937,12 +925,9 @@ mod tests {
     #[test]
     fn a_record_and_the_frames_of_one_turn_tell_the_same_rows() -> Result<()> {
         let printed = printed()?;
-        let mut live = rows(&read(printed.iter().map(String::as_str)));
+        let live = rows(&read(printed.iter().map(String::as_str)));
         let kept = rows(&read(RECORD.lines()));
-        // Word of a limit comes only while the agent runs, and is not kept.
-        let limit =
-            live.iter().position(|item| matches!(item.row, Row::Note { note: Noted::Limit, .. }));
-        live.remove(limit.context("word of a limit")?);
+        // The turn's word that a limit nears is not told: the plan's limits show that.
         assert_eq!(live.len(), 7);
         assert_eq!(live, kept);
         Ok(())
@@ -1350,7 +1335,8 @@ mod tests {
             r#"{"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_t","content":"Todos have been modified"}]}}"#,
             r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour"},"uuid":"r0"}"#,
             r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1796160600,"rateLimitType":"five_hour"},"uuid":"r1"}"#,
-            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1796160600,"rateLimitType":"five_hour"},"uuid":"r2"}"#,
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1796160600,"rateLimitType":"five_hour"},"uuid":"r2"}"#,
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1796160600,"rateLimitType":"five_hour"},"uuid":"r3"}"#,
             r#"{"type":"assistant","uuid":"a2","message":{"id":"msg_2","content":[{"type":"tool_use","id":"toolu_a","name":"Agent","input":{"description":"Count lines in notes.txt","subagent_type":"general-purpose","prompt":"Run wc -l"}}]}}"#,
             r#"{"type":"user","uuid":"u2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_a","content":"Async agent launched"}]},"tool_use_result":{"isAsync":true,"status":"async_launched","agentId":"a295708b431651382"}}"#,
             r#"{"type":"assistant","uuid":"a3","parent_tool_use_id":"toolu_a","message":{"id":"msg_3","content":[{"type":"tool_use","id":"toolu_w","name":"Bash","input":{"command":"wc -l notes.txt","description":"Count lines in notes.txt"}}]}}"#,
@@ -1369,9 +1355,9 @@ mod tests {
                 ("Reply", State::Pending)
             ]
         );
-        // A limit is noted once for each change of how the plan stands.
+        // A limit reached is noted once for each change of how the plan stands; one only neared is not.
         let Row::Note { note: Noted::Limit, text } = &limit.row else { bail!("a limit note") };
-        assert!(text.starts_with("Near your five-hour limit · resets "), "{text}");
+        assert!(text.starts_with("Reached your five-hour limit · resets "), "{text}");
         let Some(step) = step_of(agent) else { bail!("the third row is a step") };
         assert_eq!((step.does, step.agent.as_deref()), (Does::Agent, Some("a295708b431651382")));
         assert_eq!(within.within.as_deref(), Some("toolu_a"));
@@ -1391,9 +1377,6 @@ mod tests {
         };
         let fill = fill.context.as_ref().context("how full the context is")?;
         assert_eq!((fill.used, fill.window), (29039, 1_000_000));
-        let parts: Vec<_> =
-            fill.parts.iter().map(|part| (part.label.as_str(), part.tokens)).collect();
-        assert_eq!(parts, [("System prompt", 3778), ("Messages", 10)]);
         let jobs = work.jobs.as_ref().context("the background work")?;
         let jobs: Vec<_> = jobs.iter().map(|job| (job.id.as_str(), job.does)).collect();
         assert_eq!(jobs, [("b5jnwtq8x", Does::Run), ("a2957", Does::Agent)]);

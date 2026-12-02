@@ -5,7 +5,7 @@
 
 import { dropFiles, map, panes, reopen, screenText, send, setWidth, showList, state, type TermPane, timing } from "./app";
 import { $ } from "./dom";
-import { shared } from "./panel";
+import { closeMenu, shared } from "./panel";
 import { sideTiming } from "./side";
 import { EditorView } from "@codemirror/view";
 import type { ILink, Terminal } from "@xterm/xterm";
@@ -22,6 +22,9 @@ const SCROLL_BAR = 14; // The width xterm keeps free for a terminal's scroll bar
 const tauri = window.__TAURI__;
 
 /** Waits for `test` to hold, by the clock: a window out of sight gets slow timers, which a count of tries would stretch. */
+/** What a chat's agent runs with, as its composer names it: model, effort and mode. */
+const runsWith = (chat: HTMLElement) => [...all(".options .setting", chat), ...all(".modes .setting", chat)].map((option) => [...option.children].map((part) => part.textContent).join()).join();
+
 async function until<Found>(what: string, test: () => Found | Promise<Found>, ms = 10000): Promise<NonNullable<Found>> {
   for (const deadline = performance.now() + ms; performance.now() < deadline; await sleep(50)) {
     const found = await test();
@@ -1793,7 +1796,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const press = (key: string) => box.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
     const typed = (): string => box.value; // Asked anew each time, as what is typed changes.
     const offers = () => all(".offers:not([hidden]) .offer .name", chat).map((name) => name.textContent).join();
-    const options = () => [...all(".options .setting", chat), ...all(".modes .setting", chat)].map((option) => option.textContent).join();
+    const options = () => runsWith(chat);
     const queued = () => all(".queued .text", chat).map((row) => row.textContent).join();
     const ask = () => chat.querySelector<HTMLElement>(".dock .ask");
     const answer = (label: string) => all(".choices button", ask()!).find((choice) => choice.textContent === label)!.click();
@@ -1802,6 +1805,14 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(options() === "Sonnet 5.5,Medium,Ask before edits", `the chat showed "${options()}" before its agent ran`);
     await until("the agent", () => pane.runs === "chat" && pane.id !== null);
     await until("what it runs with", () => options() === "Sonnet 5.5,Medium,Ask before edits");
+    // Its usage menu holds the plan's limits, as Claude's desktop app shows them.
+    one(".ring", chat).click();
+    await until("its plan's limits", () => document.querySelector(".usage-menu .quota")?.textContent?.includes("8%"));
+    // Filled in after it opened, and wider than it began, as long limits make it, it still ends where the ring does, above the box and inside the window.
+    one(".usage-menu .quotas").append(Object.assign(document.createElement("div"), { style: "width: 440px; height: 1px" }));
+    const [shown, at, frame] = [one(".usage-menu").getBoundingClientRect(), one(".ring", chat).getBoundingClientRect(), one(".composer .frame", chat).getBoundingClientRect()];
+    expect(Math.abs(shown.right - at.right) < 1 && shown.left >= 0 && shown.top >= 0 && shown.bottom <= frame.top, `the usage menu lay at ${JSON.stringify(shown)}, its ring at ${at.right}`);
+    closeMenu();
     // A `/` lists the agent's commands, and Tab finishes the one chosen.
     type("/co");
     await until("its commands", () => offers() === "/compact,/context");
@@ -1858,13 +1869,16 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     press("Escape");
     await until("that turn stopped", () => !ask() && one(".go", chat).title === "Send");
 
-    // The agent's model, effort and mode are menus, and show a change once the agent has made it.
+    // The agent's model and effort are one chip, as in Claude's desktop app, its effort a row of the model's menu,
+    // and its mode another; each shows a change once the agent has made it.
+    const item = (label: string) => until(`the choice ${label}`, () => all(".side-menu .item").find((item) => one(".label", item).textContent === label));
     const choose = async (setting: string, label: string) => {
-      one(`.composer [data-setting="${setting}"]`, chat).click();
-      (await until(`the choice ${label}`, () => all(".side-menu .item").find((item) => one(".label", item).textContent === label))).click();
+      one(`.composer [data-setting="${setting === "effort" ? "model" : setting}"]`, chat).click();
+      if (setting === "effort") (await item("Effort")).click();
+      (await item(label)).click();
     };
     one('.composer [data-setting="model"]', chat).click();
-    const models = all(".side-menu .item").map((item) => one(".label", item).textContent + (item.getAttribute("aria-checked") === "true" ? "*" : ""));
+    const models = all('.side-menu [role="menuitemcheckbox"]').map((item) => one(".label", item).textContent + (item.getAttribute("aria-checked") === "true" ? "*" : ""));
     expect(models.join() === "Opus 5.5,Fable 5.2,Sonnet 5.5*,Haiku 4.5", `the models offered were ${models}`);
     // A second click on the menu's button puts it away, and leaves the keys to the composer.
     one('.composer [data-setting="model"]', chat).click();
@@ -1906,7 +1920,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const ask = () => chat.querySelector<HTMLElement>(".dock .ask");
     const choices = () => all(".choices button", ask()!).map((choice) => choice.textContent).join();
     const answer = (label: string) => all(".choices button", ask()!).find((choice) => choice.textContent === label)!.click();
-    const options = () => [...all(".options .setting", chat), ...all(".modes .setting", chat)].map((option) => option.textContent).join();
+    const options = () => runsWith(chat);
     const told = `${all(".you", chat).map((said) => said.textContent)} | ${one(".sum .did", chat).textContent} | ${one(".reply", chat).textContent}`;
     expect(told === "Delta | Read notes.md | Journal written to disk.", `the rollout read as "${told}"`);
     expect(box.placeholder === "Message Codex", "a Codex chat did not name Codex");
@@ -1980,9 +1994,10 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(tasks.textContent === "1 of 3 doneAdd a word", `the task list read "${tasks.textContent}"`);
     one("button", tasks).click();
     await until("the tasks unfolded", () => all(".dock .tasks .list > div", chat).map((task) => task.className).join() === "done,running,pending");
+    // The ring's menu holds the plan's limits alone; how full the context is shows on the ring.
     ring.click();
-    await until("what takes the context", () => all(".side-menu .part .label").map((part) => part.textContent).join() === `${/^\d+/.exec(ring.title)![0]}% used,System prompt,Messages`);
-    expect(all(".side-menu .item .label").some((item) => item.textContent === "Compact"), "the context's menu had no Compact");
+    await until("the usage menu", () => document.querySelector(".usage-menu .quotas-head"));
+    expect(!all(".usage-menu > .part:not(.quotas-head)").length && !all(".usage-menu .item .label").some((item) => item.textContent === "Compact"), "the usage menu still told what takes the context");
     ring.click();
     const job = one(".dock .job", chat);
     expect(job.textContent === "Watch the tests", `the background work read "${job.textContent}"`);
@@ -2099,7 +2114,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     $("starter").requestSubmit();
     const chat = await until("the new chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
     const pane = newest();
-    await until("what its agent runs with", () => [...all(".options .setting", chat), ...all(".modes .setting", chat)].map((option) => option.textContent).join() === "Sonnet 5.5,Medium,Ask before edits");
+    await until("what its agent runs with", () => runsWith(chat) === "Sonnet 5.5,Medium,Ask before edits");
     expect(pane.runs === "chat" && pane.body.hidden && one(".empty .who", chat).textContent === "Claude Code", "the new session did not start as an empty chat that names its agent");
     expect(titles("domain-sessions").includes("Chat start") || (await snapshot()).sessions.some((session) => session.title === "Chat start"), "the new session joined no domain");
     // Told something, it takes a turn.
@@ -2154,7 +2169,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     $("starter").requestSubmit();
     const chat = await until("the new chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
     const pane = newest();
-    const options = () => [...all(".options .setting", chat), ...all(".modes .setting", chat)].map((option) => option.textContent).join();
+    const options = () => runsWith(chat);
     await until("what agy runs with", () => options() === "Gemini 4 Neon,High,Default");
     await until("the ID agy chose", () => pane.key === "antigravity/6b4c3a20-0000-4000-8000-00000000000c");
     expect(!all(".you [aria-label]", chat).length, "Antigravity offered something it cannot do");
@@ -2203,7 +2218,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     $("starter").requestSubmit();
     const chat = await until("its chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
     const pane = newest();
-    await until("what its agent runs with there", () => [...all(".options .setting", chat), ...all(".modes .setting", chat)].map((option) => option.textContent).join() === "Sonnet 5.5,Medium,Ask before edits");
+    await until("what its agent runs with there", () => runsWith(chat) === "Sonnet 5.5,Medium,Ask before edits");
     expect(pane.host === "lab" && pane.runs === "chat", "the chat did not run on the host");
     const box = one("textarea", chat) as HTMLTextAreaElement;
     // This Mac's files are no host's: an `@` lists none.

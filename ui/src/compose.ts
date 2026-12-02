@@ -9,8 +9,8 @@
 // was sent last, and ⇧⇥ turns to the agent's next mode.
 
 import { button, el, keep, kept } from "./dom";
-import { closeMenu, menu, menuItem, nameOf, parentOf, score } from "./panel";
-import type { ChatCommand, ChatFacts, ChatSetting, Picture } from "./types";
+import { closeMenu, menu, menuItem, menuRule, nameOf, parentOf, score } from "./panel";
+import type { ChatCommand, ChatFacts, ChatSetting, Limit, Picture, Plan } from "./types";
 
 /** What is typed, with the pictures attached to it. */
 export interface Message {
@@ -32,11 +32,13 @@ export interface ComposerLent {
   /** Sends what is typed: when the agent is free, or at once if `now`. */
   submit(now: boolean): void;
   stop(): void;
-  /** Asks the agent to summarise the conversation, to free up its context. */
-  compact(): void;
   /** Says that what is typed or attached is no longer what it was. */
   changed(): void;
   tell(message: string): void;
+  /** The agent's plan limits, as last known, or asked of the agent `fresh`; none for an agent that has no plan Deck reads. */
+  limits?(fresh: boolean): Promise<Plan | null>;
+  /** Shows every agent's usage, in Settings. */
+  usage?(): void;
 }
 
 export interface Composer {
@@ -88,8 +90,12 @@ function remember(what: string, told: unknown[]) {
 /** A picture as an address a page can draw. */
 export const address = (picture: Picture) => `data:${picture.kind};base64,${picture.data}`;
 
-/** A count of tokens as a person reads it: 900, 41k, 1.2M. */
-const count = (tokens: number) => (tokens < 1000 ? String(tokens) : tokens < 1e6 ? `${Math.round(tokens / 1000)}k` : `${+(tokens / 1e6).toFixed(1)}M`);
+/** When a limit resets, as Claude's desktop app says it: a time today, else the day and time. */
+function resetsAt(seconds: number) {
+  const at = new Date(seconds * 1000);
+  const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
+}
 
 /** A file's path as a message mentions it. */
 const mention = (path: string) => (/\s/.test(path) ? `@"${path}" ` : `@${path} `);
@@ -105,7 +111,7 @@ export function makeComposer(lent: ComposerLent): Composer {
   const chooser = el("input", { type: "file", accept: TAKEN.join(","), multiple: true, hidden: true });
   const add = button("add", lent.icon("add"), "Attach pictures", () => chooser.click());
   const go = button("go", lent.icon("send"), "Send", () => (stops() ? lent.stop() : lent.submit(false)));
-  const ring = button("ring", "", "Context", () => (ring.getAttribute("aria-expanded") === "true" ? closeMenu() : openRing()));
+  const ring = button("ring", "", "Usage", () => (shows(ring) ? closeMenu() : openRing()));
   ring.hidden = true;
   const bar = el("div", { className: "bar" }, add, chooser, go);
   const frame = el("div", { className: "frame" }, list, attached, box, bar);
@@ -263,34 +269,63 @@ export function makeComposer(lent: ComposerLent): Composer {
     if (row) insert(row.text, row.from);
   }
 
-  /** Puts `box`, a menu opened from `anchor`, over the composer, which lies at the window's foot, ending where its button does. */
+  /** Puts `box`, a menu opened from `anchor`, above the composer, which lies at the window's foot, ending where its button does. */
   function above(anchor: HTMLElement, box: HTMLElement) {
     const at = anchor.getBoundingClientRect();
-    box.style.top = `${Math.max(8, at.top - box.offsetHeight - 6)}px`;
-    box.style.left = `${Math.max(8, at.right - box.offsetWidth)}px`;
+    // Above the box, clear of what is typed, and held by its foot, so a menu
+    // that fills in later, as the usage menu does, grows upward.
+    const top = Math.min(at.top, frame.getBoundingClientRect().top);
+    box.style.top = "auto";
+    box.style.bottom = `${innerHeight - top + 8}px`;
+    box.style.maxHeight = `${top - 16}px`;
+    box.style.overflowY = "auto";
+    // Held by its right edge too, ending where its button does, so it widens leftward.
+    box.style.left = "auto";
+    box.style.right = `${Math.max(8, innerWidth - at.right)}px`;
+    box.style.maxWidth = `${at.right - 16}px`;
   }
 
-  /** Draws how full the agent's context is, as a ring that fills, once the agent says. */
+  /**
+   * Draws the usage ring of an agent with a plan, which fills as its context
+   * does once the agent says, as Claude's desktop app does; its menu holds
+   * the plan's limits.
+   */
   function drawRing() {
-    ring.hidden = !context;
-    if (!context) return;
-    const share = Math.min(1, context.used / context.window);
+    ring.hidden = !lent.limits;
+    const share = context ? Math.min(1, context.used / context.window) : 0;
     const round = 2 * Math.PI * 6;
     ring.innerHTML = `<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="6" stroke-dasharray="${(share * round).toFixed(2)} ${round.toFixed(2)}"/></svg>`;
-    ring.title = `${Math.round(share * 100)}% of the context used`;
+    ring.title = context ? `${Math.round(share * 100)}% of the context used` : "Usage";
     ring.classList.toggle("full", share >= 0.8);
   }
 
-  /** What takes the agent's context, with a way to free it up. */
+  /** The agent's plan limits, as Claude's desktop app shows its own. How full the context is shows on the ring alone. */
   function openRing() {
-    if (!context) return;
-    const row = (label: string, tokens: number) => el("div", { className: "item part" }, el("span", { className: "label", textContent: label }), el("span", { className: "hint", textContent: count(tokens) }));
-    const head = el("div", { className: "item part head" }, el("span", { className: "label", textContent: `${Math.round((context.used / context.window) * 100)}% used` }), el("span", { className: "hint", textContent: `${count(context.used)} of ${count(context.window)}` }));
-    const parts = (context.parts ?? []).map((part) => row(part.label, part.tokens));
-    const box = menu(ring, [head, ...parts, menuItem("Compact", lent.compact, { title: "Summarise the conversation to free up its context" })]);
-    ring.setAttribute("aria-expanded", "true");
-    new MutationObserver((_, watch) => !box.isConnected && (ring.setAttribute("aria-expanded", "false"), watch.disconnect())).observe(document.body, { childList: true });
-    above(ring, box);
+    const all = el("button", { type: "button", className: "all", textContent: "See all →" });
+    all.addEventListener("click", () => (closeMenu(), lent.usage?.()));
+    const quiet = (text: string) => el("div", { className: "item part dim" }, el("span", { className: "label", textContent: text }));
+    const plan = el("div", { className: "quotas" }, quiet("Checking…"));
+    const fill = (known: Plan | null) => plan.isConnected && plan.replaceChildren(...(known?.limits.length ? known.limits.map(limitRow) : [quiet("No limits reported yet")]));
+    // What is known shows at once; an answer older than two minutes is asked for again.
+    lent.limits?.(false).then((known) => {
+      fill(known);
+      if (!known?.checked || Date.now() / 1000 - known.checked > 120) lent.limits?.(true).then((fresh) => fresh && fill(fresh), () => {});
+    }, () => fill(null));
+    const head = el("div", { className: "item part head quotas-head" }, el("span", { className: "label", textContent: "Your usage limits" }), lent.usage ? all : null);
+    opened(ring, [head, plan]).classList.add("usage-menu");
+  }
+
+  /** A limit as a bar, with when it resets and how much of it is used. */
+  function limitRow(limit: Limit) {
+    const bar = el("span");
+    bar.style.width = `${Math.min(100, Math.max(0, limit.used))}%`;
+    const when = limit.resets ? `Resets ${resetsAt(limit.resets)}` : "Starts with your first message";
+    return el(
+      "div",
+      { className: "quota" },
+      el("div", { className: "said" }, el("span", { className: "label", textContent: limit.name }), el("span", { className: "hint", textContent: when }), el("span", { className: "used", textContent: `${Math.round(limit.used)}%` })),
+      el("div", { className: `meter${limit.used >= 90 ? " high" : ""}` }, bar),
+    );
   }
 
   /** The settings to show: those the agent told, or before it has, those it last started with. */
@@ -302,25 +337,72 @@ export function makeComposer(lent: ComposerLent): Composer {
     lent.set(name, value);
   }
 
-  /** The agent's settings: its model and effort, then its mode. */
+  /**
+   * The agent's settings: its model with how hard it thinks, as one chip as
+   * in Claude's desktop app, then its mode.
+   */
   function drawSettings() {
     const shown = shownSettings().filter((setting) => setting.choices.length);
-    const [left, right] = [shown.filter((setting) => setting.name === "mode"), shown.filter((setting) => setting.name !== "mode")];
-    modes.replaceChildren(...left.map(drawSetting));
-    settings.replaceChildren(...right.map(drawSetting));
+    const model = shown.find((setting) => setting.name === "model");
+    const rest = shown.filter((setting) => setting !== model && setting.name !== "mode");
+    modes.replaceChildren(...shown.filter((setting) => setting.name === "mode").map(drawSetting));
+    settings.replaceChildren(...(model ? [drawModel(model, rest)] : rest.map(drawSetting)));
+  }
+
+  /** The label of a setting's value in use. */
+  const labelOf = (setting: ChatSetting) => setting.choices.find((choice) => choice.value === setting.now)?.label ?? setting.now ?? setting.label;
+
+  /** A setting's choices, each to pick. */
+  const choicesOf = (setting: ChatSetting, choices = setting.choices) =>
+    choices.map((choice) => menuItem(choice.label, () => pick(setting.name, choice.value), { on: choice.value === setting.now, title: choice.detail }));
+
+  const showing = new WeakMap<HTMLElement, HTMLElement>(); // The menu each button last opened.
+  /** Whether a button's menu shows; a second click puts it away. */
+  const shows = (open: HTMLElement) => Boolean(showing.get(open)?.isConnected);
+
+  /** Opens `items` as the menu of `open`: above the composer, or beside the row `at` of another menu, in its place. */
+  function opened(open: HTMLElement, items: HTMLElement[], at?: DOMRect) {
+    const box = menu(open, items, at && { x: at.right + 4, y: at.top - 5 });
+    showing.set(open, box);
+    open.setAttribute("aria-expanded", "true");
+    new MutationObserver((_, watch) => !box.isConnected && (open.setAttribute("aria-expanded", "false"), watch.disconnect())).observe(document.body, { childList: true });
+    if (!at) above(open, box);
+    return box;
+  }
+
+  /**
+   * The model, with what else it runs with beside it, effort first. Its menu
+   * offers the first few models, the rest under More models, and each other
+   * setting as a row that opens its choices.
+   */
+  function drawModel(model: ChatSetting, rest: ChatSetting[]) {
+    const first = rest.find((setting) => /effort|thought|reason/i.test(`${setting.name} ${setting.label}`)) ?? rest[0];
+    const others = [...(first ? [first] : []), ...rest.filter((setting) => setting !== first)];
+    const open: HTMLButtonElement = button("setting model", el("span", { className: "value", textContent: labelOf(model) }), "Model", () => {
+      if (shows(open)) return closeMenu();
+      // A short list shows whole; a long one keeps the model in use among the first.
+      const few = model.choices.length <= 5 ? model.choices : model.choices.slice(0, 4);
+      const now = model.choices.find((choice) => choice.value === model.now);
+      const head = now && !few.includes(now) ? [...few.slice(0, 3), now] : few;
+      const more = model.choices.filter((choice) => !head.includes(choice));
+      // A row whose choices open beside it, once the menu it is in has gone.
+      const row = (label: string, hint: string, items: () => HTMLElement[]) => {
+        const item: HTMLButtonElement = menuItem(label, () => setTimeout(opened, 0, open, items(), item.getBoundingClientRect()), { hint: `${hint} ›` });
+        return item;
+      };
+      const items: HTMLElement[] = choicesOf(model, head);
+      if (more.length) items.push(menuRule(), row("More models", "", () => choicesOf(model, more)));
+      for (const setting of others) items.push(menuRule(), row(setting.label, labelOf(setting), () => choicesOf(setting)));
+      opened(open, items);
+    });
+    if (first) open.append(el("span", { className: "effort", textContent: labelOf(first) }));
+    open.dataset.setting = "model";
+    return open;
   }
 
   /** A setting as the value in use, which opens its choices. */
   function drawSetting(setting: ChatSetting) {
-    const now = setting.choices.find((choice) => choice.value === setting.now);
-    let choices: HTMLElement | null = null;
-    const open = button("setting", el("span", { className: "value", textContent: now?.label ?? setting.now ?? setting.label }), setting.label, () => {
-      // A second click puts its menu away.
-      if (choices?.isConnected) return closeMenu();
-      const items = setting.choices.map((choice) => menuItem(choice.label, () => pick(setting.name, choice.value), { on: choice.value === setting.now, title: choice.detail }));
-      choices = menu(open, items);
-      above(open, choices);
-    });
+    const open = button("setting", el("span", { className: "value", textContent: labelOf(setting) }), setting.label, () => (shows(open) ? closeMenu() : opened(open, choicesOf(setting))));
     open.dataset.setting = setting.name;
     return open;
   }
@@ -378,6 +460,8 @@ export function makeComposer(lent: ComposerLent): Composer {
   });
   drawSettings();
 
+  // An agent with a plan has its usage at hand before it says anything.
+  drawRing();
   return {
     node,
     focus: () => box.focus({ preventScroll: true }),

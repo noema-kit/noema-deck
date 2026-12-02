@@ -93,7 +93,7 @@ impl Decoder {
                 else {
                     return Vec::new();
                 };
-                let context = Some(Fill { used, window, parts: Vec::new() });
+                let context = Some(Fill { used, window });
                 vec![Event::Facts(Facts { context, ..Facts::default() })]
             }
             _ => Vec::new(),

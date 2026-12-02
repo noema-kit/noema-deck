@@ -7,12 +7,16 @@ import { address, type Message, makeComposer } from "./compose";
 import { button, type Child, el } from "./dom";
 import type { Links } from "./markdown";
 import { counts, inside, nameOf, shortPath, slash } from "./panel";
-import type { ChatAnswer, ChatAsk, ChatEvent, ChatItem, ChatJob, ChatReply, ChatStep, Picture } from "./types";
+import type { ChatAnswer, ChatAsk, ChatEvent, ChatItem, ChatJob, ChatReply, ChatStep, Picture, Plan } from "./types";
 
 /** What a chat needs of the page. */
 export interface ChatLent {
   /** The agent's name, as a message to it is asked for. */
   agent: string;
+  /** The agent's plan limits, as last known or asked for `fresh`, where Deck reads its plan. */
+  limits?(fresh: boolean): Promise<Plan | null>;
+  /** Shows every agent's usage, in Settings. */
+  usage?(): void;
   /** The agent's mark, as the session's tab shows it. */
   mark(): SVGElement;
   /** Reads the session's record: its end, what lies before a place, or what came since one. */
@@ -91,7 +95,7 @@ type Kind = ChatStep["does"] | "thought";
 const EVERY = 1500; // Milliseconds between looks at a record that may have grown.
 const EDGE = 240; // How near an end of the transcript counts as at it, in pixels.
 const PINNED = 16; // How far below the top of the view what was sent stands, in pixels.
-const NOTES = { compacted: "Earlier turns were summarised", stopped: "Stopped", failed: "The agent could not go on", limit: "Near a limit of your plan", restored: "Files put back" };
+const NOTES = { compacted: "Earlier turns were summarised", stopped: "Stopped", failed: "The agent could not go on", limit: "Reached a limit of your plan", restored: "Files put back" };
 const MARKS = { pending: "○", running: "◐", done: "✓", failed: "✕" }; // A task's state, before its words.
 const SIGNS: Record<Kind, string> = { thought: "thought", read: "file", edit: "edit", run: "shell", search: "search", fetch: "outside", agent: "diff", other: "more" };
 /** What a run of steps of one kind did, for the line that folds them. */
@@ -233,8 +237,9 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       // Typing starts an agent that ended, so it is ready by the time something is sent.
       wake();
     },
-    compact: () => (working ? queue.push({ text: "/compact", pictures: [] }) && drawFoot() : send({ text: "/compact", pictures: [] })),
     tell: lent.tell,
+    limits: lent.limits,
+    usage: lent.usage,
   });
   const foot = el("div", { className: "foot" }, el("div", { className: "dock" }, listed, asking, waiting), composer.node);
   // Away from the end, a button goes back to it, marked once something new has come.
@@ -959,8 +964,8 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     head.append(lent.icon("fold"), el("span", { textContent: `${done} of ${tasks.length} done` }), now ? el("span", { className: "dim", textContent: now.text }) : "");
     const all = open ? el("div", { className: "list" }, ...tasks.map((task) => el("div", { className: task.state }, el("span", { className: "mark", textContent: MARKS[task.state] }), task.text))) : null;
     const running = jobs.map((job) => el("div", { className: "job" }, el("span", { className: "sign" }, lent.icon(SIGNS[job.does])), el("span", { className: "text", textContent: job.title }), button("", lent.icon("stop"), "Stop", () => lent.halt(job.id))));
-    const near = limit?.row === "note" ? el("div", { className: "near", textContent: limit.text || NOTES.limit }) : null;
-    listed.replaceChildren(...(near ? [near] : []), ...(tasks.length && done < tasks.length ? [el("div", { className: "tasks" }, head, all)] : []), ...running);
+    const reached = limit?.row === "note" ? el("div", { className: "reached", textContent: limit.text || NOTES.limit }) : null;
+    listed.replaceChildren(...(reached ? [reached] : []), ...(tasks.length && done < tasks.length ? [el("div", { className: "tasks" }, head, all)] : []), ...running);
   }
 
   /** Asks whether to put back the files changed since a message of the person's. */
