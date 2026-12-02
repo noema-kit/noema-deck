@@ -8,6 +8,7 @@ mod keep;
 pub(crate) mod link;
 mod output;
 mod request;
+mod served;
 mod wire;
 
 use std::{
@@ -29,6 +30,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use libproc::{bsd_info::BSDInfo, proc_pid::pidinfo};
 use parking_lot::Mutex;
 use portable_pty::{CommandBuilder, PtySize};
 use serde::{Deserialize, Serialize};
@@ -36,7 +38,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) use self::environment::{known as known_environment, login as login_environment};
 pub use self::keep::{Kind, run_if_asked as keep_if_asked};
 use self::output::Output;
-pub use self::request::{Reply, Request};
+pub use self::request::{Fork, Reply, Request, Start};
 use crate::agent::Launch;
 
 /// The command that runs the user's own shell in `folder`, as a new terminal
@@ -50,7 +52,7 @@ pub(crate) fn shell(folder: &Path) -> Result<Launch> {
         .or_else(|| env::var("SHELL").ok())
         .filter(|shell| !shell.is_empty())
         .unwrap_or_else(|| "/bin/sh".into());
-    Ok(Launch { folder: folder.into(), program, args: vec!["-l".into()] })
+    Ok(Launch { folder: folder.into(), program, args: vec!["-l".into()], env: Vec::new() })
 }
 
 /// A pane's identity for as long as Deck runs.
@@ -234,12 +236,33 @@ impl Panes {
         link::open(link, &self.folder(pane)?)
     }
 
+    /// The ports that the pane's process, and what it started, listen on:
+    /// the web pages it serves.
+    pub fn served(&self, pane: PaneId) -> Result<Vec<u16>> {
+        // An ended process's number may be another's by now.
+        let process = self.with(pane, |pane| Ok(pane.process.filter(|_| !pane.output.ended())))?;
+        Ok(process.map(served::ports).unwrap_or_default())
+    }
+
     /// Where the pane's process works now, from which its text names paths: a
     /// shell's changes as it changes folder. Where it started, if the system
     /// does not say.
     pub fn folder(&self, pane: PaneId) -> Result<PathBuf> {
         let (process, started) = self.with(pane, |pane| Ok((pane.process, pane.folder.clone())))?;
         Ok(process.and_then(working_folder).unwrap_or(started))
+    }
+
+    /// Whether the pane's process waits at its prompt in `folder`: it works
+    /// there now and has its terminal, as a shell does while nothing it
+    /// started runs in front of it.
+    pub fn waits_in(&self, pane: PaneId, folder: &Path) -> Result<bool> {
+        let process = self.with(pane, |pane| Ok(pane.process.filter(|_| !pane.output.ended())))?;
+        let there = |at: PathBuf| match (at.canonicalize(), folder.canonicalize()) {
+            (Ok(at), Ok(folder)) => at == folder,
+            _ => at == folder,
+        };
+        Ok(process
+            .is_some_and(|process| in_front(process) && working_folder(process).is_some_and(there)))
     }
 
     fn with<T>(&self, pane: PaneId, act: impl FnOnce(&mut Pane) -> Result<T>) -> Result<T> {
@@ -294,6 +317,9 @@ fn command(launch: &Launch, environment: Option<&[(String, String)]>) -> Command
             }
         }
     }
+    for (name, value) in &launch.env {
+        command.env(name, value);
+    }
     // A pane is its own terminal, and says so as VS Code's does.
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
@@ -317,6 +343,13 @@ fn command(launch: &Launch, environment: Option<&[(String, String)]>) -> Command
 /// Whether a file named `program` is in one of the folders of `path`.
 fn on_path(program: &str, path: Option<&OsStr>) -> bool {
     path.is_some_and(|path| env::split_paths(path).any(|folder| folder.join(program).is_file()))
+}
+
+/// Whether `process` leads the process group in front on its terminal, as the
+/// system tells: a shell's own while it waits at its prompt.
+fn in_front(process: u32) -> bool {
+    let Ok(pid) = i32::try_from(process) else { return false };
+    pidinfo::<BSDInfo>(pid, 0).is_ok_and(|info| info.e_tpgid == process)
 }
 
 /// The folder `process` works in.
@@ -387,7 +420,10 @@ fn connect(socket: &Path, mut keeper: Option<&mut Child>) -> Result<UnixStream> 
 /// program has ended.
 fn join(stream: UnixStream) -> Result<(Pane, Vec<u8>)> {
     let mut reader = stream.try_clone()?;
-    reader.set_read_timeout(Some(Duration::from_secs(10)))?;
+    // A keeper whose program ended at once may have gone already. macOS then
+    // refuses to set anything on the socket, and what the keeper sent is
+    // still there to read, so a refusal here is no failure.
+    let _ = reader.set_read_timeout(Some(Duration::from_secs(10)));
     let (kind, hello) = wire::read(&mut reader).context("The pane's keeper did not answer")?;
     let (wire::HELLO, [a, b, c, d, folder @ ..]) = (kind, hello.as_slice()) else {
         bail!("The pane's keeper answered with something else");
@@ -402,7 +438,7 @@ fn join(stream: UnixStream) -> Result<(Pane, Vec<u8>)> {
             _ => {}
         }
     }
-    reader.set_read_timeout(None)?;
+    let _ = reader.set_read_timeout(None);
     let output = Arc::new(Output::default());
     let written = Arc::clone(&output);
     thread::spawn(move || {
@@ -435,7 +471,7 @@ mod tests {
 
     fn shell(script: &str) -> Launch {
         let args = vec!["-c".into(), script.into()];
-        Launch { folder: env::temp_dir(), program: "/bin/sh".into(), args }
+        Launch { folder: env::temp_dir(), program: "/bin/sh".into(), args, env: Vec::new() }
     }
 
     /// Panes whose keepers run on threads, in a folder of their own.
@@ -577,6 +613,7 @@ mod tests {
             folder: env::temp_dir(),
             program: "deck-no-such-program".into(),
             args: Vec::new(),
+            env: Vec::new(),
         };
         let environment = [("PATH".to_owned(), "/usr/bin:/bin".to_owned())];
         let (_room, panes) = panes()?;
@@ -614,10 +651,108 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_runs_on_pipes_and_its_lines_come_whole() -> Result<()> {
+        let (_room, panes) = panes()?;
+        let script = r#"echo trouble >&2; while read -r line; do echo "got $line"; done"#;
+        let (pane, _) = open(&panes, script, Kind::Chat)?;
+        panes.write(pane, b"{\"a\":1}\n")?;
+        let mut text = read_until(&panes, pane, "got {\"a\":1}\n")?;
+        // What it says of trouble comes too, a line of its own, before or after.
+        if !text.contains("trouble\n") {
+            text += &read_until(&panes, pane, "trouble\n")?;
+        }
+        // A terminal would show what was typed as well, and end each line with two characters.
+        assert_eq!(text.matches("{\"a\":1}").count(), 1, "{text:?}");
+        assert!(!text.contains('\r'), "{text:?}");
+        panes.close(pane);
+        Ok(())
+    }
+
+    #[test]
+    fn a_shell_waits_in_its_folder_until_it_moves_or_runs_something() -> Result<()> {
+        let (_room, panes) = panes()?;
+        let interactive = Launch {
+            folder: env::temp_dir(),
+            program: "/bin/sh".into(),
+            args: vec!["-i".into()],
+            env: Vec::new(),
+        };
+        let (pane, _) = panes.open(&interactive, None, 24, 80, Kind::Shell)?;
+        // The temporary folder is named through a link on macOS, and found all the same.
+        let (here, root) = (env::temp_dir(), Path::new("/"));
+        assert!(soon(|| panes.waits_in(pane, &here))?, "a shell that waits was not at its prompt");
+        assert!(!panes.waits_in(pane, root)?, "a shell waited where it was not");
+        panes.write(pane, b"cd /\n")?;
+        assert!(soon(|| panes.waits_in(pane, root))?, "a shell that moved did not wait there");
+        panes.write(pane, b"sleep 30\n")?;
+        assert!(soon(|| Ok(!panes.waits_in(pane, root)?))?, "a shell running a command waited");
+        panes.close(pane);
+        Ok(())
+    }
+
+    #[test]
+    fn closing_a_chat_stops_its_agent_with_what_it_started() -> Result<()> {
+        let (_room, panes) = panes()?;
+        // It says the number of what it started in the background, and waits for that.
+        let (pane, _) = open(&panes, r#"sleep 600 & echo "pid=$! "; wait"#, Kind::Chat)?;
+        let started = read_pid(&panes, pane)?;
+        panes.close(pane);
+        assert!(soon(|| Ok(!alive(&started)?))?, "what the chat's agent started outlived it");
+        Ok(())
+    }
+
+    #[test]
+    fn with_deck_away_a_chat_ends_once_its_turn_has_and_waits_while_it_asks() -> Result<()> {
+        let (_room, panes) = panes()?;
+        // Each says its process number, then answers what it is told with a line of its own.
+        let chat = |told: &[u8], answer: &str| {
+            let script =
+                format!(r#"echo "pid=$$ "; read -r line; echo '{answer}'; exec sleep 600"#);
+            let (pane, _) = open(&panes, &script, Kind::Chat)?;
+            let pid = read_pid(&panes, pane)?;
+            panes.write(pane, told)?;
+            read_until(&panes, pane, answer)?;
+            Ok::<_, anyhow::Error>(pid)
+        };
+        // Claude Code's frames, and the messages of Codex's app server.
+        let (claude, codex) =
+            (b"{\"type\":\"user\"}\n", b"{\"method\":\"turn/start\",\"id\":\"turn:1\"}\n");
+        let done = [
+            chat(claude, r#"{"type":"result"}"#)?,
+            chat(codex, r#"{"method":"turn/completed","params":{}}"#)?,
+        ];
+        let busy = [
+            chat(claude, r#"{"type":"control_request"}"#)?,
+            chat(claude, r#"{"type":"assistant"}"#)?,
+            chat(codex, r#"{"method":"item/fileChange/requestApproval","id":0}"#)?,
+            chat(codex, r#"{"method":"item/agentMessage/delta","params":{}}"#)?,
+        ];
+        // One never told anything has no turn to end.
+        let (idle, _) = open(&panes, r#"echo "pid=$$ "; exec sleep 600"#, Kind::Chat)?;
+        let idle = read_pid(&panes, idle)?;
+        drop(panes);
+
+        let gone = |pid: &str| soon(|| Ok(!alive(pid)?));
+        for pid in &done {
+            assert!(gone(pid)?, "a chat whose turn ended kept running");
+        }
+        assert!(gone(&idle)?, "a chat told nothing kept running");
+        for pid in busy {
+            assert!(alive(&pid)?, "a chat that asks, or one at work, was stopped");
+            Command::new("kill").arg(&pid).status()?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn with_deck_away_a_keeper_stops_what_is_done_and_keeps_what_is_not() -> Result<()> {
         let (room, panes) = panes()?;
-        let interactive =
-            Launch { folder: env::temp_dir(), program: "/bin/sh".into(), args: vec!["-i".into()] };
+        let interactive = Launch {
+            folder: env::temp_dir(),
+            program: "/bin/sh".into(),
+            args: vec!["-i".into()],
+            env: Vec::new(),
+        };
         // Each pane prints its process number, and the busy shell then runs a command.
         let mut started = Vec::new();
         for (kind, script) in [

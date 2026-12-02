@@ -18,8 +18,16 @@ pub const LIVE: u8 = b'l';
 
 /// The longest frame either side takes.
 const LONGEST: usize = 16 << 20;
+/// The most of a stream one frame carries.
+const PART: usize = 1 << 20;
 
+/// Writes `body` as a frame of `kind`. What is typed and what is printed are
+/// streams, so a long stretch of either, such as a chat's line holding
+/// pictures, goes as several frames that each fit.
 pub fn write(to: &mut impl Write, kind: u8, body: &[u8]) -> io::Result<()> {
+    if matches!(kind, INPUT | OUTPUT) && body.len() > PART {
+        return body.chunks(PART).try_for_each(|part| write(to, kind, part));
+    }
     let length = u32::try_from(body.len()).map_err(|_| io::Error::other("Frame too long"))?;
     let mut frame = Vec::with_capacity(5 + body.len());
     frame.push(kind);

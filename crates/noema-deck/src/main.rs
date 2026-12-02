@@ -13,6 +13,7 @@ use clap::Parser;
 use noema_deck_cli::Cli;
 use noema_deck_core::{
     Deck, Snapshot,
+    chat::{Reply as ChatReply, Request as ChatRequest},
     files::{Reply as FilesReply, Request as FilesRequest, Target},
     fonts::{self, Font},
     host::{Reply as HostReply, Request as HostRequest},
@@ -45,6 +46,11 @@ async fn map(deck: State<'_, Arc<Deck>>, request: MapRequest) -> Result<Snapshot
 #[tauri::command]
 async fn pane(deck: State<'_, Arc<Deck>>, request: PaneRequest) -> Result<PaneReply, String> {
     waiting(&deck, move |deck| deck.pane(request)).await
+}
+
+#[tauri::command]
+async fn chat(deck: State<'_, Arc<Deck>>, request: ChatRequest) -> Result<ChatReply, String> {
+    waiting(&deck, move |deck| deck.chat(request)).await
 }
 
 #[tauri::command]
@@ -108,6 +114,28 @@ fn fonts() -> &'static [Font] {
     fonts::installed()
 }
 
+/// Tells the person, under Deck's own name, that an agent waits or finished
+/// while the window was away. Only macOS is told.
+#[tauri::command]
+fn notify(app: AppHandle, title: String, body: String) {
+    // A self-test's agents are stand-ins, and nobody is to be told of them.
+    if env::var_os("NOEMA_DECK_SELFTEST").is_some() {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    std::thread::spawn(move || {
+        // Named once; later calls are refused, and change nothing.
+        let _ = mac_notification_sys::set_application(&app.config().identifier);
+        let _ = mac_notification_sys::Notification::new()
+            .title(&title)
+            .message(&body)
+            .asynchronous(true)
+            .send();
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, title, body);
+}
+
 /// Ends a self-test: prints what the interface reported and exits.
 #[tauri::command]
 fn selftest_done(app: AppHandle, report: String, failed: bool) {
@@ -155,6 +183,7 @@ fn main() -> Result<()> {
         .invoke_handler(tauri::generate_handler![
             map,
             pane,
+            chat,
             usage,
             limits,
             search,
@@ -163,6 +192,7 @@ fn main() -> Result<()> {
             files,
             opened,
             fonts,
+            notify,
             selftest_done
         ])
         .build(tauri::generate_context!())?;

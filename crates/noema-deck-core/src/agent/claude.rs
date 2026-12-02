@@ -107,12 +107,69 @@ pub fn open(session: &Session) -> Result<Launch> {
     let id = &session.key.id;
     let folder = session.folder.clone().with_context(|| format!("Session {id} has no folder"))?;
     ensure!(folder.is_dir(), "Folder {} of session {id} no longer exists", folder.display());
-    Ok(Launch { folder, program: program(), args: resume_args(id) })
+    Ok(Launch { folder, program: program(), args: resume_args(id), env: Vec::new() })
+}
+
+/// The record a sub-agent of the session whose record is `record` keeps, by
+/// the sub-agent's ID.
+pub fn agent_record(record: &Path, id: &str) -> Result<PathBuf> {
+    ensure!(id.chars().all(|letter| letter.is_ascii_alphanumeric()), "No sub-agent is called {id}");
+    Ok(record.with_extension("").join("subagents").join(format!("agent-{id}.jsonl")))
 }
 
 /// What Claude Code is given to reopen the session `id`.
 pub(crate) fn resume_args(id: &str) -> Vec<String> {
     vec!["--resume".into(), id.into()]
+}
+
+/// What Claude Code is given before a session's own arguments to run it
+/// without a terminal: its structured mode, where it reads and prints lines
+/// of JSON, streams what it writes, repeats what it was told under the ID it
+/// keeps it by, and asks leave over the same lines.
+const CHAT: [&str; 10] = [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--replay-user-messages",
+    "--permission-prompt-tool",
+    "stdio",
+];
+
+/// `launch`, which opens or starts a session, as a chat: with no terminal,
+/// keeping the files it edits as they were before each message, as its own
+/// interface does, so that they can be put back.
+#[must_use]
+pub fn as_chat(mut launch: Launch) -> Launch {
+    launch.args.splice(0..0, CHAT.map(String::from));
+    launch.env.push(("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING".into(), "true".into()));
+    launch
+}
+
+/// The command that runs Claude Code with `args` as a chat on a host: its
+/// structured mode, after what its environment is to hold, as `env` takes it.
+#[must_use]
+pub fn chat_on_host(args: Vec<String>) -> Vec<String> {
+    let launch =
+        as_chat(Launch { folder: PathBuf::new(), program: program(), args, env: Vec::new() });
+    let mut command = vec!["env".to_owned()];
+    command.extend(launch.env.into_iter().map(|(name, value)| format!("{name}={value}")));
+    command.push(launch.program);
+    command.extend(launch.args);
+    command
+}
+
+/// What Claude Code is given besides a new session's own arguments to start
+/// it as a fork of the session `parent`, kept up to the agent's message
+/// `last`, or with none of it before the first.
+#[must_use]
+pub fn fork_args(parent: &str, last: Option<&str>) -> Vec<String> {
+    let Some(last) = last else { return Vec::new() };
+    let resume = resume_args(parent).into_iter();
+    resume.chain(["--fork-session".into(), "--resume-session-at".into(), last.into()]).collect()
 }
 
 /// What Claude Code is given to start a session under `id`, and under `name`
@@ -130,7 +187,12 @@ pub(crate) fn start_args(id: &str, name: Option<&str>) -> Vec<String> {
 /// and under `name` when one is given.
 pub fn start(id: &str, folder: &Path, name: Option<&str>) -> Result<Launch> {
     ensure!(folder.is_dir(), "{} is not a folder", folder.display());
-    Ok(Launch { folder: folder.into(), program: program(), args: start_args(id, name) })
+    Ok(Launch {
+        folder: folder.into(),
+        program: program(),
+        args: start_args(id, name),
+        env: Vec::new(),
+    })
 }
 
 /// Fits `launch` to a pane, whose terminal is light or dark. A person whose
@@ -281,7 +343,7 @@ fn read_session(transcript: &Path, id: &str, modified: SystemTime) -> Result<Ses
         })
         .unwrap_or_else(|| "Untitled".into());
     let key = SessionKey { agent: Agent::Claude, id: id.into() };
-    Ok(Session { key, title, folder, updated, host: None })
+    Ok(Session { key, title, folder, updated, host: None, acp: None })
 }
 
 #[cfg(test)]
@@ -501,6 +563,7 @@ mod tests {
             folder: Some(folder.path().into()),
             updated: 0,
             host: None,
+            acp: None,
         };
 
         let launch = open(&session)?;

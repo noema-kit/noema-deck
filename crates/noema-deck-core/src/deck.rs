@@ -3,11 +3,12 @@
 
 use std::{collections::HashMap, env, path::Path, sync::Arc, thread, time::Duration};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;
 
 use crate::{
-    agent::{self, Agent, Homes},
+    agent::{self, Agent, Homes, claude},
+    chat,
     files::{self, Written},
     folder, host,
     map::{self, Map, Snapshot},
@@ -31,13 +32,16 @@ pub struct Deck {
     texts: Mutex<Texts>,
     /// Set up when the machine's activity is first asked for.
     monitor: Mutex<Option<Monitor>>,
-    /// The panes that run a session on a host, each with its session, whose
-    /// title on the host is read again when the pane closes.
-    on_hosts: Mutex<HashMap<PaneId, SessionKey>>,
+    /// The panes that run a session Deck keeps, each with its session: one
+    /// on a host, whose title there is read again when the pane closes, or
+    /// one of an agent named in Settings, which tells its title as it runs.
+    kept: Mutex<HashMap<PaneId, SessionKey>>,
     /// The hosts whose activity was asked for, each with its last reading.
     watched: Mutex<HashMap<String, Arc<Mutex<host::monitor::Watch>>>>,
     /// The files each session's agent wrote, read when first asked for.
     written: Mutex<Written>,
+    /// The panes that run an agent as a chat, each with its driver.
+    chats: Mutex<HashMap<PaneId, Box<dyn chat::Driver>>>,
 }
 
 impl Deck {
@@ -60,9 +64,10 @@ impl Deck {
             asker: Arc::new(Asker::keeping(store.with_file_name("limits.json"))),
             texts: Mutex::default(),
             monitor: Mutex::default(),
-            on_hosts: Mutex::default(),
+            kept: Mutex::default(),
             watched: Mutex::default(),
             written: Mutex::default(),
+            chats: Mutex::default(),
         };
         // So Settings opens on figures at hand: the agents' records are read,
         // and the agents asked for their limits, while nobody is waiting.
@@ -97,6 +102,7 @@ impl Deck {
             Some(Agent::Claude) => vec![self.asker.claude(request.ask)],
             Some(Agent::Codex) => vec![codex()?],
             Some(Agent::Antigravity) => vec![self.asker.antigravity(&homes, request.ask)],
+            Some(Agent::Acp) => Vec::new(),
             None => {
                 let [claude, antigravity] = self.asker.plans(&homes, request.ask);
                 vec![claude, codex()?, antigravity]
@@ -110,6 +116,67 @@ impl Deck {
     pub fn search(&self, query: &Query) -> Result<Vec<Hit>> {
         let homes = self.map.lock().homes().clone();
         self.texts.lock().find(&homes, &query.text)
+    }
+
+    /// What a session's record tells as a chat, or a picture it holds. The
+    /// map is held while the record is found, which reads a Codex rollout's
+    /// first line, and a session not yet stored tells nothing.
+    pub fn chat(&self, request: chat::Request) -> Result<chat::Reply> {
+        let (chat::Request::Read { session, .. }
+        | chat::Request::Agent { session, .. }
+        | chat::Request::Picture { session, .. }) = &request;
+        let agent = session.agent;
+        let host = {
+            let map = self.map.lock();
+            let name = map.session(session).and_then(|listed| listed.host.clone());
+            name.map(|name| map.host(&name)).transpose()?
+        };
+        // On a host, what was said is read from there, a stretch at a time.
+        if let Some(host) = host {
+            let chat::Request::Read { from, before, seen, .. } = request else {
+                bail!("On a host, a chat reads what was said and no more");
+            };
+            let Some(mut record) = host::Record::open(&host, &session.id)? else {
+                return Ok(chat::Reply::default());
+            };
+            return chat::read_in(agent, &mut record, from, before, seen);
+        }
+        let Some(record) = self.source(session)? else { return Ok(chat::Reply::default()) };
+        match request {
+            chat::Request::Read { from, before, seen, .. } => {
+                chat::read(agent, &record, from, before, seen)
+            }
+            chat::Request::Agent { agent: id, .. } => {
+                let own = agent::claude::agent_record(&record.path, &id)?;
+                chat::read(agent, &own.as_path().into(), Some(0), None, 0)
+            }
+            chat::Request::Picture { row, nth, from, .. } => {
+                let picture = Some(chat::picture(agent, &record, &row, nth, from)?);
+                Ok(chat::Reply { picture, ..chat::Reply::default() })
+            }
+        }
+    }
+
+    /// Where a session's record is, after those of the threads a Codex fork
+    /// continues; none for a session not yet stored.
+    fn source(&self, session: &SessionKey) -> Result<Option<chat::Source>> {
+        let map = self.map.lock();
+        let Some(path) = map.records(session)?.0.into_iter().next() else { return Ok(None) };
+        let mut source = chat::Source::from(path.as_path());
+        if session.agent == Agent::Codex {
+            let mut at = path;
+            // A fork of a fork continues both; a chain no longer listed ends there.
+            while source.bases.len() < 8
+                && let Some((parent, end)) = chat::codex::base(&at)?
+                && let Some(found) =
+                    (map.records(&SessionKey { agent: Agent::Codex, id: parent }).ok())
+                        .and_then(|(records, _)| records.into_iter().next())
+            {
+                source.bases.insert(0, (found.clone(), end));
+                at = found;
+            }
+        }
+        Ok(Some(source))
     }
 
     /// What the machine is doing now, and what each open pane's processes add
@@ -146,34 +213,13 @@ impl Deck {
     pub fn pane(&self, request: pane::Request) -> Result<pane::Reply> {
         let mut reply = pane::Reply::default();
         match request {
-            pane::Request::Open { session, rows, cols, light, keeper } => {
+            pane::Request::Open { session, rows, cols, light, keeper, chat: false } => {
                 self.resume(session, (rows, cols), light, keeper, &mut reply)?;
             }
-            pane::Request::Start { domain, agent, folder, name, host, rows, cols, light } => {
-                let (mut plan, host) = {
-                    let mut map = self.map.lock();
-                    let host = host.map(|name| map.host(&name)).transpose()?;
-                    (map.plan_start(domain, agent, &folder, name.as_deref(), host.as_ref())?, host)
-                };
-                // A person's own theme is read from this machine's settings, which a host does not share.
-                if host.is_none() {
-                    plan.launch = agent::for_pane(agent, plan.launch, light);
-                }
-                reply.note = host.as_ref().and_then(host::sign_in);
-                let (pane, keeper) =
-                    self.panes.open(&plan.launch, login_environment(), rows, cols, Kind::Agent)?;
-                let key = plan.key.clone();
-                if host.is_some() {
-                    self.on_hosts.lock().insert(pane, key.clone());
-                }
-                let recorded = self.map.lock().record_start(domain, plan, pane, name.as_deref());
-                if recorded.is_err() {
-                    self.panes.close(pane);
-                }
-                recorded?;
-                opened_in(&mut reply, (pane, keeper));
-                reply.session = Some(key);
+            pane::Request::Open { session, rows, cols, keeper, .. } => {
+                self.converse(&session, (rows, cols), keeper, &mut reply)?;
             }
+            pane::Request::Start(start) => self.start(start, &mut reply)?,
             pane::Request::Shell { folder, beside, host, rows, cols, keeper } => {
                 if let Some(name) = host {
                     self.shell_on(&name, &folder, (rows, cols), keeper, &mut reply)?;
@@ -191,19 +237,37 @@ impl Deck {
                     reply.folder = Some(folder::label(&launch.folder));
                 }
             }
-            pane::Request::Read { pane } => {
-                let (data, exited) = self.panes.read(pane, READ_WAIT)?;
-                (reply.data, reply.exited) = (Some(data), Some(exited));
+            pane::Request::Read { pane } => self.read(pane, &mut reply)?,
+            pane::Request::Send { pane, text, pictures } => {
+                let (line, told) =
+                    self.driving(pane, |driver| Ok(driver.send(&text, &pictures)))?;
+                self.panes.write(pane, line.as_bytes())?;
+                reply.events = Some(told);
+            }
+            pane::Request::Set { pane, setting, value } => {
+                let (line, told) = self.driving(pane, |driver| driver.set(&setting, &value))?;
+                self.panes.write(pane, line.as_bytes())?;
+                reply.events = Some(told);
+            }
+            pane::Request::Answer { pane, ask, answer } => {
+                self.tell(pane, |driver| driver.answer(&ask, answer))?;
+            }
+            pane::Request::Interrupt { pane } => self.tell(pane, |driver| Ok(driver.stop()))?,
+            pane::Request::Halt { pane, job } => self.tell(pane, |driver| driver.halt(&job))?,
+            pane::Request::Restore { pane, row } => {
+                self.tell(pane, |driver| driver.restore(&row))?;
             }
             pane::Request::Write { pane, data } => self.panes.write(pane, data.as_bytes())?,
             pane::Request::Resize { pane, rows, cols } => self.panes.resize(pane, rows, cols)?,
             pane::Request::Close { pane } => {
+                self.chats.lock().remove(&pane);
                 self.panes.close(pane);
                 self.map.lock().settle(pane)?;
-                if let Some(session) = self.on_hosts.lock().remove(&pane) {
+                if let Some(session) = self.kept.lock().remove(&pane) {
                     self.follow_title(session);
                 }
             }
+            pane::Request::Served { pane } => reply.ports = Some(self.panes.served(pane)?),
             pane::Request::Locate { pane, paths } => {
                 let found = self.panes.locate(pane, &paths)?;
                 let found =
@@ -213,6 +277,9 @@ impl Deck {
             pane::Request::Follow { pane, link } => self.panes.follow(pane, &link)?,
             pane::Request::Folder { pane } => {
                 reply.folder = Some(self.panes.folder(pane)?.display().to_string());
+            }
+            pane::Request::Waits { pane, folder } => {
+                reply.prompt = Some(self.panes.waits_in(pane, &folder::from_label(&folder))?);
             }
         }
         Ok(reply)
@@ -289,7 +356,7 @@ impl Deck {
             );
         }
         if let (true, Some(pane)) = (on_host, reply.pane) {
-            self.on_hosts.lock().insert(pane, session);
+            self.kept.lock().insert(pane, session);
         }
         Ok(())
     }
@@ -334,6 +401,204 @@ impl Deck {
                 let _ = map.lock().retitle(&key, &title, false);
             }
         });
+    }
+
+    /// Runs a session's agent as a chat, with no terminal, or finds the keeper
+    /// that still runs it so. What a found one kept is told as events. A
+    /// keeper that has gone ran an agent with nothing left to do, and nothing
+    /// is started in its place: a chat's agent starts when it is wanted.
+    fn converse(
+        &self,
+        session: &SessionKey,
+        size: (u16, u16),
+        keeper: Option<String>,
+        reply: &mut pane::Reply,
+    ) -> Result<()> {
+        // A session Deck keeps itself takes the title its host or agent gives it.
+        let (launch, titled) = {
+            let map = self.map.lock();
+            let session = map.session(session).context("That session is no longer listed")?;
+            let folder = session.folder.as_deref().unwrap_or(Path::new("/"));
+            match (&session.host, &session.acp) {
+                (Some(name), _) => {
+                    let command = claude::chat_on_host(claude::resume_args(&session.key.id));
+                    let folder = folder.to_str().unwrap_or("~");
+                    (host::chatting(&map.host(name)?, folder, &command)?, true)
+                }
+                (None, Some(name)) => (map.named(name)?.launch(folder)?, true),
+                (None, None) => (agent::as_chat(session.key.agent, agent::open(session)?)?, false),
+            }
+        };
+        let mut driver = chat::driver(session.agent, Some(&session.id), &launch.folder)?;
+        let kept = keeper.is_some();
+        if self.found(keeper, size.0, size.1, reply)? {
+            // What the agent replied to before is told again, and answers to it are not.
+            // Rows that are not the record's are left to it, which tells them too.
+            let retells = driver.retells();
+            reply.events = reply.data.take().map(|kept| {
+                let told = driver.found(&kept).into_iter();
+                told.filter(|event| {
+                    retells || !matches!(event, chat::Event::Item(_) | chat::Event::More { .. })
+                })
+                .collect()
+            });
+        } else if kept {
+            return Ok(());
+        } else {
+            let opened =
+                self.panes.open(&launch, login_environment(), size.0, size.1, Kind::Chat)?;
+            opened_in(reply, opened);
+        }
+        let pane = reply.pane.context("A chat opened with no pane")?;
+        if titled {
+            self.kept.lock().insert(pane, session.clone());
+        }
+        self.greet(pane, driver)
+    }
+
+    /// Starts a new session in a new pane, as [`pane::Request::Start`] asks.
+    fn start(&self, start: pane::Start, reply: &mut pane::Reply) -> Result<()> {
+        let pane::Start { domain, agent, folder, name, host, acp, rows, cols, light, chat, fork } =
+            start;
+        let (mut plan, host) = {
+            let mut map = self.map.lock();
+            let host = host.map(|name| map.host(&name)).transpose()?;
+            let plan = map.plan_start(
+                domain,
+                agent,
+                &folder,
+                name.as_deref(),
+                host.as_ref(),
+                acp.as_deref(),
+            )?;
+            (plan, host)
+        };
+        // An agent named in Settings speaks only as a chat.
+        let chat = chat || agent == Agent::Acp;
+        let kind = if chat { Kind::Chat } else { Kind::Agent };
+        let driver = if chat {
+            plan.launch = match &host {
+                Some(host) => {
+                    ensure!(fork.is_none(), "On a host, a chat cannot fork another");
+                    let command =
+                        claude::chat_on_host(claude::start_args(&plan.key.id, name.as_deref()));
+                    host::chatting(host, plan.host_folder().unwrap_or("~"), &command)?
+                }
+                None => agent::as_chat(agent, plan.launch)?,
+            };
+            Some(match fork {
+                Some(fork) => self.fork(&fork, &mut plan.launch)?,
+                // An agent that chooses the session's ID tells it once the session has begun.
+                None => chat::driver(agent, None, &plan.launch.folder)?,
+            })
+        } else {
+            None
+        };
+        if !chat && host.is_none() {
+            // A person's own theme is read from this machine's settings, which a host does not share.
+            plan.launch = agent::for_pane(agent, plan.launch, light);
+        }
+        reply.note = host.as_ref().and_then(host::sign_in);
+        let (pane, keeper) =
+            self.panes.open(&plan.launch, login_environment(), rows, cols, kind)?;
+        if let Some(driver) = driver {
+            self.greet(pane, driver)?;
+        }
+        let key = plan.key.clone();
+        if host.is_some() || agent == Agent::Acp {
+            self.kept.lock().insert(pane, key.clone());
+        }
+        let recorded = self.map.lock().record_start(domain, plan, pane, name.as_deref());
+        if recorded.is_err() {
+            self.panes.close(pane);
+        }
+        recorded?;
+        opened_in(reply, (pane, keeper));
+        reply.session = Some(key);
+        Ok(())
+    }
+
+    /// The driver of a new chat that forks a session from a row the person
+    /// said there, with what `launch` is given to resume the session that far.
+    fn fork(&self, fork: &pane::Fork, launch: &mut agent::Launch) -> Result<Box<dyn chat::Driver>> {
+        let parent = &fork.session;
+        let record = self.source(parent)?.context("That session has no record to fork yet")?;
+        let point = chat::fork_point(parent.agent, &record, &fork.row)?;
+        Ok(match parent.agent {
+            Agent::Codex => Box::new(chat::codex::Live::fork(&parent.id, point, &launch.folder)),
+            agent => {
+                launch.args.extend(agent::claude::fork_args(&parent.id, point.last.as_deref()));
+                chat::driver(agent, None, &launch.folder)?
+            }
+        })
+    }
+
+    /// Waits for what a pane's program prints. A terminal's comes as it is,
+    /// and a chat's as what it tells.
+    fn read(&self, pane: PaneId, reply: &mut pane::Reply) -> Result<()> {
+        let (data, exited) = self.panes.read(pane, READ_WAIT)?;
+        reply.exited = Some(exited);
+        let (events, back, started, titled) = {
+            let mut chats = self.chats.lock();
+            let Some(driver) = chats.get_mut(&pane) else {
+                reply.data = Some(data);
+                return Ok(());
+            };
+            let (events, back) = driver.take(&data);
+            // An agent that ended says why in words of its own.
+            reply.note = exited.then(|| driver.said()).flatten();
+            (events, back, driver.started(), driver.titled())
+        };
+        // What the agent told is taken already, so it goes back whatever follows.
+        reply.events = Some(events);
+        // An agent that has just ended takes no answer.
+        if !back.is_empty() && !exited {
+            let _ = self.panes.write(pane, back.as_bytes());
+        }
+        // A new session is known by its ID from the moment its agent chose it, and its tab is told at once.
+        if let Some(id) = started {
+            reply.session = self.map.lock().identify(pane, &id)?;
+            if let (Some(key), Some(kept)) = (&reply.session, self.kept.lock().get_mut(&pane)) {
+                kept.clone_from(key);
+            }
+        }
+        // A session Deck keeps takes the title its agent gives it, unless that is empty.
+        if let Some(title) = titled
+            && let Some(key) = self.kept.lock().get(&pane).cloned()
+        {
+            let _ = self.map.lock().retitle(&key, &title, false);
+        }
+        Ok(())
+    }
+
+    /// Asks a chat's agent who it is and what it runs with, and keeps its
+    /// driver to read what it tells. One found running is asked again, for
+    /// what it answered the first time may be long gone from what its keeper
+    /// kept.
+    fn greet(&self, pane: PaneId, mut driver: Box<dyn chat::Driver>) -> Result<()> {
+        let hello = driver.hello();
+        self.chats.lock().insert(pane, driver);
+        self.panes.write(pane, hello.as_bytes())
+    }
+
+    /// Writes to the agent of the chat `pane` runs what `act` makes of its driver.
+    fn tell(
+        &self,
+        pane: PaneId,
+        act: impl FnOnce(&mut dyn chat::Driver) -> Result<String>,
+    ) -> Result<()> {
+        let line = self.driving(pane, act)?;
+        self.panes.write(pane, line.as_bytes())
+    }
+
+    /// What `act` makes of the driver of the chat `pane` runs.
+    fn driving<T>(
+        &self,
+        pane: PaneId,
+        act: impl FnOnce(&mut dyn chat::Driver) -> Result<T>,
+    ) -> Result<T> {
+        let mut chats = self.chats.lock();
+        act(chats.get_mut(&pane).context("That pane runs no chat")?.as_mut())
     }
 
     /// Finds a pane's keeper again, if one is named and is still there, and

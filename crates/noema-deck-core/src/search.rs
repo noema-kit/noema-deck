@@ -119,6 +119,7 @@ impl Texts {
             Agent::Claude => claude::read(path),
             Agent::Codex => codex::read(path),
             Agent::Antigravity => antigravity::read(path),
+            Agent::Acp => Said::default(),
         })?;
         self.files = files;
         Ok(())

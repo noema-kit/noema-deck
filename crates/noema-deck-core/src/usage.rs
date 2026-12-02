@@ -190,6 +190,7 @@ impl Ledger {
             Agent::Claude => claude::read(path),
             Agent::Codex => codex::read(path),
             Agent::Antigravity => antigravity::read(path),
+            Agent::Acp => Records::default(),
         })?;
         self.files = files;
         Ok(())

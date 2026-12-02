@@ -41,6 +41,7 @@ fn a_keeper_runs_on_when_deck_lets_go_and_is_found_again() -> Result<()> {
         folder: env::temp_dir(),
         program: "/bin/sh".into(),
         args: vec!["-c".into(), script],
+        env: Vec::new(),
     };
 
     let panes = Panes::new(keep.clone(), program.clone());
@@ -66,4 +67,43 @@ fn a_keeper_runs_on_when_deck_lets_go_and_is_found_again() -> Result<()> {
         thread::sleep(Duration::from_millis(50));
     }
     anyhow::bail!("closing the pane left the program running")
+}
+
+#[test]
+fn a_chats_agent_finishes_the_turn_deck_left_it_in_and_then_ends() -> Result<()> {
+    let room = tempfile::tempdir()?;
+    let program = PathBuf::from(env!("CARGO_BIN_EXE_noema-deck-cli"));
+    // Claude Code ends a turn with a `result` line; an agent speaking ACP by answering the prompt.
+    let turns = [
+        (r#"{"type":"user"}"#, r#"{"type":"result"}"#),
+        (
+            r#"{"jsonrpc":"2.0","id":"prompt:1","method":"session/prompt"}"#,
+            r#"{"jsonrpc":"2.0","id":"prompt:1","result":{"stopReason":"end_turn"}}"#,
+        ),
+    ];
+    for (given, ended) in turns {
+        let script = format!("echo pid=$$.; read line; sleep 1; echo '{ended}'; exec sleep 600");
+        let launch = Launch {
+            folder: env::temp_dir(),
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script],
+            env: Vec::new(),
+        };
+        let panes = Panes::new(room.path().join("keep"), program.clone());
+        let (pane, _) = panes.open(&launch, None, 24, 80, Kind::Chat)?;
+        let text = read_until(&panes, pane, ".")?;
+        let pid =
+            text.split("pid=").nth(1).and_then(|rest| rest.split('.').next()).context("no pid")?;
+        panes.write(pane, format!("{given}\n").as_bytes())?;
+        // Deck quits mid-turn.
+        drop(panes);
+        thread::sleep(Duration::from_millis(400));
+        ensure!(alive(pid)?, "the agent stopped with Deck, mid-turn: {given}");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while alive(pid)? {
+            ensure!(Instant::now() < deadline, "the agent ran on after its turn: {given}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    Ok(())
 }

@@ -1,0 +1,81 @@
+#!/bin/sh
+# Stands in for Codex's app server. It answers the greeting, starts or
+# resumes a thread that runs with a model, an effort and a mode of its own,
+# lists two models and no skills, and for each turn it is asked to start
+# plays the turn kept in `codex.jsonl` beside it: what the server said, line
+# for line, waiting wherever it was given an answer. Told to stop while it
+# waits, it ends the turn there. Each turn it plays tells its items and its
+# turn under IDs of its own, after telling how full the context is. Asked to
+# fork a thread, it starts one of its own.
+kept="$(dirname "$0")/codex.jsonl"
+out='{"way":"out","line":'
+thread=01a23293-b104-7802-8ada-b65c3d4abbf4
+turns=0
+say() { printf '%s\n' "$1"; }
+# The text the line `$1` gives under the name `$2`.
+field() { printf '%s\n' "$1" | sed -n 's/.*"'"$2"'":"\([^"]*\)".*/\1/p'; }
+# The ID of the request `$1`, as it was written.
+request() { printf '%s\n' "$1" | sed -En 's/.*"id":("[^"]*"|[0-9]+).*/\1/p'; }
+answer() { say '{"id":'"$(request "$1")"',"result":'"$2"'}'; }
+
+# Answers what is asked of the server itself, and says whether it was such a request.
+asked() {
+    case "$1" in
+        *'"method":"initialize"'*) answer "$1" '{"userAgent":"noema_deck/0.172.0","codexHome":"/Users/me/.codex","platformFamily":"unix","platformOs":"macos"}' ;;
+        *'"method":"thread/start"'* | *'"method":"thread/resume"'* | *'"method":"thread/fork"'*)
+            case "$1" in *'"method":"thread/fork"'*) thread=01a23293-f0f0-7000-8000-00000000f0f0 ;; *'"threadId"'*) thread=$(field "$1" threadId) ;; esac
+            answer "$1" '{"thread":{"id":"'"$thread"'"},"model":"gpt-6.2-sol","reasoningEffort":"low","approvalPolicy":"on-request","sandbox":{"type":"readOnly"}}'
+            ;;
+        *'"method":"model/list"'*)
+            answer "$1" '{"data":[{"id":"gpt-6.2-sol","displayName":"GPT-6.2-Sol","description":"Fast, go-to model","hidden":false,"supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fast"},{"reasoningEffort":"high","description":"Deep"}],"defaultReasoningEffort":"low"},{"id":"gpt-6-luna","displayName":"GPT-6-Luna","description":"Fast and affordable","hidden":false,"supportedReasoningEfforts":[{"reasoningEffort":"medium","description":"Balanced"}],"defaultReasoningEffort":"medium"}]}'
+            ;;
+        *'"method":"skills/list"'*) answer "$1" '{"data":[]}' ;;
+        *'"method":"turn/interrupt"'* | *'"method":"turn/steer"'*) answer "$1" '{}' ;;
+        *'"method":"turn/start"'*) return 1 ;;
+    esac
+    return 0
+}
+
+while IFS= read -r told; do
+    asked "$told" && continue
+    turns=$((turns + 1))
+    turn=0
+    exec 3<<EOF
+$(sed -e "s/01a23293-b126/01a23293-b12$turns/g" -e "s/01a23293-bf27/01a23293-bf2$turns/g" \
+    -e "s/\"exec-/\"exec$turns-/g" -e "s/msg_0081/msg_${turns}081/g" "$kept")
+EOF
+    while IFS= read -r row <&3; do
+        case "$turn$row" in
+            # The kept turn starts where the server was asked to start one, and that is answered first.
+            0*'"method":"turn/start"'*)
+                turn=1
+                say '{"method":"thread/tokenUsage/updated","params":{"threadId":"'"$thread"'","turnId":"t'"$turns"'","tokenUsage":{"total":{"totalTokens":20137},"last":{"totalTokens":'$((turns * 20000))'},"modelContextWindow":258400}}}'
+                ;;
+            0*) ;;
+            1"$out"*'"id":"turn:1","result"'*)
+                line=${row#"$out"}
+                say "$(printf '%s\n' "${line%\}}" | sed 's/"id":"turn:1"/"id":'"$(request "$told")"'/')"
+                ;;
+            1"$out"*)
+                line=${row#"$out"}
+                say "${line%\}}"
+                case "$row" in *'"method":"turn/completed"'*) break ;; esac
+                ;;
+            1*'"result"'*)
+                # Here the server was given an answer. Anything else it is asked meanwhile is answered first.
+                while IFS= read -r told || exit 0; do
+                    case "$told" in
+                        *'"method":"turn/interrupt"'*)
+                            answer "$told" '{}'
+                            say '{"method":"turn/completed","params":{"threadId":"'"$thread"'","turn":{"id":"01a23293-b12'"$turns"'-7041-b629-2722dbab9cff","items":[],"status":"interrupted","error":null,"durationMs":1}}}'
+                            break 2
+                            ;;
+                        *'"method"'*) asked "$told" ;;
+                        *) break ;;
+                    esac
+                done
+                ;;
+        esac
+    done
+    exec 3<&-
+done

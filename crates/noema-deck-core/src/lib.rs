@@ -11,6 +11,7 @@
 //! | [`store`] | Deck's own records, in one `SQLite` file |
 //! | [`map`] | The map as a whole, and the requests that change it |
 //! | [`pane`] | Shell panes on pseudoterminals |
+//! | [`chat`] | A session as a chat: the events each agent's records and frames are read into |
 //! | [`usage`] | The tokens the agents used |
 //! | [`search`] | Sessions found by what was said in them |
 //! | [`files`] | Folders, files and Git changes, for the side panel |
@@ -20,6 +21,7 @@
 //! | [`deck`] | One running Deck, shared by every window and connection |
 
 pub mod agent;
+pub mod chat;
 pub mod deck;
 pub mod domain;
 pub mod files;

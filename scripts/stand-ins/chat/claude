@@ -1,0 +1,107 @@
+#!/bin/sh
+# Stands in for Claude Code in its structured mode. It answers the greeting
+# as the agent did when `claude.jsonl` beside it was kept, says what it runs
+# with and changes that when asked, and for each thing it is told plays the
+# kept turn: what the agent printed, line for line, waiting wherever the agent
+# was given an answer. Told to stop while it waits, it ends the turn there.
+# Each turn it plays tells its rows under IDs of its own, as an agent's are,
+# and names the model and mode it runs with then. Told of a plan, it first
+# makes a task list, starts work in the background and offers a command to
+# run. It tells how full its context is, stops its background work and puts
+# files back when asked. On a host its stand-in `ssh` reached, it also keeps
+# the session's record there, as Claude Code does, from `claude-record.jsonl`.
+kept="$(dirname "$0")/claude.jsonl"
+session=$(printf '%s\n' "$*" | sed -En 's/.*--(session-id|resume) ([^ ]+).*/\2/p')
+out='{"way":"out","line":'
+model=claude-sonnet-5-5
+effort=medium
+mode=default
+turns=0
+say() { printf '%s\n' "$1"; }
+# The text the line `$1` gives under the name `$2`, the last time it names it.
+field() { printf '%s\n' "$1" | sed -n 's/.*"'"$2"'":"\([^"]*\)".*/\1/p'; }
+answer() {
+    say '{"type":"control_response","response":{"subtype":"success","request_id":"'"$1"'","response":'"$2"'}}'
+}
+
+# Answers what is asked of the agent itself: who it is, what it runs with, and
+# to change that. The greeting's answer is the kept file's second line.
+asked() {
+    id=$(field "$1" request_id)
+    case "$1" in
+        *'"initialize"'*) sed -n '2p' "$kept" | sed -e "s/^$out//" -e 's/}$//' ;;
+        *'"get_settings"'*) answer "$id" '{"applied":{"model":"'"$model"'","effort":"'"$effort"'"}}' ;;
+        *'"set_model"'*)
+            model=$(field "$1" model)
+            case "$model" in opus | fable | sonnet) model=$(field "$(grep -o "\"value\":\"$model\",\"resolvedModel\":\"[^\"]*\"" "$kept")" resolvedModel) ;; esac
+            answer "$id" '{"model":"'"$model"'"}'
+            ;;
+        *'"set_permission_mode"'*)
+            mode=$(field "$1" mode)
+            answer "$id" '{"mode":"'"$mode"'"}'
+            say '{"type":"system","subtype":"status","status":null,"permissionMode":"'"$mode"'"}'
+            ;;
+        *'"apply_flag_settings"'*)
+            effort=$(field "$1" effortLevel)
+            answer "$id" null
+            ;;
+        *'"get_context_usage"'*)
+            answer "$id" '{"categories":[{"name":"System prompt","tokens":3800,"kind":"used"},{"name":"Messages","tokens":'$((turns * 1200 + 10))',"kind":"used"},{"name":"Free space","tokens":150000,"kind":"free"}],"totalTokens":'$((turns * 1200 + 3810))',"maxTokens":200000}'
+            ;;
+        *'"stop_task"'*)
+            answer "$id" null
+            say '{"type":"system","subtype":"background_tasks_changed","tasks":[]}'
+            ;;
+        *'"rewind_files"'*) answer "$id" '{"canRewind":true,"filesChanged":["'"$PWD"'/notes.txt"],"insertions":1,"deletions":0}' ;;
+    esac
+}
+
+# What it does first when told of a plan.
+planned() {
+    say '{"type":"assistant","message":{"id":"msg_plan'"$turns"'","content":[{"type":"tool_use","id":"toolu_plan'"$turns"'","name":"TodoWrite","input":{"todos":[{"content":"Read the notes","status":"completed"},{"content":"Add a word","status":"in_progress"},{"content":"Run the tests","status":"pending"}]}},{"type":"text","text":"Then run this:\n\n```bash\ncd repo && echo ran-beside\n```"}]}}'
+    say '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bwatch","task_type":"local_bash","description":"Watch the tests"}]}'
+}
+
+while IFS= read -r told; do
+    case "$told" in *'"type":"user"'*) ;; *)
+        asked "$told"
+        continue
+        ;;
+    esac
+    turn=0
+    turns=$((turns + 1))
+    case "$told" in *plan*) plan=1 ;; *) plan= ;; esac
+    if [ -n "${NOEMA_DECK_REACHED-}" ] && [ -n "$session" ]; then
+        mkdir -p "$CLAUDE_CONFIG_DIR/projects/host"
+        cat "$(dirname "$0")/claude-record.jsonl" >> "$CLAUDE_CONFIG_DIR/projects/host/$session.jsonl"
+    fi
+    exec 3<<EOF
+$(sed -e "s/\"msg_01/\"msg_${turns}1/g" -e "s/toolu_01/toolu_${turns}1/g" -e "s/\"uuid\":\"/&${turns}/g" \
+    -e "s/\"model\":\"claude-sonnet-5-5\"/\"model\":\"$model\"/g" -e "s/\"permissionMode\":\"default\"/\"permissionMode\":\"$mode\"/" "$kept")
+EOF
+    while IFS= read -r row <&3; do
+        case "$turn$row" in
+            # The kept turn starts where the agent was told something.
+            0*'"type":"user"'*) turn=1 ;;
+            0*) ;;
+            1"$out"*)
+                line=${row#"$out"}
+                say "${line%\}}"
+                case "$row" in *'"type":"result"'*) break ;; esac
+                [ -n "$plan" ] && planned && plan=
+                ;;
+            1*)
+                # Here the agent was given an answer. Anything else it is asked meanwhile is answered first.
+                while IFS= read -r told || exit 0; do
+                    case "$told" in *'"control_response"'* | *'"interrupt"'*) break ;; *) asked "$told" ;; esac
+                done
+                case "$told" in *'"interrupt"'*)
+                    say '{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":1}'
+                    break
+                    ;;
+                esac
+                ;;
+        esac
+    done
+    exec 3<&-
+done

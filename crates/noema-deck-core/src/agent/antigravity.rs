@@ -89,7 +89,14 @@ pub fn sessions(home: &Path) -> Result<Vec<Session>> {
         let written = metadata.modified()?.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
         let written = i64::try_from(written.as_secs()).unwrap_or(0);
         let key = SessionKey { agent: Agent::Antigravity, id };
-        sessions.push(Session { key, title, folder, updated: written.max(modified), host: None });
+        sessions.push(Session {
+            key,
+            title,
+            folder,
+            updated: written.max(modified),
+            host: None,
+            acp: None,
+        });
     }
     Ok(sessions)
 }
@@ -123,14 +130,26 @@ pub fn open(session: &Session) -> Result<Launch> {
     let id = &session.key.id;
     let folder = session.folder.clone().with_context(|| format!("Session {id} has no folder"))?;
     ensure!(folder.is_dir(), "Folder {} of session {id} no longer exists", folder.display());
-    Ok(Launch { folder, program: program(), args: vec!["--conversation".into(), id.clone()] })
+    Ok(Launch {
+        folder,
+        program: program(),
+        args: vec!["--conversation".into(), id.clone()],
+        env: Vec::new(),
+    })
 }
 
 /// The command that starts a new conversation in `folder`. `agy` chooses the
 /// conversation's ID itself and lists it once it has a first step.
 pub fn start(folder: &Path) -> Result<Launch> {
     ensure!(folder.is_dir(), "{} is not a folder", folder.display());
-    Ok(Launch { folder: folder.into(), program: program(), args: Vec::new() })
+    Ok(Launch { folder: folder.into(), program: program(), args: Vec::new(), env: Vec::new() })
+}
+
+/// `launch`, which opens or starts a conversation, as a chat: `agy` speaking
+/// ACP, which is told which session to resume or start once it runs.
+#[must_use]
+pub fn as_chat(launch: Launch) -> Launch {
+    Launch { args: vec!["acp".into()], ..launch }
 }
 
 /// Gives `launch` the colour scheme matching the one chosen in `agy`'s
@@ -526,6 +545,7 @@ mod tests {
             folder: Some(folder.path().into()),
             updated: 0,
             host: None,
+            acp: None,
         };
 
         let launch = open(&session)?;

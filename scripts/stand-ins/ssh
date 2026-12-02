@@ -1,7 +1,8 @@
 #!/bin/sh
 # A stand-in for `ssh`, for the tests and the self-test. It runs what it is
 # given on this machine, says which host it reached, and keeps a file beside
-# itself for each host whose connection is open.
+# itself for each host whose connection is open. Each host keeps Claude Code's
+# files in a folder of its own beside it, as a machine of its own would.
 dir=$(dirname "$0")
 control=
 while [ $# -gt 0 ]; do
@@ -31,6 +32,7 @@ if [ -f "$dir/lock-$host" ] && [ ! -f "$dir/reached-$host" ]; then
     fi
 fi
 touch "$dir/reached-$host"
+export NOEMA_DECK_REACHED="$host" CLAUDE_CONFIG_DIR="$dir/claude-$host"
 [ $# -eq 0 ] && { echo "reached $host"; exec sh -i; }
 case "$1" in "exec sh -c"*) echo "reached $host" ;; esac
 exec sh -c "$*"

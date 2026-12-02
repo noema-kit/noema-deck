@@ -11,25 +11,29 @@ use serde::{Deserialize, Serialize};
 
 use super::Store;
 use crate::{
-    agent::Agent,
+    agent::{Agent, acp::Named},
     host::{self, Host},
     session::SessionKey,
 };
 
-/// A session on a host, as Deck keeps it: Deck started it there, and cannot
-/// read the host's records as it reads this machine's.
+/// A session Deck keeps what it knows of, as it cannot read its agent's
+/// records: one Deck started on a host, or one an agent named in Settings runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RemoteSession {
+pub struct KeptSession {
     #[serde(flatten)]
     pub key: SessionKey,
-    pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The agent named in Settings that runs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp: Option<String>,
     pub title: String,
-    /// The folder it runs in, on the host.
+    /// The folder it runs in, on the host where it runs on one.
     pub folder: String,
     /// When Deck last ran it, in Unix seconds.
     pub updated: i64,
-    /// Whether the person named it in Deck, so the host's own title for it
-    /// no longer replaces Deck's.
+    /// Whether the person named it in Deck, so the title its host or agent
+    /// gives no longer replaces Deck's.
     #[serde(default)]
     pub named: bool,
 }
@@ -52,6 +56,15 @@ pub enum OpenPane {
         session: SessionKey,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         keeper: Option<String>,
+        /// Whether it showed as a chat, read from the session's record.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        chat: bool,
+        /// Whether its keeper runs the agent as a chat, and not in a terminal.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        driven: bool,
+        /// What was typed in its chat and not yet sent.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        draft: String,
     },
     Shell {
         folder: String,
@@ -301,29 +314,40 @@ impl Store {
         self.set_setting("open_panes", &serde_json::to_string(&panes)?)
     }
 
-    /// The sessions Deck started on hosts.
-    pub fn remote_sessions(&self) -> Result<Vec<RemoteSession>> {
+    /// The sessions Deck keeps itself, under the name they were kept by when
+    /// only hosts' were.
+    pub fn kept_sessions(&self) -> Result<Vec<KeptSession>> {
         let text = self.setting("remote_sessions")?;
         Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
     }
 
     /// Keeps `session`, in place of what was kept of it before.
-    pub fn keep_remote(&self, session: RemoteSession) -> Result<()> {
-        let mut sessions = self.remote_sessions()?;
+    pub fn keep_session(&self, session: KeptSession) -> Result<()> {
+        let mut sessions = self.kept_sessions()?;
         sessions.retain(|kept| kept.key != session.key);
         sessions.push(session);
         self.set_setting("remote_sessions", &serde_json::to_string(&sessions)?)
     }
 
-    /// Keeps only the sessions on hosts that `keep` says to.
-    pub fn retain_remote(&self, keep: impl Fn(&RemoteSession) -> bool) -> Result<()> {
-        let mut sessions = self.remote_sessions()?;
+    /// Keeps only the sessions that `keep` says to.
+    pub fn retain_kept(&self, keep: impl Fn(&KeptSession) -> bool) -> Result<()> {
+        let mut sessions = self.kept_sessions()?;
         let before = sessions.len();
         sessions.retain(keep);
         if sessions.len() == before {
             return Ok(());
         }
         self.set_setting("remote_sessions", &serde_json::to_string(&sessions)?)
+    }
+
+    /// The agents named in Settings, each run by a command that speaks ACP.
+    pub fn named_agents(&self) -> Result<Vec<Named>> {
+        let text = self.setting("acp_agents")?;
+        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+    }
+
+    pub fn set_named_agents(&self, named: &[Named]) -> Result<()> {
+        self.set_setting("acp_agents", &serde_json::to_string(named)?)
     }
 
     /// The hosts added in Deck, and the folder kept for each host of the
@@ -421,7 +445,13 @@ mod tests {
         assert_eq!(store.open_panes()?, OpenPanes::default());
         let session = SessionKey { agent: Agent::Claude, id: "a".into() };
         let open = vec![
-            OpenPane::Session { session, keeper: Some("19ad-1".into()) },
+            OpenPane::Session {
+                session,
+                keeper: Some("19ad-1".into()),
+                chat: true,
+                driven: true,
+                draft: "Half a thought".into(),
+            },
             OpenPane::Shell {
                 folder: "~/work".into(),
                 name: Some("Build".into()),

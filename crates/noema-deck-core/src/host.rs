@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 pub use self::secret::{Secret, answer_if_asked};
 use crate::{
     agent::{self, Launch, claude},
-    pane,
+    chat, pane,
 };
 
 /// Seconds a host's shared connection stays open after its last use.
@@ -34,6 +34,8 @@ const PERSIST: u32 = 600;
 const CONNECT: u64 = 8;
 /// How long a short question may take in all.
 const ANSWER: Duration = Duration::from_secs(CONNECT + 4);
+/// How long a stretch of a record may take to come.
+const READ: Duration = Duration::from_secs(30);
 /// How deep one `ssh` config file may include another.
 const INCLUDES: usize = 4;
 /// Names a program to run in place of `ssh`.
@@ -180,17 +182,34 @@ pub fn shell(host: &Host, folder: Option<&str>) -> Result<Launch> {
 /// The command that runs `command` on the host in a pane, in `folder` there:
 /// an agent, found as the host's interactive login shell finds it.
 pub fn running(host: &Host, folder: &str, command: &[String]) -> Result<Launch> {
+    over(host, "-t", Some(agent_in(folder, command)))
+}
+
+/// The command that runs `command` on the host in `folder` there, on pipes
+/// with no terminal: an agent as a chat.
+pub fn chatting(host: &Host, folder: &str, command: &[String]) -> Result<Launch> {
+    over(host, "-T", Some(agent_in(folder, command)))
+}
+
+/// What the host runs for an agent: `command` in `folder`, found as its
+/// interactive login shell finds it.
+fn agent_in(folder: &str, command: &[String]) -> String {
     let line = command.iter().map(|word| quoted(word)).collect::<Vec<_>>().join(" ");
-    in_pane(host, Some(remote(&format!("{ENTER} || exit; {LOGIN} -lic \"$2\""), &[folder, &line])))
+    remote(&format!("{ENTER} || exit; {LOGIN} -lic \"$2\""), &[folder, &line])
 }
 
 /// `ssh` for a pane on the host, to run `command` there, or the host's login
 /// shell when none.
 fn in_pane(host: &Host, command: Option<String>) -> Result<Launch> {
+    over(host, "-t", command)
+}
+
+/// `ssh` to run `command` on the host, with a terminal there (`-t`) or none (`-T`).
+fn over(host: &Host, terminal: &str, command: Option<String>) -> Result<Launch> {
     let mut args = options(host)?;
-    args.extend(["-t".into(), "--".into(), host.address.clone()]);
+    args.extend([terminal.into(), "--".into(), host.address.clone()]);
     args.extend(command);
-    Ok(Launch { folder: home()?, program: program(), args })
+    Ok(Launch { folder: home()?, program: program(), args, env: Vec::new() })
 }
 
 /// Runs `script` with the host's `sh` over its shared connection and answers
@@ -202,6 +221,11 @@ pub fn ask(host: &Host, script: &str, wait: Duration) -> Result<String> {
 }
 
 fn ask_through(ssh: &str, host: &Host, script: &str, wait: Duration) -> Result<String> {
+    Ok(String::from_utf8_lossy(&ask_bytes(ssh, host, script, wait)?).into_owned())
+}
+
+/// What `script` printed on the host, byte for byte.
+fn ask_bytes(ssh: &str, host: &Host, script: &str, wait: Duration) -> Result<Vec<u8>> {
     let mut args = options(host)?;
     let timeout = format!("ConnectTimeout={CONNECT}");
     // The password Deck keeps for a host is given once, to whoever opens its
@@ -212,7 +236,7 @@ fn ask_through(ssh: &str, host: &Host, script: &str, wait: Duration) -> Result<S
     let asking = if offered { secret::asking(&host.name)? } else { Vec::new() };
     let (status, printed, said) = capture(ssh, &args, &asking, Some(script), wait)?;
     if status.success() {
-        return Ok(String::from_utf8_lossy(&printed).into_owned());
+        return Ok(printed);
     }
     let said = String::from_utf8_lossy(&said);
     let why =
@@ -248,6 +272,52 @@ pub fn claude_title(host: &Host, id: &str) -> Result<Option<String>> {
 done; true"#
     );
     Ok(claude::title_in(&ask(host, &script, Duration::from_secs(10))?))
+}
+
+/// Claude Code's record of a session on a host, read a stretch at a time
+/// over the host's shared connection, as `tail` and `head` print it there.
+pub struct Record {
+    ssh: String,
+    host: Host,
+    path: String,
+    len: u64,
+}
+
+impl Record {
+    /// The record of the session `id` on `host`, as long as it is now, or
+    /// none while Claude Code keeps none there.
+    pub fn open(host: &Host, id: &str) -> Result<Option<Self>> {
+        ensure!(
+            id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
+            "`{id}` is not a session's ID"
+        );
+        let script = format!(
+            r#"for f in "${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}"/projects/*/{id}.jsonl; do
+  [ -f "$f" ] && {{ wc -c < "$f"; printf '%s\n' "$f"; break; }}
+done; true"#
+        );
+        let ssh = program();
+        let found = String::from_utf8_lossy(&ask_bytes(&ssh, host, &script, ANSWER)?).into_owned();
+        let mut lines = found.lines();
+        let (Some(len), Some(path)) = (lines.next(), lines.next()) else { return Ok(None) };
+        let len = len.trim().parse().context("The host did not say how long the record is")?;
+        Ok(Some(Self { ssh, host: host.clone(), path: path.to_owned(), len }))
+    }
+}
+
+impl chat::Stretches for Record {
+    fn end(&self) -> u64 {
+        self.len
+    }
+
+    fn bytes(&mut self, from: u64, to: u64) -> Result<Vec<u8>> {
+        let count = to.saturating_sub(from);
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let script = format!("tail -c +{} {} | head -c {count}", from + 1, quoted(&self.path));
+        ask_bytes(&self.ssh, &self.host, &script, READ)
+    }
 }
 
 /// Opens the host's shared connection with the password Deck keeps for it,
@@ -617,6 +687,38 @@ mod tests {
 
     fn lab() -> Host {
         Host { name: "lab".into(), address: "me@lab".into(), port: Some(2222), ..Host::default() }
+    }
+
+    #[test]
+    fn a_chat_on_a_host_runs_with_no_terminal_and_its_record_reads_as_one_here() -> Result<()> {
+        let dir = TempDir::new()?;
+        let ssh = stand_in(dir.path())?;
+        let command = claude::chat_on_host(claude::resume_args("abc"));
+        assert_eq!(command[..2], ["env", "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true"]);
+        let launch = chatting(&lab(), "~/work", &command)?;
+        assert!(
+            launch.args.iter().any(|arg| arg == "-T") && !launch.args.iter().any(|arg| arg == "-t")
+        );
+        assert!(
+            launch
+                .args
+                .last()
+                .is_some_and(|line| line.contains("stream-json") && line.contains("--resume"))
+        );
+
+        // Read a stretch at a time over `ssh`, the record tells what it tells read here.
+        let path = dir.path().join("session.jsonl");
+        fs::write(&path, include_str!("../../../scripts/stand-ins/chat/claude-record.jsonl"))?;
+        let len = fs::metadata(&path)?.len();
+        let mut record = Record { ssh, host: lab(), path: path.display().to_string(), len };
+        let there = chat::read_in(agent::Agent::Claude, &mut record, None, None, 0)?;
+        let here =
+            chat::read(agent::Agent::Claude, &chat::Source::from(path.as_path()), None, None, 0)?;
+        assert!(!there.events.is_empty());
+        assert_eq!(there, here);
+        let since = chat::read_in(agent::Agent::Claude, &mut record, Some(there.turn), None, len)?;
+        assert!(since.events.is_empty() && since.to == len);
+        Ok(())
     }
 
     #[test]

@@ -156,7 +156,13 @@ mod tests {
         store.assign(second, &stored)?;
 
         let open = |session| OpenPanes {
-            open: vec![OpenPane::Session { session, keeper: None }],
+            open: vec![OpenPane::Session {
+                session,
+                keeper: None,
+                chat: false,
+                driven: false,
+                draft: String::new(),
+            }],
             layout: None,
         };
         store.set_open_panes(open(session("new")))?;

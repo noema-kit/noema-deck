@@ -1,0 +1,101 @@
+#!/bin/sh
+# Stands in for `agy acp`. It answers the greeting and opens a session, a new
+# one listed as `agy` lists it, with the models, modes and options `agy`
+# offered; and for each prompt it plays the turn kept in `agy.jsonl` beside
+# it, line for line, waiting wherever it was given an answer. Told to cancel
+# while it waits, it ends the prompt there. Each turn it plays it also adds to
+# the conversation's transcript, as `agy` does, from `agy-record.jsonl`.
+#
+# Run as `agy named`, it stands in for an agent named in Deck's Settings
+# instead: nothing lists its sessions, and loading one replays what was said,
+# or fails where nothing was.
+here=$(dirname "$0")
+named=$([ "$1" = named ] && echo yes)
+kept="$here/agy.jsonl"
+out='{"way":"out","line":'
+was=77b408d0-f813-43b7-87f6-c069118f1859
+session=$was
+folder=$(pwd -P)
+turns=0
+say() { printf '%s\n' "$1"; }
+# The text the line `$1` gives under the name `$2`.
+field() { printf '%s\n' "$1" | sed -n 's/.*"'"$2"'":"\([^"]*\)".*/\1/p'; }
+# The ID of the request `$1`, as it was written.
+request() { printf '%s\n' "$1" | sed -En 's/.*"id":("[^"]*"|[0-9]+).*/\1/p'; }
+answer() { say '{"jsonrpc":"2.0","id":'"$(request "$1")"',"result":'"$2"'}'; }
+# The kept line `$1` as the agent printed it, about this session and folder.
+printed() {
+    line=$(sed -n "$1p" "$kept")
+    line=${line#"$out"}
+    printf '%s\n' "${line%\}}" | sed -e "s/$was/$session/g" -e "s|/work/demo|$folder|g"
+}
+# What the kept answer on line `$1` gave.
+result() { printed "$1" | sed -E 's/^\{"jsonrpc":"2.0","result":(.*),"id":[0-9]+\}$/\1/'; }
+
+# Plays the kept turn for the prompt `$1`, keeping what was said to replay.
+play() {
+    turns=$((turns + 1))
+    said="$here/said-$session.jsonl"
+    say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"'"$session"'","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"'"$(field "$1" text)"'"}}}}' >> "$said"
+    at=5
+    while IFS= read -r row <&3; do
+        at=$((at + 1))
+        case "$row" in
+            "$out"*'"stopReason"'*) break ;;
+            "$out"*'"agent_message_chunk"'*) printed "$at" | tee -a "$said" ;;
+            "$out"*) printed "$at" ;;
+            *)
+                # Here the agent was given an answer. A cancel ends the prompt.
+                while IFS= read -r given || exit 0; do
+                    case "$given" in
+                        *'"method":"session/cancel"'*)
+                            answer "$1" '{"stopReason":"cancelled"}'
+                            return
+                            ;;
+                        *'"outcome":"cancelled"'*) ;;
+                        *'"method"'*) answer "$given" '{}' ;;
+                        *) break ;;
+                    esac
+                done
+                ;;
+        esac
+    done
+    [ -n "$named" ] && answer "$1" '{"stopReason":"end_turn"}' && return
+    logs="$NOEMA_DECK_ANTIGRAVITY_HOME/brain/$session/.system_generated/logs"
+    mkdir -p "$logs"
+    sed -e 's/"step_index":\([0-9]\)/"step_index":'"$turns"'\1/' -e "s|/work/demo|$folder|g" \
+        "$here/agy-record.jsonl" >> "$logs/transcript_full.jsonl"
+    answer "$1" '{"stopReason":"end_turn"}'
+}
+
+while IFS= read -r told; do
+    case "$told" in
+        *'"method":"initialize"'*) answer "$told" "$(result 2)" ;;
+        *'"method":"session/new"'*)
+            session=6b4c3a20-0000-4000-8000-00000000000c
+            if [ -n "$named" ]; then session=ses_named1; else "$here/../conversation" "$session" "$folder" Hello; fi
+            answer "$told" "$(result 4)"
+            ;;
+        *'"method":"session/resume"'* | *'"method":"session/load"'*)
+            session=$(field "$told" sessionId)
+            case "$told" in *session/load*)
+                if [ ! -s "$here/said-$session.jsonl" ]; then
+                    say '{"jsonrpc":"2.0","id":'"$(request "$told")"',"error":{"code":-32002,"message":"Session '"$session"' not found"}}'
+                    continue
+                fi
+                cat "$here/said-$session.jsonl"
+                ;;
+            esac
+            answer "$told" "$(result 4)"
+            ;;
+        *'"method":"session/prompt"'*)
+            # The kept turn starts after the prompt it answered.
+            exec 3<"$kept"
+            for _ in 1 2 3 4 5; do IFS= read -r _ <&3; done
+            play "$told"
+            exec 3<&-
+            ;;
+        *'"method":"session/cancel"'*) ;;
+        *'"method"'*'"id"'* | *'"id"'*'"method"'*) answer "$told" '{}' ;;
+    esac
+done

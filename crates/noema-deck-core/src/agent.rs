@@ -1,5 +1,6 @@
 //! The agents whose sessions Deck arranges, and how each one is run.
 
+pub mod acp;
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
@@ -27,11 +28,13 @@ pub enum Agent {
     Claude,
     Codex,
     Antigravity,
+    /// An agent named in Settings, speaking ACP, whose sessions Deck keeps itself.
+    Acp,
 }
 
 impl Agent {
-    /// Every agent, in the order Deck lists them.
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Antigravity];
+    /// Every agent whose own records Deck reads, in the order Deck lists them.
+    pub const READ: [Self; 3] = [Self::Claude, Self::Codex, Self::Antigravity];
 
     /// The name the store and the interface know the agent by.
     #[must_use]
@@ -40,6 +43,7 @@ impl Agent {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
+            Self::Acp => "acp",
         }
     }
 }
@@ -58,6 +62,7 @@ impl FromStr for Agent {
             "claude" => Ok(Self::Claude),
             "codex" => Ok(Self::Codex),
             "antigravity" => Ok(Self::Antigravity),
+            "acp" => Ok(Self::Acp),
             other => bail!("Unknown agent `{other}`"),
         }
     }
@@ -69,6 +74,8 @@ pub struct Launch {
     pub folder: PathBuf,
     pub program: String,
     pub args: Vec<String>,
+    /// What the program's environment holds besides the person's own.
+    pub env: Vec<(String, String)>,
 }
 
 /// Where each agent keeps its sessions.
@@ -98,7 +105,7 @@ impl Homes {
 pub struct Listing {
     claude: claude::Listing,
     codex: codex::Listing,
-    /// Each agent's sessions as last read in full, in the order of `Agent::ALL`.
+    /// Each agent's sessions as last read in full, in the order of `Agent::READ`.
     kept: [Vec<Session>; 3],
 }
 
@@ -112,7 +119,7 @@ impl Listing {
             self.codex.sessions(&homes.codex),
             antigravity::sessions(&homes.antigravity),
         ];
-        for ((agent, kept), listed) in Agent::ALL.iter().zip(&mut self.kept).zip(read) {
+        for ((agent, kept), listed) in Agent::READ.iter().zip(&mut self.kept).zip(read) {
             match listed {
                 Ok(listed) => *kept = listed,
                 Err(error) => eprintln!("Read {}'s sessions: {error:#}", agent.name()),
@@ -140,6 +147,7 @@ impl Listing {
             Agent::Antigravity => {
                 antigravity::transcript(&homes.antigravity, id).into_iter().collect()
             }
+            Agent::Acp => Vec::new(),
         })
     }
 
@@ -154,6 +162,7 @@ impl Listing {
             }
             Agent::Codex => codex::rename(&homes.codex, &key.id, title),
             Agent::Antigravity => antigravity::rename(&homes.antigravity, &key.id, title),
+            Agent::Acp => bail!("Deck keeps the names of these sessions itself"),
         }
     }
 }
@@ -164,6 +173,7 @@ pub fn open(session: &Session) -> Result<Launch> {
         Agent::Claude => claude::open(session),
         Agent::Codex => codex::open(session),
         Agent::Antigravity => antigravity::open(session),
+        Agent::Acp => bail!("The agent named in Settings runs this session, as a chat"),
     }
 }
 
@@ -175,6 +185,18 @@ pub fn start(agent: Agent, folder: &Path) -> Result<Launch> {
         Agent::Claude => bail!("Claude Code takes the ID Deck chooses"),
         Agent::Codex => codex::start(folder),
         Agent::Antigravity => antigravity::start(folder),
+        Agent::Acp => bail!("The agent named in Settings starts this session"),
+    }
+}
+
+/// `launch`, which opens or starts a session of `agent`, as a chat: with no
+/// terminal, speaking lines of JSON.
+pub fn as_chat(agent: Agent, launch: Launch) -> Result<Launch> {
+    match agent {
+        Agent::Claude => Ok(claude::as_chat(launch)),
+        Agent::Codex => Ok(codex::as_chat(launch)),
+        Agent::Antigravity => Ok(antigravity::as_chat(launch)),
+        Agent::Acp => Ok(launch),
     }
 }
 
@@ -184,7 +206,7 @@ pub fn start(agent: Agent, folder: &Path) -> Result<Launch> {
 pub fn for_pane(agent: Agent, launch: Launch, light: bool) -> Launch {
     match agent {
         Agent::Claude => claude::for_pane(launch, light),
-        Agent::Codex => launch,
+        Agent::Codex | Agent::Acp => launch,
         Agent::Antigravity => antigravity::for_pane(launch, light),
     }
 }

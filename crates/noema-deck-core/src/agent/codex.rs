@@ -82,23 +82,37 @@ impl Listing {
             let since_epoch = stamp.0.duration_since(UNIX_EPOCH).ok();
             let updated = since_epoch.and_then(|age| i64::try_from(age.as_secs()).ok());
             let key = SessionKey { agent: Agent::Codex, id };
-            Some(Session { key, title, folder, updated: updated.unwrap_or(0), host: None })
+            Some(Session {
+                key,
+                title,
+                folder,
+                updated: updated.unwrap_or(0),
+                host: None,
+                acp: None,
+            })
         });
         // A rollout being compressed is briefly there twice.
         Ok(latest(sessions))
     }
 
     /// The rollouts of the session `id`: those listed last, and any Codex
-    /// archived, whose names hold the ID.
+    /// archived, whose names hold the ID. One begun since the sessions were
+    /// last read, such as a new thread's or a fork's, is found by its name.
     pub(crate) fn rollouts_of(&self, home: &Path, id: &str) -> Result<Vec<PathBuf>> {
+        let named = |path: &PathBuf| {
+            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.contains(id))
+        };
         let listed = self
             .read
             .iter()
             .filter(|(_, (_, rollout))| rollout.as_ref().is_some_and(|rollout| rollout.id == id));
-        let archived = archived(home)?.into_iter().filter(|path| {
-            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.contains(id))
-        });
-        Ok(listed.map(|(path, _)| path.clone()).chain(archived).collect())
+        let listed: Vec<PathBuf> = listed.map(|(path, _)| path.clone()).collect();
+        let found = if listed.is_empty() {
+            rollouts(&home.join("sessions"))?.into_iter().filter(named).collect()
+        } else {
+            listed
+        };
+        Ok(found.into_iter().chain(archived(home)?.into_iter().filter(named)).collect())
     }
 }
 
@@ -117,14 +131,26 @@ pub fn open(session: &Session) -> Result<Launch> {
     let id = &session.key.id;
     let folder = session.folder.clone().with_context(|| format!("Session {id} has no folder"))?;
     ensure!(folder.is_dir(), "Folder {} of session {id} no longer exists", folder.display());
-    Ok(Launch { folder, program: program(), args: vec!["resume".into(), id.clone()] })
+    Ok(Launch {
+        folder,
+        program: program(),
+        args: vec!["resume".into(), id.clone()],
+        env: Vec::new(),
+    })
 }
 
 /// The command that starts a new session in `folder`. Codex chooses the
 /// session's ID itself and stores it once it has begun.
 pub fn start(folder: &Path) -> Result<Launch> {
     ensure!(folder.is_dir(), "{} is not a folder", folder.display());
-    Ok(Launch { folder: folder.into(), program: program(), args: Vec::new() })
+    Ok(Launch { folder: folder.into(), program: program(), args: Vec::new(), env: Vec::new() })
+}
+
+/// `launch`, which opens or starts a session, as a chat: Codex's app server,
+/// which is told which session to resume or start once it runs.
+#[must_use]
+pub fn as_chat(launch: Launch) -> Launch {
+    Launch { args: vec!["app-server".into()], ..launch }
 }
 
 /// The Codex executable: `$NOEMA_DECK_CODEX` when set, else `codex` wherever
@@ -422,6 +448,7 @@ mod tests {
             folder: Some(folder.path().into()),
             updated: 0,
             host: None,
+            acp: None,
         };
 
         let launch = open(&session)?;

@@ -24,9 +24,9 @@ use crate::{
 };
 
 /// The tools that write a file, by name, and the keys their input names it by.
-const CLAUDE_TOOLS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
-const CLAUDE_KEYS: [&str; 2] = ["file_path", "notebook_path"];
-const ANTIGRAVITY_TOOLS: [&str; 6] = [
+pub(crate) const CLAUDE_TOOLS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
+pub(crate) const CLAUDE_KEYS: [&str; 2] = ["file_path", "notebook_path"];
+pub(crate) const ANTIGRAVITY_TOOLS: [&str; 6] = [
     "write_file",
     "edit_file",
     "write_to_file",
@@ -34,7 +34,8 @@ const ANTIGRAVITY_TOOLS: [&str; 6] = [
     "multi_replace_file_content",
     "create_file",
 ];
-const ANTIGRAVITY_KEYS: [&str; 5] = ["Path", "TargetFile", "AbsolutePath", "FilePath", "path"];
+pub(crate) const ANTIGRAVITY_KEYS: [&str; 5] =
+    ["Path", "TargetFile", "AbsolutePath", "FilePath", "path"];
 /// The headers of a patch that name a file it writes.
 const PATCH_HEADERS: [&str; 4] =
     ["*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "];
@@ -85,6 +86,7 @@ fn read(agent: Agent, path: &Path) -> Vec<PathBuf> {
             Agent::Antigravity => {
                 calls(&record, &ANTIGRAVITY_TOOLS, "args", &ANTIGRAVITY_KEYS, &mut found);
             }
+            Agent::Acp => {}
         }
     };
     // Only lines naming a tool that writes are parsed: a session's record
@@ -97,6 +99,8 @@ fn read(agent: Agent, path: &Path) -> Vec<PathBuf> {
             (codex::open_rollout(path), vec!["FileChange".into(), "apply_patch".into()])
         }
         Agent::Antigravity => (open(path), quoted(&ANTIGRAVITY_TOOLS)),
+        // An agent named in Settings keeps no record Deck reads.
+        Agent::Acp => (None, Vec::new()),
     };
     if let Some(source) = source {
         lines(source, usize::MAX, &marks.iter().map(String::as_str).collect::<Vec<_>>(), &mut take);

@@ -5,20 +5,26 @@
 //! program never waits, and keeps the end of it for Deck to draw again. It
 //! stops the program once that is done: an agent when it reports being done
 //! or falls quiet, a shell when it is back at its prompt.
+//!
+//! An agent in its structured mode speaks lines of JSON and wants no
+//! terminal, so the keeper runs it on pipes, and passes on whole lines.
 
 use std::{
     collections::VecDeque,
     env,
     ffi::OsString,
     fs,
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::Shutdown,
-    os::unix::net::{UnixListener, UnixStream},
+    os::unix::{
+        net::{UnixListener, UnixStream},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
-    process,
+    process::{self, Command, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Sender},
     },
     thread,
@@ -28,6 +34,8 @@ use std::{
 use anyhow::{Context, Result, anyhow};
 use parking_lot::Mutex;
 use portable_pty::{CommandBuilder, MasterPty, native_pty_system};
+use serde::Deserialize;
+use serde_json::value::RawValue;
 
 use super::{size, wire};
 
@@ -58,6 +66,9 @@ pub enum Kind {
     Agent,
     /// Done when it has the terminal back, at its prompt.
     Shell,
+    /// An agent in its structured mode, on pipes. Done once a turn has ended
+    /// and nothing more was said to it. One that asks the person waits on.
+    Chat,
 }
 
 impl Kind {
@@ -66,11 +77,12 @@ impl Kind {
         match self {
             Self::Agent => "agent",
             Self::Shell => "shell",
+            Self::Chat => "chat",
         }
     }
 
     fn named(name: &str) -> Option<Self> {
-        [Self::Agent, Self::Shell].into_iter().find(|kind| kind.name() == name)
+        [Self::Agent, Self::Shell, Self::Chat].into_iter().find(|kind| kind.name() == name)
     }
 }
 
@@ -105,8 +117,8 @@ fn keep_from(mut args: impl Iterator<Item = OsString>) -> Result<()> {
     keep(&socket, kind, rows, cols, command)
 }
 
-/// Runs `command` on a new pseudoterminal of `rows` and `cols`, and serves it
-/// on `socket` until it ends.
+/// Runs `command` and serves it on `socket` until it ends: on a new
+/// pseudoterminal of `rows` and `cols`, or a chat on pipes.
 pub fn keep(
     socket: &Path,
     kind: Kind,
@@ -116,51 +128,44 @@ pub fn keep(
 ) -> Result<()> {
     let folder = command.get_cwd().map(PathBuf::from).unwrap_or_default();
     let program = command.get_argv().first().map(|program| program.to_string_lossy().into_owned());
-    let pair = native_pty_system().openpty(size(rows, cols)).map_err(|error| anyhow!(error))?;
-    let mut child =
-        pair.slave.spawn_command(command).map_err(|error| anyhow!(error)).with_context(|| {
+    let running =
+        if kind == Kind::Chat { on_pipes(&command) } else { on_terminal(command, rows, cols) };
+    let Running { pid, readers, mut writer, master, wait, mut stop } =
+        running.with_context(|| {
             format!("Run `{}` in {}", program.unwrap_or_default(), folder.display())
         })?;
-    drop(pair.slave);
     let listener =
         UnixListener::bind(socket).with_context(|| format!("Listen on {}", socket.display()))?;
     listener.set_nonblocking(true)?;
 
-    let pid = child.process_id();
     let mut hello = pid.unwrap_or(0).to_le_bytes().to_vec();
     hello.extend_from_slice(folder.as_os_str().as_encoded_bytes());
-    let kept = Arc::new(Kept::new(hello));
-    let mut reader = pair.master.try_clone_reader().map_err(|error| anyhow!(error))?;
-    let mut writer = pair.master.take_writer().map_err(|error| anyhow!(error))?;
+    let kept = Arc::new(Kept::new(hello, kind));
     // What is typed waits its turn here, so a program that stops reading
     // holds up neither a new size nor the word to stop.
     let (input, typed) = mpsc::channel::<Vec<u8>>();
     thread::spawn(move || {
         for data in typed {
-            if writer.write_all(&data).is_err() {
+            if writer.write_all(&data).and_then(|()| writer.flush()).is_err() {
                 break;
             }
         }
     });
     let terminal =
-        Arc::new(Terminal { input, master: Mutex::new(pair.master), stop: AtomicBool::new(false) });
-    let drained = Arc::new(AtomicBool::new(false));
-    thread::spawn({
-        let (kept, drained) = (Arc::clone(&kept), Arc::clone(&drained));
-        move || {
-            let mut chunk = [0; 8192];
-            while let Ok(count @ 1..) = reader.read(&mut chunk) {
-                kept.printed(&chunk[..count]);
-            }
-            drained.store(true, Ordering::Relaxed);
-        }
-    });
+        Arc::new(Terminal { input, master: master.map(Mutex::new), stop: AtomicBool::new(false) });
+    let reading = Arc::new(AtomicUsize::new(readers.len()));
+    for reader in readers {
+        let (kept, reading) = (Arc::clone(&kept), Arc::clone(&reading));
+        thread::spawn(move || {
+            copy(reader, kind == Kind::Chat, &kept);
+            reading.fetch_sub(1, Ordering::Relaxed);
+        });
+    }
     let ended = Arc::new(AtomicBool::new(false));
-    let mut killer = child.clone_killer();
     thread::spawn({
         let ended = Arc::clone(&ended);
         move || {
-            let _ = child.wait();
+            wait();
             ended.store(true, Ordering::Relaxed);
         }
     });
@@ -177,17 +182,17 @@ pub fn keep(
         if ended.load(Ordering::Relaxed) {
             let at = *ended_at.get_or_insert_with(Instant::now);
             // Something it started can hold the terminal open after it has gone.
-            if drained.load(Ordering::Relaxed) || at.elapsed() > GRACE {
+            if reading.load(Ordering::Relaxed) == 0 || at.elapsed() > GRACE {
                 break;
             }
         } else if let Some(at) = stopped_at {
-            // A program deaf to the hangup hears it again as the terminal closes.
+            // A program deaf to the hangup, or a chat's to its stop, hears it again as its terminal or input closes.
             if Instant::now().duration_since(at) > STOPPING {
                 break;
             }
-        } else if terminal.stop.load(Ordering::Relaxed) || kept.done(kind, pid, &terminal) {
+        } else if terminal.stop.load(Ordering::Relaxed) || kept.done(pid, &terminal) {
             stopped_at = Some(Instant::now());
-            let _ = killer.kill();
+            stop();
         }
         thread::sleep(TICK);
     }
@@ -196,9 +201,83 @@ pub fn keep(
     Ok(())
 }
 
-/// The keeper's end of the pseudoterminal.
+/// A running program's ends: what it prints, what it reads, its terminal if
+/// it has one, and how it is waited for and told to stop.
+struct Running {
+    pid: Option<u32>,
+    readers: Vec<Box<dyn Read + Send>>,
+    writer: Box<dyn Write + Send>,
+    master: Option<Box<dyn MasterPty + Send>>,
+    wait: Box<dyn FnOnce() + Send>,
+    stop: Box<dyn FnMut() + Send>,
+}
+
+fn on_terminal(command: CommandBuilder, rows: u16, cols: u16) -> Result<Running> {
+    let pair = native_pty_system().openpty(size(rows, cols)).map_err(|error| anyhow!(error))?;
+    let mut child = pair.slave.spawn_command(command).map_err(|error| anyhow!(error))?;
+    drop(pair.slave);
+    let mut killer = child.clone_killer();
+    Ok(Running {
+        pid: child.process_id(),
+        readers: vec![pair.master.try_clone_reader().map_err(|error| anyhow!(error))?],
+        writer: pair.master.take_writer().map_err(|error| anyhow!(error))?,
+        master: Some(pair.master),
+        wait: Box::new(move || drop(child.wait())),
+        stop: Box::new(move || drop(killer.kill())),
+    })
+}
+
+/// Runs `command` on pipes, in a process group of its own, which what it
+/// starts shares. What it says of trouble, on its other output, comes
+/// through with the rest, a line at a time.
+fn on_pipes(command: &CommandBuilder) -> Result<Running> {
+    let argv = command.get_argv();
+    let mut program = Command::new(argv.first().context("No program to run")?);
+    program.args(&argv[1..]).env_clear().envs(command.iter_full_env_as_str());
+    program.current_dir(command.get_cwd().context("No folder to run in")?);
+    program.process_group(0);
+    program.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = program.spawn()?;
+    let pid = child.id();
+    let (input, output, trouble) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    Ok(Running {
+        pid: Some(pid),
+        readers: vec![
+            Box::new(output.context("The program has no output")?),
+            Box::new(trouble.context("The program has no output")?),
+        ],
+        writer: Box::new(input.context("The program takes no input")?),
+        master: None,
+        wait: Box::new(move || drop(child.wait())),
+        // Asked to end, as a terminal that closes asks, so it can finish what it writes,
+        // with what it started in the background.
+        stop: Box::new(move || {
+            drop(Command::new("/bin/kill").args(["-TERM", "--", &format!("-{pid}")]).status());
+        }),
+    })
+}
+
+/// Passes on what a program prints until it prints no more: as it comes, or
+/// for a chat a whole line at a time, so two outputs never mix inside a line.
+fn copy(mut reader: Box<dyn Read + Send>, lines: bool, kept: &Kept) {
+    if lines {
+        let (mut reader, mut line) = (BufReader::new(reader), Vec::new());
+        while let Ok(1..) = reader.read_until(b'\n', &mut line) {
+            kept.printed(&line);
+            line.clear();
+        }
+    } else {
+        let mut chunk = [0; 8192];
+        while let Ok(count @ 1..) = reader.read(&mut chunk) {
+            kept.printed(&chunk[..count]);
+        }
+    }
+}
+
+/// The keeper's end of the program: its pseudoterminal, when it has one, and
+/// what waits to be typed into it.
 struct Terminal {
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    master: Option<Mutex<Box<dyn MasterPty + Send>>>,
     input: Sender<Vec<u8>>,
     /// Deck asked for the program to stop.
     stop: AtomicBool,
@@ -216,7 +295,9 @@ impl Terminal {
                     u16::from_le_bytes([rows_low, rows_high]),
                     u16::from_le_bytes([cols_low, cols_high]),
                 );
-                let _ = self.master.lock().resize(size(rows, cols));
+                if let Some(master) = &self.master {
+                    let _ = master.lock().resize(size(rows, cols));
+                }
             }
             (wire::STOP, _) => self.stop.store(true, Ordering::Relaxed),
             _ => {}
@@ -228,12 +309,15 @@ impl Terminal {
 struct Kept {
     /// The first frame each connection gets.
     hello: Vec<u8>,
+    kind: Kind,
     state: Mutex<State>,
 }
 
 struct State {
     log: Log,
     reports: Reports,
+    /// What a chat is doing, by what was last said to it and by it.
+    chat: Doing,
     /// When the program last printed.
     heard: Instant,
     /// Deck's connection, numbered so that one replaced by a newer one leaves
@@ -244,22 +328,29 @@ struct State {
 }
 
 impl Kept {
-    fn new(hello: Vec<u8>) -> Self {
+    fn new(hello: Vec<u8>, kind: Kind) -> Self {
         let state = State {
-            log: Log::default(),
+            log: Log::new(kind == Kind::Chat),
             reports: Reports::default(),
+            chat: Doing::Resting,
             heard: Instant::now(),
             client: None,
             connections: 0,
             started: Instant::now(),
         };
-        Self { hello, state: Mutex::new(state) }
+        Self { hello, kind, state: Mutex::new(state) }
     }
 
     fn printed(&self, bytes: &[u8]) {
         let mut state = self.state.lock();
         state.log.push(bytes);
-        state.reports.feed(bytes);
+        if self.kind == Kind::Chat {
+            if let Some(doing) = Said::of(bytes).and_then(|said| said.doing()) {
+                state.chat = doing;
+            }
+        } else {
+            state.reports.feed(bytes);
+        }
         state.heard = Instant::now();
         if let Some((_, client)) = &mut state.client
             && wire::write(client, wire::OUTPUT, bytes).is_err()
@@ -290,7 +381,20 @@ impl Kept {
         drop(state);
         let (kept, terminal) = (Arc::clone(self), Arc::clone(terminal));
         thread::spawn(move || {
+            // A chat's lines, which may come several to a frame or one over several.
+            let mut partial = Vec::new();
             while let Ok((kind, body)) = wire::read(&mut listening) {
+                // A chat told something, or answered, is at work until its turn ends.
+                if kind == wire::INPUT && kept.kind == Kind::Chat {
+                    partial.extend_from_slice(&body);
+                    if let Some(end) = partial.iter().rposition(|&byte| byte == b'\n') {
+                        let lines = partial[..end].split(|&byte| byte == b'\n');
+                        if lines.filter_map(Said::of).any(|said| said.sets_to_work()) {
+                            kept.state.lock().chat = Doing::Working;
+                        }
+                        partial.drain(..=end);
+                    }
+                }
                 terminal.take(kind, &body);
             }
             let mut state = kept.state.lock();
@@ -308,7 +412,7 @@ impl Kept {
     }
 
     /// Whether the program is done while Deck is away, so it can stop.
-    fn done(&self, kind: Kind, pid: Option<u32>, terminal: &Terminal) -> bool {
+    fn done(&self, pid: Option<u32>, terminal: &Terminal) -> bool {
         let state = self.state.lock();
         // Deck connects a moment after the program starts.
         let waited = state.connections > 0 || state.started.elapsed() > FIRST;
@@ -316,34 +420,120 @@ impl Kept {
             return false;
         }
         let quiet = state.heard.elapsed();
-        match kind {
+        let doing = match self.kind {
             Kind::Shell => {
-                let leader = terminal.master.lock().process_group_leader();
-                leader.is_none_or(|leader| u32::try_from(leader).ok() == pid)
+                let leader = terminal
+                    .master
+                    .as_ref()
+                    .and_then(|master| master.lock().process_group_leader());
+                return leader.is_none_or(|leader| u32::try_from(leader).ok() == pid);
             }
-            Kind::Agent => match state.reports.now() {
-                Some(Doing::Blocked) => false,
-                Some(Doing::Working) => quiet > STUCK,
-                Some(Doing::Resting) => true,
-                None => quiet > QUIET,
-            },
+            Kind::Agent => state.reports.now(),
+            Kind::Chat => Some(state.chat),
+        };
+        match doing {
+            Some(Doing::Blocked) => false,
+            Some(Doing::Working) => quiet > STUCK,
+            Some(Doing::Resting) => true,
+            None => quiet > QUIET,
         }
     }
 }
 
+/// What kind of line of JSON an agent a chat runs prints or is given:
+/// Claude Code's frames, which name their type, or the requests, answers and
+/// notifications of Codex's app server or of an agent speaking ACP.
+#[derive(Deserialize)]
+struct Said<'a> {
+    #[serde(rename = "type")]
+    kind: Option<&'a str>,
+    method: Option<&'a str>,
+    #[serde(default)]
+    id: Option<serde::de::IgnoredAny>,
+    /// An answer's result, or the text of Claude Code's last line of a turn.
+    #[serde(default, borrow)]
+    result: Option<&'a RawValue>,
+}
+
+/// An answer's result, as far as it tells that a prompt over ACP has ended.
+#[derive(Deserialize)]
+struct Outcome {
+    #[serde(rename = "stopReason", default)]
+    stop: Option<serde::de::IgnoredAny>,
+}
+
+impl<'a> Said<'a> {
+    fn of(line: &'a [u8]) -> Option<Self> {
+        serde_json::from_slice(line).ok()
+    }
+
+    /// What an agent that prints this is doing: done with its turn, or
+    /// waiting for the person, who is asked something.
+    fn doing(&self) -> Option<Doing> {
+        match (self.kind, self.method, self.id.is_some()) {
+            (Some("result"), ..) | (_, Some("turn/completed"), _) => Some(Doing::Resting),
+            _ if self.result.is_some_and(|result| {
+                serde_json::from_str::<Outcome>(result.get())
+                    .is_ok_and(|outcome| outcome.stop.is_some())
+            }) =>
+            {
+                Some(Doing::Resting)
+            }
+            (Some("control_request"), ..) | (_, Some(_), true) => Some(Doing::Blocked),
+            _ => None,
+        }
+    }
+
+    /// Whether an agent given this goes to work: something typed, or an answer.
+    fn sets_to_work(&self) -> bool {
+        matches!(
+            (self.kind, self.method, self.id.is_some()),
+            (Some("user" | "control_response"), ..)
+                | (
+                    _,
+                    Some(
+                        "turn/start"
+                            | "turn/steer"
+                            | "thread/compact/start"
+                            | "review/start"
+                            | "session/prompt"
+                    ),
+                    _
+                )
+                | (None, None, true)
+        )
+    }
+}
+
 /// What the program printed, as much as Deck needs to draw its screen again.
-#[derive(Default)]
+/// A chat's is kept in whole lines, which is how its driver reads them.
 struct Log {
+    lines: bool,
     head: Vec<u8>,
     tail: VecDeque<u8>,
 }
 
 impl Log {
+    fn new(lines: bool) -> Self {
+        Self { lines, head: Vec::new(), tail: VecDeque::new() }
+    }
+
+    /// Keeps `bytes`, which for a chat are a whole line.
     fn push(&mut self, bytes: &[u8]) {
-        let whole = bytes.len().min(HEAD - self.head.len());
+        // A line goes to the head whole, if it fits and nothing went to the tail before it.
+        let whole = match self.lines {
+            false => bytes.len().min(HEAD - self.head.len()),
+            true if self.tail.is_empty() && self.head.len() + bytes.len() <= HEAD => bytes.len(),
+            true => 0,
+        };
         self.head.extend_from_slice(&bytes[..whole]);
         self.tail.extend(&bytes[whole..]);
-        let over = self.tail.len().saturating_sub(TAIL);
+        let mut over = self.tail.len().saturating_sub(TAIL);
+        // The tail starts with a line, never part of one.
+        if self.lines && over > 0 {
+            let end = self.tail.range(over - 1..).position(|&byte| byte == b'\n');
+            over = end.map_or(self.tail.len(), |end| over + end);
+        }
         self.tail.drain(..over);
     }
 
@@ -476,8 +666,30 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_rests_once_its_agent_ends_a_turn_and_works_when_told_something() {
+        let doing = |line: &str| Said::of(line.as_bytes()).and_then(|said| said.doing());
+        // Claude Code ends a turn with a line whose result is its last words.
+        let claude = r#"{"type":"result","subtype":"success","result":"I appended alpha.","is_error":false}"#;
+        assert!(matches!(doing(claude), Some(Doing::Resting)));
+        // Codex and ACP end one by a notification, or by the prompt's answer.
+        assert!(matches!(
+            doing(r#"{"method":"turn/completed","params":{}}"#),
+            Some(Doing::Resting)
+        ));
+        assert!(matches!(
+            doing(r#"{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}"#),
+            Some(Doing::Resting)
+        ));
+        assert!(doing(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}"#).is_none());
+        let told = |line: &str| Said::of(line.as_bytes()).is_some_and(|said| said.sets_to_work());
+        assert!(told(r#"{"type":"user","message":{"role":"user","content":"Hi"}}"#));
+        assert!(told(r#"{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{}}"#));
+        assert!(!told(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#));
+    }
+
+    #[test]
     fn the_log_keeps_its_start_and_its_end() {
-        let mut log = Log::default();
+        let mut log = Log::new(false);
         log.push(&vec![b'h'; HEAD - 1]);
         log.push(b"ab");
         log.push(&vec![b'm'; TAIL]);
@@ -486,5 +698,30 @@ mod tests {
         assert_eq!(replay.len(), HEAD + TAIL);
         assert!(replay[..HEAD - 1].iter().all(|&byte| byte == b'h') && replay[HEAD - 1] == b'a');
         assert!(replay.ends_with(b"mmend"));
+    }
+
+    #[test]
+    fn a_chats_log_keeps_whole_lines_in_order() {
+        let mut log = Log::new(true);
+        let line =
+            |n: usize, size: usize| format!("{{\"n\":{n},\"pad\":\"{}\"}}\n", "x".repeat(size));
+        // A line too long for what is left of the head goes to the tail, and so does all after it.
+        let mut sizes = vec![HEAD / 2, HEAD / 2, 100];
+        sizes.extend(std::iter::repeat_n(9000, (TAIL / 9000) + 50));
+        for (n, size) in sizes.iter().enumerate() {
+            log.push(line(n, *size).as_bytes());
+        }
+        let replay = log.replay();
+        assert!(replay.len() <= HEAD + TAIL && replay.ends_with(b"}\n"));
+        let told: Vec<u64> = (replay.split(|&byte| byte == b'\n').filter(|line| !line.is_empty()))
+            .map(|line| {
+                serde_json::from_slice::<serde_json::Value>(line).expect("a whole line")["n"]
+                    .as_u64()
+                    .expect("its number")
+            })
+            .collect();
+        assert_eq!(told[0], 0, "the head keeps the first line");
+        assert!(told.windows(2).all(|pair| pair[0] < pair[1]), "the lines kept their order");
+        assert_eq!(told.last().copied(), Some(sizes.len() as u64 - 1));
     }
 }

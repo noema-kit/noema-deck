@@ -9,7 +9,7 @@
 
 mod git;
 mod target;
-mod written;
+pub(crate) mod written;
 
 use std::{
     fs,
@@ -354,7 +354,7 @@ fn diff(path: &Path, from: Option<&str>, base: Base) -> Result<Diff> {
 }
 
 /// The media type a picture of this kind is shown as, if it is one.
-fn picture_kind(path: &Path) -> Option<&'static str> {
+pub(crate) fn picture_kind(path: &Path) -> Option<&'static str> {
     let kind = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match kind.as_str() {
         "png" => "image/png",
@@ -370,7 +370,7 @@ fn picture_kind(path: &Path) -> Option<&'static str> {
 }
 
 /// `bytes` in standard Base64, for a `data:` address.
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

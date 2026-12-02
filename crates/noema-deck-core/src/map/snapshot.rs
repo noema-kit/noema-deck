@@ -6,7 +6,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::{
-    agent::Agent,
+    agent::{Agent, acp::Named},
     domain::DomainId,
     folder,
     host::{self, Host},
@@ -45,6 +45,8 @@ pub struct Snapshot {
     /// The machines reached over SSH: those of the person's `ssh` config, and
     /// those added in Deck.
     pub hosts: Vec<Host>,
+    /// The agents named in Settings, each run by a command that speaks ACP.
+    pub agents: Vec<Named>,
 }
 
 #[derive(Debug, Serialize)]
@@ -69,6 +71,9 @@ pub struct SessionView {
     /// The host it runs on, over SSH. Left out for a session on this machine.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// The agent named in Settings that runs it, for one that speaks ACP.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acp: Option<String>,
     /// The domains this session belongs to directly.
     pub domains: Vec<DomainId>,
 }
@@ -113,6 +118,7 @@ impl Snapshot {
                 folder: session.folder.as_deref().map(folder::label),
                 updated: session.updated,
                 host: session.host.clone(),
+                acp: session.acp.clone(),
                 domains: domains_of.remove(&session.key).unwrap_or_default(),
             })
             .collect();
@@ -135,6 +141,7 @@ impl Snapshot {
             shortcuts: store.shortcuts()?,
             profile: store.profile()?,
             hosts: host::all(&store.hosts()?),
+            agents: store.named_agents()?,
         })
     }
 }

@@ -3,7 +3,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::PaneId;
-use crate::{agent::Agent, domain::DomainId, session::SessionKey};
+use crate::{
+    agent::Agent,
+    chat::{Answer, Event, Picture},
+    domain::DomainId,
+    session::SessionKey,
+};
 
 /// A request about a pane.
 #[derive(Debug, Deserialize)]
@@ -22,25 +27,14 @@ pub enum Request {
         /// still runs the session. Answered then with what it kept as `data`.
         #[serde(default)]
         keeper: Option<String>,
+        /// Whether to run the agent as a chat, without a terminal. What it
+        /// tells then comes as `events`.
+        #[serde(default)]
+        chat: bool,
     },
     /// Start a new session on a domain, in a new pane. Answered with the pane's
     /// ID, its keeper's name and the session's key.
-    Start {
-        domain: DomainId,
-        /// The agent to run. Claude Code unless given.
-        #[serde(default)]
-        agent: Agent,
-        folder: String,
-        /// A name for the session. Optional.
-        name: Option<String>,
-        /// The host to start it on, over SSH, where `folder` then is.
-        #[serde(default)]
-        host: Option<String>,
-        rows: u16,
-        cols: u16,
-        #[serde(default)]
-        light: bool,
-    },
+    Start(Start),
     /// Run the user's own shell in a folder, in a new pane, or where the pane
     /// `beside` works now, as a terminal's new tab starts where the last one
     /// is. Answered with the pane's ID, its keeper's name and the folder.
@@ -63,6 +57,43 @@ pub enum Request {
     Read {
         pane: PaneId,
     },
+    /// Tell the agent a chat pane runs what the person typed, with the
+    /// pictures that go with it.
+    Send {
+        pane: PaneId,
+        text: String,
+        #[serde(default)]
+        pictures: Vec<Picture>,
+    },
+    /// Ask a chat pane's agent to change one of the settings it told of. It
+    /// tells the setting again once it has.
+    Set {
+        pane: PaneId,
+        setting: String,
+        value: String,
+    },
+    /// Answer what a chat pane's agent asked.
+    Answer {
+        pane: PaneId,
+        ask: String,
+        #[serde(flatten)]
+        answer: Answer,
+    },
+    /// Stop the turn a chat pane's agent is taking. The agent stays.
+    Interrupt {
+        pane: PaneId,
+    },
+    /// Stop the work `job` a chat pane's agent runs in the background.
+    Halt {
+        pane: PaneId,
+        job: String,
+    },
+    /// Put the files a chat pane's agent changed back as they were before the
+    /// row `row` the person said. How that went comes as a note.
+    Restore {
+        pane: PaneId,
+        row: String,
+    },
     Write {
         pane: PaneId,
         data: String,
@@ -83,6 +114,10 @@ pub enum Request {
         pane: PaneId,
         paths: Vec<String>,
     },
+    /// The ports that the pane's process, and what it started, listen on.
+    Served {
+        pane: PaneId,
+    },
     /// Open a link from the pane's text with the system's own handler: a web
     /// address, or a file or folder as `locate` finds it.
     Follow {
@@ -93,11 +128,56 @@ pub enum Request {
     Folder {
         pane: PaneId,
     },
+    /// Whether the pane's shell waits at its prompt in `folder`, with nothing
+    /// it started in front of it. Answered as `prompt`.
+    Waits {
+        pane: PaneId,
+        folder: String,
+    },
+}
+
+/// What [`Request::Start`] starts.
+#[derive(Debug, Deserialize)]
+pub struct Start {
+    pub domain: DomainId,
+    /// The agent to run. Claude Code unless given.
+    #[serde(default)]
+    pub agent: Agent,
+    pub folder: String,
+    /// A name for the session. Optional.
+    pub name: Option<String>,
+    /// The host to start it on, over SSH, where `folder` then is.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// For an agent named in Settings, its name. Such a session runs as a chat.
+    #[serde(default)]
+    pub acp: Option<String>,
+    pub rows: u16,
+    pub cols: u16,
+    #[serde(default)]
+    pub light: bool,
+    /// As for [`Request::Open`].
+    #[serde(default)]
+    pub chat: bool,
+    /// The session the new one forks, as a chat: it holds what came
+    /// before the row the person said there.
+    #[serde(default)]
+    pub fork: Option<Fork>,
+}
+
+/// Where a new session forks another: from the row the person said there.
+#[derive(Debug, Deserialize)]
+pub struct Fork {
+    pub session: SessionKey,
+    pub row: String,
 }
 
 /// The answer to a [`Request`], holding only what that request asks for.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Reply {
+    /// What a chat pane's agent told, where a terminal's gives `data`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub events: Option<Vec<Event>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane: Option<PaneId>,
     /// The name of a new or found pane's keeper.
@@ -111,8 +191,14 @@ pub struct Reply {
     pub exited: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paths: Option<Vec<Option<String>>>,
+    /// The ports a pane serves, lowest first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ports: Option<Vec<u16>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// Whether a shell waits at its prompt in the folder asked about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<bool>,
     /// Something to tell the person about the pane that opened.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,

@@ -3,6 +3,7 @@
 use serde::Deserialize;
 
 use crate::{
+    agent::acp::Named,
     domain::DomainId,
     host::{Host, Secret},
     session::SessionKey,
@@ -100,5 +101,9 @@ pub enum Request {
     /// and its password with it.
     RemoveHost {
         name: String,
+    },
+    /// Keep these as the agents named in Settings, in place of those before.
+    SetAgents {
+        agents: Vec<Named>,
     },
 }

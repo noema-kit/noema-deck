@@ -107,7 +107,7 @@ impl Server {
         match (request.method.as_str(), request.path.as_str()) {
             (
                 "POST",
-                route @ ("/map" | "/pane" | "/usage" | "/limits" | "/search" | "/monitor"
+                route @ ("/map" | "/pane" | "/chat" | "/usage" | "/limits" | "/search" | "/monitor"
                 | "/files" | "/fonts" | "/hosts"),
             ) if request.is_json => match self.call(route, &request.body) {
                 Ok(body) => Response { status: "200 OK", kind: "application/json", body },
@@ -141,6 +141,8 @@ impl Server {
             serde_json::to_vec(&self.deck.files(serde_json::from_slice(body).context(invalid)?)?)
         } else if route == "/pane" {
             serde_json::to_vec(&self.deck.pane(serde_json::from_slice(body).context(invalid)?)?)
+        } else if route == "/chat" {
+            serde_json::to_vec(&self.deck.chat(serde_json::from_slice(body).context(invalid)?)?)
         } else {
             serde_json::to_vec(&self.deck.map(serde_json::from_slice(body).context(invalid)?)?)
         };
