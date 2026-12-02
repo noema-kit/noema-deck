@@ -1223,6 +1223,11 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one('#chat-size-choice [data-value="15"]').click();
     expect(size() === "15px" && chosen("chat-size-choice") === "15", `chat text was ${size()}`);
     one('#chat-size-choice [data-value="14"]').click();
+    // So does its width.
+    const width = () => getComputedStyle(root).getPropertyValue("--chat-width");
+    one('#chat-width-choice [data-value="1160"]').click();
+    expect(width() === "1160px" && chosen("chat-width-choice") === "1160", `chat width was ${width()}`);
+    one('#chat-width-choice [data-value="880"]').click();
     const card = (theme: string) => one(`[data-theme="${theme}"]`, $("theme-choice"));
     card("galaxy").click();
     await until("the Galaxy theme", () => root.dataset.theme === "galaxy" && kept().theme === "galaxy");

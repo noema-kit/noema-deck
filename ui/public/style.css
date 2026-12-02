@@ -853,7 +853,7 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
    quiet line; and the composer, the one raised thing, at the foot. A row out
    of sight is not laid out, so a long transcript costs what shows of it. */
 .pane .chat {
-  --measure: 880px;
+  --measure: var(--chat-width, 880px);
   --gutter: 40px;
   /* Plates for what you said, wells for code, and the composer's lift, with hairline edges: in light the theme's own, the lift lighter than the page; in the dark mixed from its ink and ground. */
   --plate: var(--raised);

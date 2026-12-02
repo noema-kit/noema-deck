@@ -2029,6 +2029,8 @@ let wakesOn = kept("wake") ?? "open"; // Whether a chat starts its agent as it o
 let firstAgent = kept("first-agent") ?? "last"; // The agent New session offers first, or the one last used.
 let chatSize = kept("chat-size") ?? "14"; // The size of a chat's text, in pixels.
 document.documentElement.style.setProperty("--chat-size", `${chatSize}px`);
+let chatWidth = kept("chat-width") ?? "880"; // How wide a chat's transcript runs, in pixels.
+document.documentElement.style.setProperty("--chat-width", `${chatWidth}px`);
 
 /**
  * Shows a session's tab as a chat, read from the agent's own record, or as
@@ -3416,6 +3418,11 @@ setupSettings({
       if (chosen) keep("chat-size", (chatSize = chosen));
       document.documentElement.style.setProperty("--chat-size", `${chatSize}px`);
       return chatSize;
+    },
+    "chat-width-choice": (chosen) => {
+      if (chosen) keep("chat-width", (chatWidth = chosen));
+      document.documentElement.style.setProperty("--chat-width", `${chatWidth}px`);
+      return chatWidth;
     },
   },
 });
