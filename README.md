@@ -120,7 +120,7 @@ cargo run -- --help         # the command-line tool
 ## How it works
 
 - **Agents own the sessions.** Terminals run `claude --resume`, `codex resume` or `agy --conversation`; chats drive Claude Code's stream-json, `codex app-server` or ACP. Deck stores only domains, links and assignments.
-- **The core owns the rules.** A Rust core answers every request with a snapshot. The window and a local web server pass requests through; the interface only draws.
+- **The core owns the rules.** A Rust core answers every request with a snapshot. The window and a local web server pass requests through; the interface only draws. [Architecture](docs/architecture/README.md) maps the crates, the core's modules and the page's folders.
 - **Nothing extra.** HTML and TypeScript without a framework, your login shell, your installed fonts.
 
 ## Documentation

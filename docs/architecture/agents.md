@@ -73,7 +73,7 @@ Read from the Antigravity CLI, `agy` 1.5.18, on macOS. `agy` always uses that fo
 
 ## Agents named in Settings
 
-An agent of kind `acp` is run as a shell runs its command, `/bin/sh -c '<command>'`, in the session's folder, and only as a chat. Deck speaks to it [over ACP](chat.md#over-acp).
+An agent of kind `acp` is run as a shell runs its command, `/bin/sh -c '<command>'`, in the session's folder, and only as a chat. Deck speaks to it [over ACP](driving.md#over-acp).
 
 Its record is the agent's own and unread, so Deck keeps its sessions as it keeps [those on hosts](hosts.md#sessions): once the agent answers `session/new`, the session is kept with the agent's name, its folder and a title, the one `session_info_update` gives, else the first words sent, until the person names it.
 

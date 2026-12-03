@@ -15,7 +15,8 @@
   - [Interface](architecture/interface.md): the page and the map's canvas
   - [Panes](architecture/panes.md): tabs, keepers and environment
   - [Terminal](architecture/terminal.md): xterm.js and what the page adds
-  - [Chat](architecture/chat.md): reading records, the page and driving agents
+  - [Chat](architecture/chat.md): reading records and the page
+  - [Driving](architecture/driving.md): speaking to the agents a chat runs
   - [Hosts](architecture/hosts.md): `ssh`, passwords, sessions and readings
   - [Files](architecture/files.md): the `files` route, Git, Web, the editor and Markdown
   - [Usage](architecture/usage.md): tokens and plan limits
