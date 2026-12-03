@@ -40,8 +40,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    About, Answer, Ask, By, Choice, Command, Does, Driver, Event, Facts, Fill, Hunk, Item, Noted,
-    Offer, Picture, Point, Question, Row, Setting, State, Step, Task, Turn, clipped, effort_label,
+    About, Answer, Ask, By, Command, Does, Driver, Event, Facts, Fill, Hunk, Item, Noted, Offer,
+    Picture, Point, Row, Said, Setting, State, Step, Task, Turn, clipped, compressed, effort_label,
+    line, question, request_id, word,
 };
 
 /// The modes Deck offers, each a policy for asking, a sandbox and who
@@ -148,14 +149,13 @@ impl Decoder {
 
     /// What an event of a rollout, written at `at`, tells.
     fn event(&mut self, event: &Value, at: &str) -> Vec<Event> {
-        let took = event["duration_ms"].as_u64().unwrap_or_default();
         match event["type"].as_str() {
             Some("item_completed") => {
                 let at = (event["started_at_ms"].as_u64(), event["completed_at_ms"].as_u64());
                 self.item(&event["item"], at, true)
             }
-            Some("task_complete") => vec![Event::Turn(Turn { failed: false, took })],
-            Some("turn_aborted") => stopped(&word(event, "turn_id"), took),
+            Some("task_complete") => vec![Event::Turn(Turn { failed: false })],
+            Some("turn_aborted") => stopped(&word(event, "turn_id")),
             Some("error") => failed(&format!("error:{at}"), &word(event, "message")),
             Some("function_call") if event["name"] == "update_plan" => {
                 let given = event["arguments"]
@@ -224,7 +224,6 @@ impl Decoder {
             }
             "turn/completed" => {
                 let turn = &params["turn"];
-                let took = turn["durationMs"].as_u64().unwrap_or_default();
                 // A step still running when its turn ends was cut short.
                 let mut events: Vec<Event> = (self.running.drain())
                     .map(|(_, mut cut)| {
@@ -235,8 +234,8 @@ impl Decoder {
                     })
                     .collect();
                 events.extend(match turn["status"].as_str() {
-                    Some("interrupted") => stopped(&word(turn, "id"), took),
-                    status => vec![Event::Turn(Turn { failed: status == Some("failed"), took })],
+                    Some("interrupted") => stopped(&word(turn, "id")),
+                    status => vec![Event::Turn(Turn { failed: status == Some("failed") })],
                 });
                 events
             }
@@ -325,19 +324,13 @@ impl Decoder {
                     .map(|(nth, (path, hunks))| {
                         let id = if nth == 0 { id.to_owned() } else { format!("{id}:{nth}") };
                         let step = Step {
-                            tool: "apply_patch".into(),
                             does: Does::Edit,
                             title: path.clone(),
                             state,
                             took,
-                            input: String::new(),
-                            output: String::new(),
-                            cut: false,
                             path: Some(path),
-                            line: None,
                             hunks,
-                            agent: None,
-                            pictures: 0,
+                            ..Step::running("apply_patch")
                         };
                         Event::Item(Item { id, within: None, at: at.0, row: Row::Step(step) })
                     })
@@ -371,18 +364,7 @@ impl Decoder {
             },
             "item/tool/requestUserInput" => {
                 let asked = params["questions"].as_array().into_iter().flatten();
-                let question = |question: &Value| Question {
-                    text: word(question, "question"),
-                    header: word(question, "header"),
-                    choices: (question["options"].as_array().into_iter().flatten())
-                        .map(|option| Choice {
-                            label: word(option, "label"),
-                            detail: word(option, "description"),
-                        })
-                        .collect(),
-                    many: false,
-                };
-                About::Question { questions: asked.map(question).collect() }
+                About::Question { questions: asked.map(|asked| question(asked, false)).collect() }
             }
             _ => return None,
         };
@@ -392,14 +374,14 @@ impl Decoder {
 }
 
 /// What a turn the person stopped leaves: a note, and its end.
-fn stopped(turn: &str, took: u64) -> Vec<Event> {
+fn stopped(turn: &str) -> Vec<Event> {
     let note = Item {
         id: format!("{turn}:stopped"),
         within: None,
         at: None,
         row: Row::note(Noted::Stopped),
     };
-    vec![Event::Item(note), Event::Turn(Turn { failed: false, took })]
+    vec![Event::Item(note), Event::Turn(Turn { failed: false })]
 }
 
 /// A note that Codex could not go on, in its own words.
@@ -447,10 +429,6 @@ fn field<'a>(item: &'a Value, camel: &str) -> &'a Value {
     &item[snake.as_str()]
 }
 
-fn word(value: &Value, key: &str) -> String {
-    value[key].as_str().unwrap_or_default().to_owned()
-}
-
 /// A path as a file's address, which the rollout writes as `file://`.
 fn path_of(value: &Value) -> Option<String> {
     let path = value.as_str()?;
@@ -479,21 +457,7 @@ fn state(ended: bool, failed: bool) -> State {
 fn step(kind: &str, item: &Value, ended: bool) -> Option<Step> {
     let status = word(item, "status");
     let mut failed = matches!(status.as_str(), "failed" | "declined");
-    let mut step = Step {
-        tool: kind.to_owned(),
-        does: Does::Other,
-        title: String::new(),
-        state: State::Running,
-        took: None,
-        input: String::new(),
-        output: String::new(),
-        cut: false,
-        path: None,
-        line: None,
-        hunks: Vec::new(),
-        agent: None,
-        pictures: 0,
-    };
+    let mut step = Step::running(kind);
     match kind {
         "commandExecution" => failed |= command(&mut step, item),
         "mcpToolCall" => {
@@ -675,16 +639,6 @@ fn always(params: &Value) -> Option<(String, Value)> {
     offers("acceptForSession").then(|| (label.to_owned(), json!("acceptForSession")))
 }
 
-/// `value` as a line to the server.
-fn line(value: &Value) -> String {
-    format!("{value}\n")
-}
-
-/// A request's ID as an ask names it: JSON-RPC allows a number or a string.
-fn request_id(id: &Value) -> String {
-    id.as_str().map_or_else(|| id.to_string(), str::to_owned)
-}
-
 /// The `nth` picture of what the person said in the row `row`, if `line` is
 /// that row's line: one written into the rollout, or a file it names.
 pub(super) fn picture(line: &str, row: &str, nth: usize) -> Option<Picture> {
@@ -706,8 +660,9 @@ pub(super) fn picture(line: &str, row: &str, nth: usize) -> Option<Picture> {
 /// The turn before the one in which the person said the row `row`, which a
 /// fork keeps up to, and none for the first, or with no row the last turn of
 /// all, for a fork of the whole thread; and the model and effort the
-/// thread last ran with, which a fork does not take by itself.
-pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) -> Result<Point> {
+/// thread last ran with, which a fork does not take by itself. Nothing where
+/// `lines` hold no such turn.
+pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) -> Option<Point> {
     #[derive(Deserialize)]
     struct Head<'a> {
         #[serde(rename = "type")]
@@ -743,31 +698,21 @@ pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) ->
             (_, Some("item_completed"))
                 if !row.is_empty() && event.item.and_then(|item| item.id) == Some(row) =>
             {
-                return Ok(Point { last: before.map(str::to_owned), ran });
+                return Some(Point { last: before.map(str::to_owned), ran });
             }
             _ => {}
         }
     }
     // No row is the whole thread, through its last turn.
-    if row.is_empty() && now.is_some() {
-        return Ok(Point { last: now.map(str::to_owned), ran });
-    }
-    bail!(if row.is_empty() {
-        "The session has nothing to fork yet"
-    } else {
-        "The record no longer holds that message"
-    })
+    (row.is_empty() && now.is_some()).then(|| Point { last: now.map(str::to_owned), ran })
 }
 
 /// The thread a rollout was forked from, and how far into that thread's
 /// rollout its history runs, in bytes, where the fork keeps it there.
 pub fn base(rollout: &Path) -> Result<Option<(String, u64)>> {
     let file = File::open(rollout).with_context(|| format!("Read {}", rollout.display()))?;
-    let reader: Box<dyn Read> = if rollout.extension().is_some_and(|extension| extension == "zst") {
-        Box::new(zstd::Decoder::new(file)?)
-    } else {
-        Box::new(file)
-    };
+    let reader: Box<dyn Read> =
+        if compressed(rollout) { Box::new(zstd::Decoder::new(file)?) } else { Box::new(file) };
     let mut first = String::new();
     BufReader::new(reader).read_line(&mut first)?;
     let meta: Value = serde_json::from_str(&first).unwrap_or_default();
@@ -810,8 +755,8 @@ pub struct Live {
     /// What it asked and nobody has answered, by the ask's ID: the request's
     /// own ID, its method and what it holds.
     asks: HashMap<String, (Value, String, Value)>,
-    /// What it said of trouble, the oldest first.
-    said: Vec<String>,
+    /// What it said of trouble.
+    said: Said,
     models: Vec<Model>,
     /// The skills it offers, each with where it is kept.
     skills: Vec<(String, String)>,
@@ -842,7 +787,7 @@ impl Live {
             fork: None,
             turn: None,
             asks: HashMap::new(),
-            said: Vec::new(),
+            said: Said::default(),
             models: Vec::new(),
             skills: Vec::new(),
             model: None,
@@ -910,7 +855,7 @@ impl Live {
                 self.asks.remove(&request_id(&frame["params"]["requestId"]));
             }
             Some("error") if frame["params"]["willRetry"] != true => {
-                self.complain(&word(&frame["params"]["error"], "message"));
+                self.said.keep(&word(&frame["params"]["error"], "message"));
             }
             Some(_) => {}
             None => return self.answered(frame, events),
@@ -923,7 +868,7 @@ impl Live {
         let name = frame["id"].as_str().and_then(|id| id.split(':').next()).unwrap_or_default();
         let result = &frame["result"];
         if let Some(error) = frame["error"]["message"].as_str() {
-            self.complain(error);
+            self.said.keep(error);
             // A thread that could not be opened takes no turn: what waits for it is dropped.
             if name == "thread" {
                 self.unopened = Some(error.to_owned());
@@ -1012,48 +957,21 @@ impl Live {
     fn fails(&mut self, said: &str) -> Vec<Event> {
         self.asked += 1;
         let mut told = failed(&format!("failed:{}", self.asked), said);
-        told.push(Event::Turn(Turn { failed: true, took: 0 }));
+        told.push(Event::Turn(Turn { failed: true }));
         told
-    }
-
-    /// Keeps what the agent said of trouble, the last few lines of it.
-    fn complain(&mut self, said: &str) {
-        if said.trim().is_empty() {
-            return;
-        }
-        self.said.push(said.trim().to_owned());
-        let over = self.said.len().saturating_sub(4);
-        self.said.drain(..over);
     }
 
     /// What a person may change of the agent, with what each is now.
     fn settings(&self) -> Vec<Setting> {
         let runs = self.models.iter().find(|model| Some(&model.offer.value) == self.model.as_ref());
-        let setting = |name: &str, label: &str, now: Option<String>, choices| Setting {
-            name: name.to_owned(),
-            label: label.to_owned(),
-            now,
-            choices,
-        };
-        let modes = MODES.iter().map(|&(value, label, detail, ..)| Offer {
-            value: value.to_owned(),
-            label: label.to_owned(),
-            detail: detail.to_owned(),
-        });
+        let offered = self.models.iter().map(|m| m.offer.clone()).collect();
+        let efforts = runs.map(|m| m.efforts.clone()).unwrap_or_default();
+        let modes =
+            MODES.iter().map(|&(value, label, detail, ..)| Offer::new(value, label, detail));
         vec![
-            setting(
-                "model",
-                "Model",
-                self.model.clone(),
-                self.models.iter().map(|m| m.offer.clone()).collect(),
-            ),
-            setting(
-                "effort",
-                "Effort",
-                self.effort.clone(),
-                runs.map(|m| m.efforts.clone()).unwrap_or_default(),
-            ),
-            setting("mode", "Mode", self.mode.clone(), modes.collect()),
+            Setting::new("model", "Model", self.model.clone(), offered),
+            Setting::new("effort", "Effort", self.effort.clone(), efforts),
+            Setting::new("mode", "Mode", self.mode.clone(), modes.collect()),
         ]
     }
 
@@ -1082,11 +1000,11 @@ impl Live {
 fn model(model: &Value) -> Model {
     let efforts = model["supportedReasoningEfforts"].as_array().into_iter().flatten();
     Model {
-        offer: Offer {
-            value: word(model, "id"),
-            label: word(model, "displayName"),
-            detail: word(model, "description"),
-        },
+        offer: Offer::new(
+            &word(model, "id"),
+            &word(model, "displayName"),
+            &word(model, "description"),
+        ),
         efforts: efforts
             .map(|effort| {
                 let level = word(effort, "reasoningEffort");
@@ -1141,7 +1059,7 @@ impl Driver for Live {
             match serde_json::from_str::<Value>(&line) {
                 Ok(frame) => back += &self.heard(&frame, &mut told),
                 Err(_) if line.trim().is_empty() => {}
-                Err(_) => self.complain(&line),
+                Err(_) => self.said.keep(&line),
             }
             events.extend(told);
         }
@@ -1159,7 +1077,7 @@ impl Driver for Live {
     }
 
     fn said(&self) -> Option<String> {
-        (!self.said.is_empty()).then(|| self.said.join("\n"))
+        self.said.told()
     }
 
     fn send(&mut self, text: &str, pictures: &[Picture]) -> (String, Vec<Event>) {
@@ -1275,6 +1193,7 @@ mod tests {
     use anyhow::{Result, bail};
 
     use super::*;
+    use crate::chat::rows;
 
     /// One short real turn, kept twice: what the app server said and was
     /// told, and what Codex wrote to its rollout.
@@ -1288,31 +1207,11 @@ mod tests {
 
     /// The kept lines that went `way`, "in" to the server or "out" of it.
     fn kept(way: &str) -> Result<Vec<Value>> {
-        let mut lines = Vec::new();
-        for line in FRAMES.lines() {
-            let kept: Value = serde_json::from_str(line)?;
-            if kept["way"] == way {
-                lines.push(kept["line"].clone());
-            }
-        }
-        Ok(lines)
+        crate::chat::kept(FRAMES, way)
     }
 
     fn printed() -> Result<Vec<String>> {
         Ok(kept("out")?.iter().map(Value::to_string).collect())
-    }
-
-    /// The rows `events` leave on screen: each as last told, where first told.
-    fn rows(events: &[Event]) -> Vec<Item> {
-        let mut rows: Vec<Item> = Vec::new();
-        for event in events {
-            let Event::Item(told) = event else { continue };
-            match rows.iter_mut().find(|row| row.id == told.id) {
-                Some(row) => *row = told.clone(),
-                None => rows.push(told.clone()),
-            }
-        }
-        rows
     }
 
     fn steps(rows: &[Item]) -> Vec<&Step> {
@@ -1369,7 +1268,7 @@ mod tests {
             (Does::Run, "touch stamp.txt", "touch stamp.txt")
         );
         assert_eq!((read.took, edit.took, ran.took), (Some(43), Some(26), Some(69)));
-        assert!(matches!(events.last(), Some(Event::Turn(Turn { failed: false, .. }))));
+        assert!(matches!(events.last(), Some(Event::Turn(Turn { failed: false }))));
         Ok(())
     }
 
@@ -1419,7 +1318,7 @@ mod tests {
             let named = rows.iter().any(|row| Some(&row.id) == ask.step.as_ref());
             assert!(named, "the step of ask {}", ask.id);
         }
-        assert_eq!(events.last(), Some(&Event::Turn(Turn { failed: false, took: 12_281 })));
+        assert_eq!(events.last(), Some(&Event::Turn(Turn { failed: false })));
         Ok(())
     }
 
@@ -1668,7 +1567,7 @@ mod tests {
         let failed = |events: &[Event]| match events {
             [
                 Event::Item(Item { row: Row::Note { note: Noted::Failed, text }, .. }),
-                Event::Turn(Turn { failed: true, .. }),
+                Event::Turn(Turn { failed: true }),
             ] => Some(text.clone()),
             _ => None,
         };
@@ -1730,7 +1629,7 @@ mod tests {
         );
         assert_eq!(rows[5].row, Row::note(Noted::Compacted));
         assert_eq!(rows[6].row, Row::note(Noted::Stopped));
-        assert_eq!(events.last(), Some(&Event::Turn(Turn { failed: false, took: 4249 })));
+        assert_eq!(events.last(), Some(&Event::Turn(Turn { failed: false })));
     }
 
     #[test]
@@ -1788,7 +1687,7 @@ mod tests {
         let states: Vec<_> = steps(&rows).iter().map(|step| step.state).collect();
         assert_eq!(states, [State::Failed]);
         assert_eq!(rows[1].row, Row::note(Noted::Stopped));
-        assert_eq!(events.last(), Some(&Event::Turn(Turn { failed: false, took: 900 })));
+        assert_eq!(events.last(), Some(&Event::Turn(Turn { failed: false })));
     }
 
     #[test]
@@ -1854,12 +1753,12 @@ mod tests {
             "item": { "type": "UserMessage", "id": id, "content": [{ "type": "text", "text": "Hi" }] } } }).to_string()
         };
         let rollout = [started("t1"), said("t1", "m1"), started("t2"), said("t2", "m2")];
-        let point = |row: &str| fork_point(rollout.iter().map(String::as_str), row);
-        assert_eq!((point("m2")?.last, point("m1")?.last), (Some("t1".into()), None));
-        assert!(point("m9").is_err());
+        let last = |row: &str| fork_point(rollout.iter().map(String::as_str), row).map(|p| p.last);
+        assert_eq!((last("m2"), last("m1")), (Some(Some("t1".into())), Some(None)));
+        assert_eq!(last("m9"), None);
         // No row forks the whole thread, through its last turn.
-        assert_eq!(point("")?.last, Some("t2".into()));
-        assert!(fork_point(std::iter::empty(), "").is_err());
+        assert_eq!(last(""), Some(Some("t2".into())));
+        assert!(fork_point(std::iter::empty(), "").is_none());
 
         let point = Point { last: Some("t1".into()), ran: vec![("effort".into(), "low".into())] };
         let mut fork = Live::fork("p1", point, Path::new("/work"));

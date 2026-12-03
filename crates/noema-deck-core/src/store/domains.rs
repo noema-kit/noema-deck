@@ -89,14 +89,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn move_domain(&self, domain: DomainId, x: f64, y: f64) -> Result<()> {
-        let changed = self
-            .connection
-            .execute("UPDATE domain SET x = ?2, y = ?3 WHERE id = ?1", (domain, x, y))?;
-        ensure!(changed == 1, "No domain {domain}");
-        Ok(())
-    }
-
     /// Moves several domains in one step.
     pub fn move_domains(&mut self, moves: &[(DomainId, f64, f64)]) -> Result<()> {
         let transaction = self.connection.transaction()?;
@@ -326,9 +318,9 @@ mod tests {
         let mut store = Store::open(&path)?;
         let domain = store.add_domain("System", None, None)?;
         store.rename_domain(domain, "Systems")?;
-        store.move_domain(domain, 12.5, -3.0)?;
+        store.move_domains(&[(domain, 12.5, -3.0)])?;
         assert!(store.rename_domain(domain, "").is_err());
-        assert!(store.move_domain(MISSING, 0.0, 0.0).is_err());
+        assert!(store.move_domains(&[(MISSING, 0.0, 0.0)]).is_err());
         drop(store);
 
         let store = Store::open(&path)?;

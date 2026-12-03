@@ -7,7 +7,7 @@
 
 import { $, button, el, hold } from "./dom";
 import type { Editor } from "./editor";
-import { describe, empty, fileMenu, files, icon, menu, menuHeading, menuItem, nameOf, note, rowKeys, same, setChanges, shared, shortPath } from "./panel";
+import { counts, describe, empty, fileMenu, files, icon, menu, menuHeading, menuItem, nameOf, note, rowKeys, same, setChanges, shared, shortPath } from "./panel";
 import type { Base, Change, Changes, Repo, Stamp } from "./types";
 
 /** What the section asks of the rest of the panel. */
@@ -161,7 +161,7 @@ function draw() {
   hold(
     summary,
     el("span", { className: "count", textContent: shownFiles.length === 1 ? "1 file" : `${shownFiles.length} files` }),
-    el("span", { className: "counts" }, el("span", { className: "plus", textContent: added ? `+${added}` : "" }), el("span", { className: "minus", textContent: removed ? `−${removed}` : "" })),
+    counts(added, removed),
     el("span", { className: "gap" }),
     session && button(`session-chip${state.sessionOnly ? " on" : ""}`, "This session", "Only the files this session's agent wrote", () => {
       state.sessionOnly = !state.sessionOnly;

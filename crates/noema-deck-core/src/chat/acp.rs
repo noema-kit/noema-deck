@@ -34,7 +34,8 @@ use serde_json::{Value, json};
 
 use super::{
     About, Answer, Ask, By, Command, Does, Driver, Event, Facts, Fill, Item, Noted, Offer, Picture,
-    Row, Setting, State, Step, Task, Turn, antigravity, clipped, diff,
+    Row, Said, Setting, State, Step, Task, Turn, antigravity, clipped, diff, line, request_id,
+    word,
 };
 use crate::agent::Agent;
 
@@ -118,22 +119,24 @@ impl Decoder {
         let content = &update["content"];
         let text = word(content, "text");
         let picture = usize::from(content["type"] == "image");
-        let (prefix, row) = match kind {
-            "user_message_chunk" => ("you", Row::Said { by: By::You, text, pictures: picture }),
-            "agent_message_chunk" => ("said", Row::Said { by: By::Agent, text, pictures: 0 }),
-            _ => ("thought", Row::Thought { text, took: None }),
+        let prefix = match kind {
+            "user_message_chunk" => "you",
+            "agent_message_chunk" => "said",
+            _ => "thought",
         };
         let named = update["messageId"].as_str().map(|message| format!("{prefix}:{message}"));
         if let Some((open, id)) = &self.open
             && open == kind
             && named.as_ref().is_none_or(|named| named == id)
         {
-            let (Row::Said { text, .. } | Row::Thought { text, .. }) = row else {
-                return Vec::new();
-            };
             let more = Event::More { id: id.clone(), text };
             return if picture > 0 { Vec::new() } else { vec![more] };
         }
+        let row = match kind {
+            "user_message_chunk" => Row::Said { by: By::You, text, pictures: picture },
+            "agent_message_chunk" => Row::Said { by: By::Agent, text, pictures: 0 },
+            _ => Row::Thought { text, took: None },
+        };
         let id = named.unwrap_or_else(|| self.number(prefix));
         self.open = Some((kind.to_owned(), id.clone()));
         vec![Event::Item(Item { id, within: None, at, row })]
@@ -150,7 +153,7 @@ impl Decoder {
             id: id.to_owned(),
             within: None,
             at,
-            row: Row::Step(begun()),
+            row: Row::Step(Step::running("")),
         });
         let begun_at = made.at;
         let Row::Step(step) = &mut made.row else { return None };
@@ -194,32 +197,13 @@ impl Decoder {
         }
         if ended && self.agent == Agent::Antigravity {
             // Its output is headed with when it began and ended, and a command's exit code.
-            let output = step.output.clone();
+            let output = std::mem::take(&mut step.output);
             antigravity::answered(step, &output, status == Some("failed"));
         }
         if ended && step.took.is_none() {
             step.took = at.zip(begun_at).map(|(now, begun)| now.saturating_sub(begun));
         }
         Some(Event::Item(made.clone()))
-    }
-}
-
-/// A step not yet told anything of.
-fn begun() -> Step {
-    Step {
-        tool: String::new(),
-        does: Does::Other,
-        title: String::new(),
-        state: State::Running,
-        took: None,
-        input: String::new(),
-        output: String::new(),
-        cut: false,
-        path: None,
-        line: None,
-        hunks: Vec::new(),
-        agent: None,
-        pictures: 0,
     }
 }
 
@@ -257,23 +241,10 @@ fn input(raw: &Value) -> String {
     command.or_else(|| raw.as_str().map(str::to_owned)).unwrap_or_else(|| raw.to_string())
 }
 
-fn word(value: &Value, key: &str) -> String {
-    value[key].as_str().unwrap_or_default().to_owned()
-}
-
 /// Now, in milliseconds since 1970.
 fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-}
-
-fn line(value: &Value) -> String {
-    format!("{value}\n")
-}
-
-/// A request's ID as an ask's: the same, as text.
-fn request_id(id: &Value) -> String {
-    id.as_str().map_or_else(|| id.to_string(), str::to_owned)
 }
 
 /// An agent speaking ACP as its chat runs it: the session it works in, the
@@ -300,17 +271,17 @@ pub struct Live {
     unopened: Option<String>,
     /// Whether the session is new, and its ID has yet to be handed on.
     new: bool,
-    /// When the prompt it answers was sent, and whether the agent has told
-    /// anything of it; and what was sent meanwhile.
-    since: Option<(u64, bool)>,
+    /// Whether it answers a prompt, and if so whether it has told anything
+    /// of it; and what was sent meanwhile.
+    since: Option<bool>,
     queued: Vec<(String, Vec<Value>)>,
     /// What Deck tells of its own doing, told before what the agent says next.
     told: Vec<Event>,
     /// What it asked and nobody has answered, by the ask's ID: the request's
     /// own ID and the options it offered.
     asks: HashMap<String, (Value, Vec<Value>)>,
-    /// What it said of trouble, the oldest first.
-    said: Vec<String>,
+    /// What it said of trouble.
+    said: Said,
     /// The mode the session is to run in: Auto, which asks only before what
     /// cannot be undone, as every session Deck opens of an agent it knows
     /// does. An agent named in Settings keeps its own.
@@ -343,7 +314,7 @@ impl Live {
             queued: Vec::new(),
             told: Vec::new(),
             asks: HashMap::new(),
-            said: Vec::new(),
+            said: Said::default(),
             mode: (agent == Agent::Antigravity).then_some("auto"),
             options: Vec::new(),
             modes: Value::Null,
@@ -387,7 +358,7 @@ impl Live {
             });
         }
         let at = now();
-        self.since = Some((at, false));
+        self.since = Some(false);
         let pictures = blocks.iter().filter(|block| block["type"] == "image").count();
         let id = self.decoder.number("you");
         let row = Row::Said { by: By::You, text, pictures };
@@ -412,7 +383,7 @@ impl Live {
                     }
                     _ => true,
                 };
-                if let Some((_, said)) = &mut self.since {
+                if let Some(said) = &mut self.since {
                     *said |= worded
                         && told
                             .iter()
@@ -492,7 +463,7 @@ impl Live {
         let name = frame["id"].as_str().and_then(|id| id.split(':').next()).unwrap_or_default();
         let result = &frame["result"];
         if let Some(error) = frame["error"]["message"].as_str() {
-            self.complain(error);
+            self.said.keep(error);
             return match name {
                 "session" => {
                     self.unopen(error, events);
@@ -512,7 +483,7 @@ impl Live {
                     result["sessionId"].as_str().map(str::to_owned).or(self.session.take());
                 // What it replayed is told, and was no turn of its own.
                 if self.opened == Opened::Loading && !self.recorded {
-                    events.push(Event::Turn(Turn { failed: false, took: 0 }));
+                    events.push(Event::Turn(Turn { failed: false }));
                 }
                 self.opened = Opened::Ready;
                 self.options = result["configOptions"].as_array().cloned().unwrap_or_default();
@@ -538,7 +509,7 @@ impl Live {
             }
             "prompt" => {
                 // An agent may end a turn it could not take with no word of why.
-                let quiet = self.since.is_some_and(|(_, said)| !said);
+                let quiet = self.since.is_some_and(|said| !said);
                 let cut = match result["stopReason"].as_str() {
                     Some("cancelled") => Some((Noted::Stopped, "")),
                     Some("refusal") => Some((Noted::Failed, "The agent refused to go on")),
@@ -556,7 +527,8 @@ impl Live {
                     let row = Row::Note { note, text: text.to_owned() };
                     events.push(Event::Item(Item { id, within: None, at: Some(now()), row }));
                 }
-                events.push(Event::Turn(Turn { failed: false, took: self.ended() }));
+                self.ended();
+                events.push(Event::Turn(Turn { failed: false }));
                 return self.next();
             }
             "config" => {
@@ -590,7 +562,7 @@ impl Live {
             return self.request("session/load", "session", &params);
         }
         let cannot = "This agent cannot open a session again";
-        self.complain(cannot);
+        self.said.keep(cannot);
         self.unopen(cannot, events);
         String::new()
     }
@@ -610,7 +582,8 @@ impl Live {
         let id = self.decoder.number("note");
         let row = Row::Note { note: Noted::Failed, text: said.to_owned() };
         let note = Event::Item(Item { id, within: None, at: Some(now()), row });
-        vec![note, Event::Turn(Turn { failed: true, took: self.ended() })]
+        self.ended();
+        vec![note, Event::Turn(Turn { failed: true })]
     }
 
     /// Sends what waited for the prompt's end.
@@ -622,30 +595,19 @@ impl Live {
         self.prompt(text, blocks)
     }
 
-    /// The prompt the agent answered has ended: how long it took, and what it asked goes.
-    fn ended(&mut self) -> u64 {
+    /// The prompt the agent answered has ended, and what it asked goes.
+    fn ended(&mut self) {
         self.asks.clear();
         self.decoder.begin();
-        self.since.take().map_or(0, |(since, _)| now().saturating_sub(since))
-    }
-
-    /// Keeps what the agent said of trouble, the last few lines of it.
-    fn complain(&mut self, said: &str) {
-        if said.trim().is_empty() {
-            return;
-        }
-        self.said.push(said.trim().to_owned());
-        let over = self.said.len().saturating_sub(4);
-        self.said.drain(..over);
+        self.since = None;
     }
 
     /// What a person may change of the agent, with what each is now: its
     /// options, or its mode and model.
     fn settings(&self) -> Vec<Setting> {
-        let offer = |value: &str, label: &str, detail: &str| Offer {
-            value: value.to_owned(),
-            label: label.to_owned(),
-            detail: detail.to_owned(),
+        // Each choice is named and described alike, and its value is under `key`.
+        let offer = |entry: &Value, key: &str| {
+            Offer::new(&word(entry, key), &word(entry, "name"), &word(entry, "description"))
         };
         if !self.options.is_empty() {
             let selects = self.options.iter().filter(|option| option["type"] == "select");
@@ -657,53 +619,22 @@ impl Live {
                         Some(grouped) => grouped.iter().collect(),
                         None => vec![entry],
                     });
-                    Setting {
-                        name: word(option, "id"),
-                        label: word(option, "name"),
-                        now: option["currentValue"].as_str().map(str::to_owned),
-                        choices: flat
-                            .map(|entry| {
-                                offer(
-                                    &word(entry, "value"),
-                                    &word(entry, "name"),
-                                    &word(entry, "description"),
-                                )
-                            })
-                            .collect(),
-                    }
+                    let now = option["currentValue"].as_str().map(str::to_owned);
+                    let choices = flat.map(|entry| offer(entry, "value")).collect();
+                    Setting::new(&word(option, "id"), &word(option, "name"), now, choices)
                 })
                 .collect();
         }
         let mut settings = Vec::new();
         if let Some(modes) = self.modes["availableModes"].as_array() {
-            settings.push(Setting {
-                name: "mode".into(),
-                label: "Mode".into(),
-                now: self.modes["currentModeId"].as_str().map(str::to_owned),
-                choices: modes
-                    .iter()
-                    .map(|mode| {
-                        offer(&word(mode, "id"), &word(mode, "name"), &word(mode, "description"))
-                    })
-                    .collect(),
-            });
+            let now = self.modes["currentModeId"].as_str().map(str::to_owned);
+            let choices = modes.iter().map(|mode| offer(mode, "id")).collect();
+            settings.push(Setting::new("mode", "Mode", now, choices));
         }
         if let Some(models) = self.models["availableModels"].as_array() {
-            settings.push(Setting {
-                name: "model".into(),
-                label: "Model".into(),
-                now: self.models["currentModelId"].as_str().map(str::to_owned),
-                choices: models
-                    .iter()
-                    .map(|model| {
-                        offer(
-                            &word(model, "modelId"),
-                            &word(model, "name"),
-                            &word(model, "description"),
-                        )
-                    })
-                    .collect(),
-            });
+            let now = self.models["currentModelId"].as_str().map(str::to_owned);
+            let choices = models.iter().map(|model| offer(model, "modelId")).collect();
+            settings.push(Setting::new("model", "Model", now, choices));
         }
         settings
     }
@@ -755,7 +686,7 @@ impl Driver for Live {
             match serde_json::from_str::<Value>(&line) {
                 Ok(frame) => back += &self.heard(&frame, &mut events),
                 Err(_) if line.trim().is_empty() => {}
-                Err(_) => self.complain(&line),
+                Err(_) => self.said.keep(&line),
             }
         }
         (events, back)
@@ -771,7 +702,7 @@ impl Driver for Live {
     }
 
     fn said(&self) -> Option<String> {
-        (!self.said.is_empty()).then(|| self.said.join("\n"))
+        self.said.told()
     }
 
     /// What is sent while the agent answers a prompt waits for the prompt's
@@ -876,42 +807,13 @@ mod tests {
     use anyhow::Result;
 
     use super::*;
+    use crate::chat::rows;
 
     const FRAMES: &str = include_str!("../../../../scripts/stand-ins/chat/agy.jsonl");
 
     /// The lines the fixture's agent printed, or was given, in order.
     fn kept(way: &str) -> Result<Vec<Value>> {
-        let mut kept = Vec::new();
-        for line in FRAMES.lines() {
-            let frame: Value = serde_json::from_str(line)?;
-            if frame["way"] == way {
-                kept.push(frame["line"].clone());
-            }
-        }
-        Ok(kept)
-    }
-
-    fn rows(events: &[Event]) -> Vec<Item> {
-        let mut rows: Vec<Item> = Vec::new();
-        for event in events {
-            match event {
-                Event::Item(item) => match rows.iter_mut().find(|row| row.id == item.id) {
-                    Some(row) => *row = item.clone(),
-                    None => rows.push(item.clone()),
-                },
-                Event::More { id, text } => {
-                    let row =
-                        rows.iter_mut().find(|row| &row.id == id).expect("more of a row told");
-                    if let Row::Said { text: told, .. } | Row::Thought { text: told, .. } =
-                        &mut row.row
-                    {
-                        told.push_str(text);
-                    }
-                }
-                _ => {}
-            }
-        }
-        rows
+        crate::chat::kept(FRAMES, way)
     }
 
     fn frames(lines: &str) -> Result<Vec<Value>> {
@@ -1005,7 +907,7 @@ mod tests {
             (run.input.as_str(), run.output.as_str()),
             ("cat notes.txt", "first line\nalpha\n")
         );
-        assert!(told.iter().any(|event| matches!(event, Event::Turn(Turn { failed: false, .. }))));
+        assert!(told.iter().any(|event| matches!(event, Event::Turn(Turn { failed: false }))));
         let context = told.iter().rev().find_map(|event| match event {
             Event::Facts(Facts { context: Some(fill), .. }) => Some(fill.used),
             _ => None,
@@ -1079,7 +981,7 @@ mod tests {
                 Row::Note { note: Noted::Failed, text } => Some(text),
                 _ => None,
             });
-            noted.filter(|_| matches!(events.last(), Some(Event::Turn(Turn { failed: true, .. }))))
+            noted.filter(|_| matches!(events.last(), Some(Event::Turn(Turn { failed: true }))))
         };
         // What waited for the session is dropped, and what is sent then fails at once, in the agent's words.
         let mut live = Live::new(Agent::Acp, Some("s1"), Path::new("/work"));

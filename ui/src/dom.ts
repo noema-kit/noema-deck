@@ -68,6 +68,14 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial
   return node;
 }
 
+/** A new SVG element with `attributes` set on it, holding `text` if given. */
+export function svg(tag: string, attributes: Record<string, string | number> = {}, text?: string) {
+  const made = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) made.setAttribute(name, String(value));
+  if (text !== undefined) made.textContent = text;
+  return made;
+}
+
 /** Makes `node` hold `children` in place of what it held. */
 export function hold(node: Element, ...children: Child[]) {
   node.replaceChildren(...(children.filter(Boolean) as (Node | string)[]));

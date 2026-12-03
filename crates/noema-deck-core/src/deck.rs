@@ -53,7 +53,7 @@ impl Deck {
         thread::spawn(login_environment);
         // So is reading every installed font, for Settings.
         thread::spawn(crate::fonts::installed);
-        let store = store.map_or_else(store::default_path, |store| Ok(store.to_owned()))?;
+        let store = store::path(store)?;
         let mut map = Map::open(&store, Homes::find()?)?;
         map.forget_stand_ins()?;
         let deck = Self {
@@ -426,7 +426,7 @@ impl Deck {
                     (host::chatting(&map.host(name)?, folder, &command)?, true)
                 }
                 (None, Some(name)) => (map.named(name)?.launch(folder)?, true),
-                (None, None) => (agent::as_chat(session.key.agent, agent::open(session)?)?, false),
+                (None, None) => (agent::as_chat(session.key.agent, agent::open(session)?), false),
             }
         };
         let mut driver = chat::driver(session.agent, Some(&session.id), &launch.folder)?;
@@ -484,7 +484,7 @@ impl Deck {
                         claude::chat_on_host(claude::start_args(&plan.key.id, name.as_deref()));
                     host::chatting(host, plan.host_folder().unwrap_or("~"), &command)?
                 }
-                None => agent::as_chat(agent, plan.launch)?,
+                None => agent::as_chat(agent, plan.launch),
             };
             Some(match fork {
                 Some(fork) => self.fork(&fork, &mut plan.launch)?,
@@ -621,8 +621,7 @@ impl Deck {
 /// Claude Code's own interface there.
 fn resume_on(host: &host::Host, session: &Session) -> Result<agent::Launch> {
     let folder = session.folder.as_deref().and_then(Path::to_str).unwrap_or("~");
-    let mut command = vec![agent::claude::program()];
-    command.extend(agent::claude::resume_args(&session.key.id));
+    let command = agent::claude::on_host(agent::claude::resume_args(&session.key.id));
     host::running(host, folder, &command)
 }
 

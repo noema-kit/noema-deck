@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::OptionalExtension;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::Store;
 use crate::{
@@ -298,8 +298,7 @@ impl Store {
     /// The panes open when Deck last stopped. What an older or newer Deck
     /// wrote and this one cannot read is dropped.
     pub fn open_panes(&self) -> Result<OpenPanes> {
-        let text = self.setting("open_panes")?;
-        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+        self.json("open_panes")
     }
 
     /// Keeps `panes`, leaving out a layout that names a pane not open.
@@ -311,14 +310,13 @@ impl Store {
         if !fits {
             panes.layout = None;
         }
-        self.set_setting("open_panes", &serde_json::to_string(&panes)?)
+        self.set_json("open_panes", &panes)
     }
 
     /// The sessions Deck keeps itself, under the name they were kept by when
     /// only hosts' were.
     pub fn kept_sessions(&self) -> Result<Vec<KeptSession>> {
-        let text = self.setting("remote_sessions")?;
-        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+        self.json("remote_sessions")
     }
 
     /// Keeps `session`, in place of what was kept of it before.
@@ -326,7 +324,7 @@ impl Store {
         let mut sessions = self.kept_sessions()?;
         sessions.retain(|kept| kept.key != session.key);
         sessions.push(session);
-        self.set_setting("remote_sessions", &serde_json::to_string(&sessions)?)
+        self.set_json("remote_sessions", &sessions)
     }
 
     /// Keeps only the sessions that `keep` says to.
@@ -337,24 +335,22 @@ impl Store {
         if sessions.len() == before {
             return Ok(());
         }
-        self.set_setting("remote_sessions", &serde_json::to_string(&sessions)?)
+        self.set_json("remote_sessions", &sessions)
     }
 
     /// The agents named in Settings, each run by a command that speaks ACP.
     pub fn named_agents(&self) -> Result<Vec<Named>> {
-        let text = self.setting("acp_agents")?;
-        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+        self.json("acp_agents")
     }
 
     pub fn set_named_agents(&self, named: &[Named]) -> Result<()> {
-        self.set_setting("acp_agents", &serde_json::to_string(named)?)
+        self.set_json("acp_agents", named)
     }
 
     /// The hosts added in Deck, and the folder kept for each host of the
     /// person's `ssh` config. What this Deck cannot read is none.
     pub fn hosts(&self) -> Result<Vec<Host>> {
-        let text = self.setting("hosts")?;
-        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+        self.json("hosts")
     }
 
     /// Keeps `host`, in place of the one called `was` when it was renamed.
@@ -363,47 +359,55 @@ impl Store {
         let mut hosts = self.hosts()?;
         hosts.retain(|kept| kept.name != host.name && Some(kept.name.as_str()) != was);
         hosts.push(host);
-        self.set_setting("hosts", &serde_json::to_string(&hosts)?)
+        self.set_json("hosts", &hosts)
     }
 
     /// Forgets what Deck keeps of the host called `name`.
     pub fn remove_host(&self, name: &str) -> Result<()> {
         let mut hosts = self.hosts()?;
         hosts.retain(|kept| kept.name != name);
-        self.set_setting("hosts", &serde_json::to_string(&hosts)?)
+        self.set_json("hosts", &hosts)
     }
 
     /// How Deck looks. What an older or newer Deck wrote and this one cannot
     /// read is the default.
     pub fn appearance(&self) -> Result<Appearance> {
-        let text = self.setting("appearance")?;
-        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+        self.json("appearance")
     }
 
     pub fn set_appearance(&self, appearance: Appearance) -> Result<()> {
-        self.set_setting("appearance", &serde_json::to_string(&appearance.checked()?)?)
+        self.set_json("appearance", &appearance.checked()?)
     }
 
     /// The shortcuts moved to other keys. What an older or newer Deck wrote
     /// and this one cannot read is none.
     pub fn shortcuts(&self) -> Result<Shortcuts> {
-        let text = self.setting("shortcuts")?;
-        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+        self.json("shortcuts")
     }
 
     pub fn set_shortcuts(&self, shortcuts: Shortcuts) -> Result<()> {
-        self.set_setting("shortcuts", &serde_json::to_string(&checked_shortcuts(shortcuts)?)?)
+        self.set_json("shortcuts", &checked_shortcuts(shortcuts)?)
     }
 
     /// Who uses this copy of Deck. What an older or newer Deck wrote and this
     /// one cannot read is no one.
     pub fn profile(&self) -> Result<Profile> {
-        let text = self.setting("profile")?;
-        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+        self.json("profile")
     }
 
     pub fn set_profile(&self, profile: Profile) -> Result<()> {
-        self.set_setting("profile", &serde_json::to_string(&profile.checked()?)?)
+        self.set_json("profile", &profile.checked()?)
+    }
+
+    /// The setting `name` as JSON, or the default when it is unset or this
+    /// Deck cannot read it.
+    fn json<T: DeserializeOwned + Default>(&self, name: &str) -> Result<T> {
+        let text = self.setting(name)?;
+        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+    }
+
+    fn set_json<T: Serialize + ?Sized>(&self, name: &str, value: &T) -> Result<()> {
+        self.set_setting(name, &serde_json::to_string(value)?)
     }
 
     fn setting(&self, name: &str) -> Result<Option<String>> {

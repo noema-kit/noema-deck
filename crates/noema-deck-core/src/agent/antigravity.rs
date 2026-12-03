@@ -8,9 +8,9 @@
 
 use std::{
     collections::HashMap,
-    env, fs, io,
+    fs, io,
     path::{Path, PathBuf},
-    time::{Duration, UNIX_EPOCH},
+    time::Duration,
 };
 
 use anyhow::{Context, Result, ensure};
@@ -18,8 +18,12 @@ use chrono::DateTime;
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 
-use super::{Agent, Launch, clean_title, entries, is_uuid};
-use crate::session::{Session, SessionKey};
+use super::{Agent, Launch, clean_title, entries, is_uuid, require_folder, session_folder};
+use crate::{
+    folder,
+    pane::link::file_path,
+    session::{Session, SessionKey, unix_seconds},
+};
 
 /// The conversation summaries `agy` keeps.
 const SUMMARIES: &str = "conversation_summaries.db";
@@ -62,10 +66,7 @@ fn apps(home: &Path) -> Vec<PathBuf> {
 /// The Antigravity CLI's own folder: `$NOEMA_DECK_ANTIGRAVITY_HOME`, else
 /// `~/.gemini/antigravity-cli`. `agy` itself always uses the latter.
 pub fn home() -> Result<PathBuf> {
-    match env::var_os("NOEMA_DECK_ANTIGRAVITY_HOME") {
-        Some(dir) if !dir.is_empty() => Ok(dir.into()),
-        _ => Ok(env::home_dir().context("No home directory")?.join(".gemini/antigravity-cli")),
-    }
+    folder::from_env("NOEMA_DECK_ANTIGRAVITY_HOME", ".gemini/antigravity-cli")
 }
 
 /// Every conversation under the folder `home` that `agy` offers to resume, in
@@ -86,8 +87,7 @@ pub fn sessions(home: &Path) -> Result<Vec<Session>> {
         };
         let Some(title) = titles.get(&id).cloned().or(title) else { continue };
         let folder = folder.or_else(|| typed_in.get(&id).cloned());
-        let written = metadata.modified()?.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
-        let written = i64::try_from(written.as_secs()).unwrap_or(0);
+        let written = unix_seconds(metadata.modified()?);
         let key = SessionKey { agent: Agent::Antigravity, id };
         sessions.push(Session {
             key,
@@ -106,7 +106,7 @@ pub fn sessions(home: &Path) -> Result<Vec<Session>> {
 pub fn rename(home: &Path, id: &str, title: &str) -> Result<String> {
     // Text format would need control characters escaped, and no name needs them.
     let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let title = clean_title(&title).context("Enter a name for the session")?;
+    let title = super::title(&title)?;
     ensure!(is_uuid(id), "Session {id} is not an Antigravity conversation");
     let dir = home.join("annotations");
     fs::create_dir_all(&dir).with_context(|| format!("Create {}", dir.display()))?;
@@ -132,13 +132,11 @@ const MODE: [&str; 2] = ["--mode", "auto"];
 
 /// The command that reopens `session` in `agy`'s own interface.
 pub fn open(session: &Session) -> Result<Launch> {
-    let id = &session.key.id;
-    let folder = session.folder.clone().with_context(|| format!("Session {id} has no folder"))?;
-    ensure!(folder.is_dir(), "Folder {} of session {id} no longer exists", folder.display());
+    let id = session.key.id.as_str();
     Ok(Launch {
-        folder,
+        folder: session_folder(session)?,
         program: program(),
-        args: ["--conversation", id.as_str()].into_iter().chain(MODE).map(String::from).collect(),
+        args: ["--conversation", id].into_iter().chain(MODE).map(String::from).collect(),
         env: Vec::new(),
     })
 }
@@ -146,7 +144,7 @@ pub fn open(session: &Session) -> Result<Launch> {
 /// The command that starts a new conversation in `folder`. `agy` chooses the
 /// conversation's ID itself and lists it once it has a first step.
 pub fn start(folder: &Path) -> Result<Launch> {
-    ensure!(folder.is_dir(), "{} is not a folder", folder.display());
+    require_folder(folder)?;
     let args = MODE.map(String::from).to_vec();
     Ok(Launch { folder: folder.into(), program: program(), args, env: Vec::new() })
 }
@@ -213,34 +211,12 @@ fn read_summaries(file: &Path) -> Result<Vec<Summary>> {
         let title = clean_title(&title).or_else(|| preview.lines().find_map(clean_title));
         let folder = serde_json::from_str::<Vec<String>>(&folders)
             .ok()
-            .and_then(|uris| uris.iter().find_map(|uri| local_path(uri)));
+            .and_then(|uris| uris.iter().find_map(|uri| file_path(uri)).map(PathBuf::from));
         let modified = DateTime::parse_from_str(&modified, "%Y-%m-%d %H:%M:%S%.f%:z")
             .map_or(0, |time| time.timestamp().max(0));
         summaries.push(Summary { id, title, folder, modified });
     }
     Ok(summaries)
-}
-
-/// The path a `file://` URI names.
-fn local_path(uri: &str) -> Option<PathBuf> {
-    let path = uri.strip_prefix("file://")?;
-    let bytes = path.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        let escaped = (bytes[index] == b'%')
-            .then(|| path.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        if let Some(byte) = escaped {
-            decoded.push(byte);
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(decoded).ok().map(PathBuf::from)
 }
 
 /// The title each annotated conversation was given, by conversation.

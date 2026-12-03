@@ -12,8 +12,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use super::{Records, Reply, Tokens, Window, seconds};
-use crate::agent::codex;
-use crate::records::lines;
+use crate::records::{self, lines};
 
 #[derive(Deserialize)]
 struct Line {
@@ -74,7 +73,7 @@ struct Allowance {
 
 pub(super) fn read(path: &Path) -> Records {
     let mut records = Records::default();
-    let Some(source) = codex::open_rollout(path) else { return records };
+    let Some(source) = records::open(path) else { return records };
     let (mut session, mut model, mut total) = (None, String::new(), None);
     lines(source, 400, &["\"session_meta\"", "\"turn_context\"", "\"token_count\""], |text| {
         let Ok(line) = serde_json::from_str::<Line>(text) else { return };

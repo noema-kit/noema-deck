@@ -21,7 +21,8 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use noema_deck_core::{Deck, usage::LimitsRequest};
+use noema_deck_core::Deck;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
 /// The largest request body read. Requests are small; a file saved from the
@@ -105,48 +106,37 @@ impl Server {
             return Response::text("403 Forbidden");
         }
         match (request.method.as_str(), request.path.as_str()) {
-            (
-                "POST",
-                route @ ("/map" | "/pane" | "/chat" | "/usage" | "/limits" | "/search" | "/monitor"
-                | "/files" | "/fonts" | "/hosts"),
-            ) if request.is_json => match self.call(route, &request.body) {
-                Ok(body) => Response { status: "200 OK", kind: "application/json", body },
+            ("POST", "/selftest") if self.selftest && request.is_json => finish(&request.body),
+            ("POST", route) if request.is_json => match self.call(route, &request.body) {
+                Ok(Some(body)) => Response { status: "200 OK", kind: "application/json", body },
+                Ok(None) => Response::text("400 Bad Request"),
                 Err(error) => {
                     let body = json!({ "error": format!("{error:#}") }).to_string().into();
                     Response { status: "400 Bad Request", kind: "application/json", body }
                 }
             },
-            ("POST", "/selftest") if self.selftest && request.is_json => finish(&request.body),
             ("GET", path) if !path.contains("..") => self.file(path),
             _ => Response::text("400 Bad Request"),
         }
     }
 
-    fn call(&self, route: &str, body: &[u8]) -> Result<Vec<u8>> {
-        let invalid = "Invalid request";
-        let answer = if route == "/fonts" {
-            serde_json::to_vec(noema_deck_core::fonts::installed())
-        } else if route == "/usage" {
-            serde_json::to_vec(&self.deck.usage()?)
-        } else if route == "/monitor" {
-            serde_json::to_vec(&self.deck.monitor(&serde_json::from_slice(body).context(invalid)?)?)
-        } else if route == "/limits" {
-            let request: LimitsRequest = serde_json::from_slice(body).context(invalid)?;
-            serde_json::to_vec(&self.deck.limits(request)?)
-        } else if route == "/search" {
-            serde_json::to_vec(&self.deck.search(&serde_json::from_slice(body).context(invalid)?)?)
-        } else if route == "/hosts" {
-            serde_json::to_vec(&self.deck.hosts(serde_json::from_slice(body).context(invalid)?)?)
-        } else if route == "/files" {
-            serde_json::to_vec(&self.deck.files(serde_json::from_slice(body).context(invalid)?)?)
-        } else if route == "/pane" {
-            serde_json::to_vec(&self.deck.pane(serde_json::from_slice(body).context(invalid)?)?)
-        } else if route == "/chat" {
-            serde_json::to_vec(&self.deck.chat(serde_json::from_slice(body).context(invalid)?)?)
-        } else {
-            serde_json::to_vec(&self.deck.map(serde_json::from_slice(body).context(invalid)?)?)
+    /// The answer to a request on `route`, or `None` for a route there is not.
+    fn call(&self, route: &str, body: &[u8]) -> Result<Option<Vec<u8>>> {
+        let deck = &self.deck;
+        let answer = match route {
+            "/map" => serde_json::to_vec(&deck.map(parse(body)?)?),
+            "/pane" => serde_json::to_vec(&deck.pane(parse(body)?)?),
+            "/chat" => serde_json::to_vec(&deck.chat(parse(body)?)?),
+            "/usage" => serde_json::to_vec(&deck.usage()?),
+            "/limits" => serde_json::to_vec(&deck.limits(parse(body)?)?),
+            "/search" => serde_json::to_vec(&deck.search(&parse(body)?)?),
+            "/monitor" => serde_json::to_vec(&deck.monitor(&parse(body)?)?),
+            "/files" => serde_json::to_vec(&deck.files(parse(body)?)?),
+            "/fonts" => serde_json::to_vec(noema_deck_core::fonts::installed()),
+            "/hosts" => serde_json::to_vec(&deck.hosts(parse(body)?)?),
+            _ => return Ok(None),
         };
-        Ok(answer?)
+        Ok(Some(answer?))
     }
 
     fn file(&self, path: &str) -> Response {
@@ -170,6 +160,11 @@ impl Server {
             Err(_) => Response::text("404 Not Found"),
         }
     }
+}
+
+/// A request's body, as the route takes it.
+fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
+    serde_json::from_slice(body).context("Invalid request")
 }
 
 /// Starts the self-test in a page that has loaded.

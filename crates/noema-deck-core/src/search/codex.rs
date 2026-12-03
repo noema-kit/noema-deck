@@ -8,7 +8,10 @@ use std::path::Path;
 use serde::Deserialize;
 
 use super::Said;
-use crate::{agent::codex, records::lines};
+use crate::{
+    agent::codex,
+    records::{self, lines},
+};
 
 /// How far into a line its kind is looked for. Codex writes a record's kind
 /// first and a message's own next, before anything long. A rollout is mostly
@@ -41,7 +44,7 @@ struct Content {
 
 pub(super) fn read(path: &Path) -> Said {
     let mut said = Said::default();
-    let Some(source) = codex::open_rollout(path) else { return said };
+    let Some(source) = records::open(path) else { return said };
     let mut resumable = false;
     let marks = ["\"session_meta\"", "\"type\":\"message\""];
     lines(source, HEAD, &marks, |text| {

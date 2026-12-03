@@ -99,7 +99,7 @@ impl Snapshot {
             .domains()?
             .into_iter()
             .map(|domain| {
-                let sessions = store.sessions_on(domain.id, true)?;
+                let sessions = store.sessions_on(domain.id)?;
                 let latest = sessions.iter().filter_map(|key| updated.get(key).copied()).max();
                 let (id, name, x, y) = (domain.id, domain.name, domain.x, domain.y);
                 Ok(DomainView { id, name, x, y, sessions, updated: latest })

@@ -6,25 +6,25 @@
 
 use std::{
     collections::HashMap,
-    env,
     fs::{self, File},
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::SystemTime,
 };
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
-use super::{Agent, Launch, append, clean_title, entries, is_uuid};
-use crate::session::{Session, SessionKey};
+use super::{Agent, Launch, append, clean_title, entries, is_uuid, require_folder, session_folder};
+use crate::{
+    folder,
+    records::Stamp,
+    session::{Session, SessionKey, unix_seconds},
+};
 
 /// Claude Code's own folder: `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
 fn config_dir() -> Result<PathBuf> {
-    match env::var_os("CLAUDE_CONFIG_DIR") {
-        Some(dir) if !dir.is_empty() => Ok(dir.into()),
-        _ => Ok(env::home_dir().context("No home directory")?.join(".claude")),
-    }
+    folder::from_env("CLAUDE_CONFIG_DIR", ".claude")
 }
 
 /// Where Claude Code stores transcripts.
@@ -35,10 +35,7 @@ pub fn projects_dir() -> Result<PathBuf> {
 /// Claude Code's state file: `.claude.json` in `$CLAUDE_CONFIG_DIR`, else in
 /// the home folder, beside `~/.claude`.
 pub fn state_file() -> Result<PathBuf> {
-    match env::var_os("CLAUDE_CONFIG_DIR") {
-        Some(dir) if !dir.is_empty() => Ok(PathBuf::from(dir).join(".claude.json")),
-        _ => Ok(env::home_dir().context("No home directory")?.join(".claude.json")),
-    }
+    Ok(folder::from_env("CLAUDE_CONFIG_DIR", "")?.join(".claude.json"))
 }
 
 /// Remembers each transcript as last read. Transcripts run to megabytes and
@@ -48,13 +45,9 @@ pub struct Listing {
     read: HashMap<PathBuf, (Stamp, Session)>,
 }
 
-/// A transcript's modification time and length. A change to either means it
-/// has to be read again.
-type Stamp = (SystemTime, u64);
-
 impl Listing {
-    /// Every session under `projects`, most recent first. A machine where
-    /// Claude Code has never run has no such folder and no sessions.
+    /// Every session under `projects`, in no order. A machine where Claude
+    /// Code has never run has no such folder and no sessions.
     pub fn sessions(&mut self, projects: &Path) -> Result<Vec<Session>> {
         let mut found = HashMap::new();
         let projects = entries(projects)?;
@@ -74,9 +67,7 @@ impl Listing {
             }
         }
         self.read = found;
-        let mut sessions: Vec<_> = self.read.values().map(|(_, session)| session.clone()).collect();
-        sessions.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.key.cmp(&b.key)));
-        Ok(sessions)
+        Ok(self.read.values().map(|(_, session)| session.clone()).collect())
     }
 
     /// The transcript of session `id`, as found by the last listing.
@@ -91,7 +82,7 @@ impl Listing {
 /// `custom-title` record to its transcript. Naming is not activity, so the
 /// transcript keeps its modification time. Answers with the name as stored.
 pub fn rename(transcript: &Path, id: &str, title: &str) -> Result<String> {
-    let title = clean_title(title).context("Enter a name for the session")?;
+    let title = super::title(title)?;
     let record =
         serde_json::json!({ "type": "custom-title", "customTitle": title, "sessionId": id });
     let modified = fs::metadata(transcript)
@@ -104,10 +95,8 @@ pub fn rename(transcript: &Path, id: &str, title: &str) -> Result<String> {
 
 /// The command that reopens `session` in Claude Code's own interface.
 pub fn open(session: &Session) -> Result<Launch> {
-    let id = &session.key.id;
-    let folder = session.folder.clone().with_context(|| format!("Session {id} has no folder"))?;
-    ensure!(folder.is_dir(), "Folder {} of session {id} no longer exists", folder.display());
-    Ok(Launch { folder, program: program(), args: resume_args(id), env: Vec::new() })
+    let folder = session_folder(session)?;
+    Ok(Launch { folder, program: program(), args: resume_args(&session.key.id), env: Vec::new() })
 }
 
 /// The record a sub-agent of the session whose record is `record` keeps, by
@@ -153,6 +142,12 @@ pub fn as_chat(mut launch: Launch) -> Launch {
     launch
 }
 
+/// The command that runs Claude Code with `args` in a pane on a host.
+#[must_use]
+pub fn on_host(args: Vec<String>) -> Vec<String> {
+    [program()].into_iter().chain(args).collect()
+}
+
 /// The command that runs Claude Code with `args` as a chat on a host: its
 /// structured mode, after what its environment is to hold, as `env` takes it.
 #[must_use]
@@ -190,7 +185,7 @@ pub(crate) fn start_args(id: &str, name: Option<&str>) -> Vec<String> {
 /// chose, so the caller knows the session before Claude Code has stored it,
 /// and under `name` when one is given.
 pub fn start(id: &str, folder: &Path, name: Option<&str>) -> Result<Launch> {
-    ensure!(folder.is_dir(), "{} is not a folder", folder.display());
+    require_folder(folder)?;
     Ok(Launch {
         folder: folder.into(),
         program: program(),
@@ -306,8 +301,7 @@ fn offer(typed: Typed) -> Option<Offer> {
 }
 
 fn read_session(transcript: &Path, id: &str, modified: SystemTime) -> Result<Session> {
-    let since_epoch = modified.duration_since(UNIX_EPOCH).ok();
-    let updated = since_epoch.and_then(|age| i64::try_from(age.as_secs()).ok()).unwrap_or(0);
+    let updated = unix_seconds(modified);
 
     let (mut folder, mut custom, mut ai, mut prompt) = (None, None, None, None);
     let (mut typed, mut command) = (None, None);
@@ -370,6 +364,13 @@ mod tests {
         Ok(())
     }
 
+    /// Every session under `projects`, most recent first, as Deck lists them.
+    fn sorted(projects: &Path) -> Result<Vec<Session>> {
+        let mut sessions = Listing::default().sessions(projects)?;
+        sessions.sort_by_key(|session| std::cmp::Reverse(session.updated));
+        Ok(sessions)
+    }
+
     #[test]
     fn lists_sessions_across_projects_most_recent_first() -> Result<()> {
         let root = tempfile::tempdir()?;
@@ -380,7 +381,7 @@ mod tests {
             [r#"{"type":"user","cwd":"/work/b"}"#, r#"{"type":"ai-title","aiTitle":"Newer"}"#];
         transcript(&root.path().join("b"), &format!("{SECOND}.jsonl"), &lines, 200)?;
 
-        let sessions = Listing::default().sessions(root.path())?;
+        let sessions = sorted(root.path())?;
 
         let seen: Vec<_> =
             sessions.iter().map(|s| (s.key.id.as_str(), s.title.as_str(), s.updated)).collect();
@@ -402,8 +403,7 @@ mod tests {
         transcript(&project, &format!("{FIRST}.jsonl"), &lines, 3)?;
         transcript(&project, &format!("{SECOND}.jsonl"), &lines[..1], 2)?;
 
-        let titles: Vec<_> =
-            Listing::default().sessions(root.path())?.into_iter().map(|s| s.title).collect();
+        let titles: Vec<_> = sorted(root.path())?.into_iter().map(|s| s.title).collect();
 
         assert_eq!(titles, ["Renamed", "first line of prompt"]);
         Ok(())
@@ -429,8 +429,7 @@ mod tests {
         )?;
         transcript(&project, &format!("{SECOND}.jsonl"), &[caveat, command, output], 1)?;
 
-        let titles: Vec<_> =
-            Listing::default().sessions(root.path())?.into_iter().map(|s| s.title).collect();
+        let titles: Vec<_> = sorted(root.path())?.into_iter().map(|s| s.title).collect();
 
         assert_eq!(titles, ["Fix the build", "/login"]);
         Ok(())

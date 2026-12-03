@@ -56,7 +56,7 @@ By default the local server gives the page to a headless Chrome, so no window op
 
 ## Screenshots
 
-`scripts/screenshots.sh` retakes the images in `docs/images`. It builds a made-up world, with domains, sessions of every agent, a year of tokens, a profile and one session's turn for the chat beside its changes, and photographs it in a headless Chrome, light and dark, so nothing of yours shows. It needs `python3` and `node`.
+`scripts/screenshots.sh` retakes the images in `docs/images`. It builds a made-up world, with domains, sessions of every agent, a year of tokens, a profile and one session's turn for the chat beside its changes, and photographs it in a headless Chrome, light and dark, so nothing of yours shows. It needs macOS, for `sips`, Chrome, `python3` and `node`.
 
 ## Release
 
@@ -86,4 +86,4 @@ cd crates/noema-deck && npx @tauri-apps/cli@2.12.6 build --bundles app,dmg
 | --- | --- |
 | `ui/dist`, `ui/node_modules` | The built interface and its packages. Neither is committed. |
 | `ui/package.json` | Pins CodeMirror's and Lezer's packages to exact versions, for the side panel's editor and Markdown, and KaTeX's and Mermaid's, for its math and diagrams. It also pins xterm.js and its fit, WebGL, search and grapheme add-ons to exact versions of the 6.1 line, which is published only as pre-releases so far. Deck needs it: it is the first to tell a program of keys in full, which every agent asks for, and to keep a character an input method types with ⇧, and the grapheme add-on of the 6.0 line gives some emoji one cell. Move to 6.1.0 once it is released. `ui/src/xterm.ts` names the parts Deck reaches that xterm.js does not publish, so run the self-test after changing a version. The app carries their MIT licences in `licenses/`. |
-| `crates/noema-deck/icons/*.png`, `icon.icns` | Rendered from `icon.svg`, the Noema Kit mark, by `scripts/icons.sh`, which needs `rsvg-convert`. `ui/icon.svg` is the same mark with the margin cut away. |
+| `crates/noema-deck/icons/*.png`, `icon.icns` | Rendered from `icon.svg`, the Noema Kit mark, by `scripts/icons.sh`, which needs `rsvg-convert`. `ui/public/icon.svg` is the same mark with the margin cut away. |

@@ -6,9 +6,9 @@
 // such as the map and the terminals.
 
 import type { ITheme } from "@xterm/xterm";
-import { $ } from "./dom";
+import { $, keep } from "./dom";
 import type { Painter } from "./map";
-import { type Tone, toneFor } from "./turn";
+import { HEX, type Tone, toneFor } from "./turn";
 import type { Appearance, Mode } from "./types";
 
 type Shade = "light" | "dark";
@@ -51,7 +51,7 @@ export interface Look {
   tone: Tone | null;
 }
 
-const KEPT = "noema-deck-look"; // What `boot.js` reads to open in the last run's look.
+const KEPT = "look"; // What `boot.js` reads, as `noema-deck-look`, to open in the last run's look.
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const root = document.documentElement;
 
@@ -118,7 +118,7 @@ export async function apply(appearance: Appearance) {
   await document.fonts.load(`${appearance.terminal_size}px ${mono}`).catch(() => {});
   if (mine !== turn) return;
   const own = theme.terminal[mode];
-  const clear = Boolean(theme.clear) && /^#[0-9a-f]{6}$/i.test(own.background ?? "");
+  const clear = Boolean(theme.clear) && HEX.test(own.background ?? "");
   const terminal = {
     // A theme that draws behind its terminals has them paint no ground. The
     // colour stays, at no strength, for what is measured against it.
@@ -135,11 +135,8 @@ export async function apply(appearance: Appearance) {
   const tone = toneFor(theme.tone?.[mode], own.background);
   const shown: Look = { appearance, wanted: appearance, theme, mode, painter, terminal, tone };
   Object.assign(look, shown);
-  try {
-    localStorage.setItem(KEPT, JSON.stringify({ theme: theme.id, mode, fonts }));
-  } catch {
-    // The next run opens in the default look until the core answers.
-  }
+  // Unkept, the next run opens in the default look until the core answers.
+  keep(KEPT, JSON.stringify({ theme: theme.id, mode, fonts }));
   for (const watcher of watchers) watcher(shown);
 }
 

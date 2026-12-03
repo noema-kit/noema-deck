@@ -6,7 +6,7 @@
 
 use std::{
     collections::HashMap,
-    fs,
+    fs::{self, File},
     io::{BufRead, BufReader, Read},
     num::NonZero,
     panic,
@@ -18,11 +18,11 @@ use std::{
 
 use anyhow::Result;
 
-use crate::agent::{Agent, entries};
+use crate::agent::{Agent, Homes, antigravity, codex, entries};
 
 /// A file's modification time and length. A change to either means it has
 /// to be read again.
-type Stamp = (SystemTime, u64);
+pub(crate) type Stamp = (SystemTime, u64);
 
 /// What each file said when last read.
 pub(crate) struct Kept<T> {
@@ -64,6 +64,40 @@ impl<T: Send> Kept<T> {
     /// What `path` said when last read.
     pub(crate) fn get(&self, path: &Path) -> Option<&T> {
         self.read.get(path).map(|(_, read)| read)
+    }
+
+    /// Each file as last read, with when it was last modified, in no order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&Path, SystemTime, &T)> {
+        self.read.iter().map(|(path, ((modified, _), read))| (path.as_path(), *modified, read))
+    }
+}
+
+/// Every file under `homes` that the agents keep sessions in, with Claude
+/// Code's transcripts at most `claude_depth` folders down, in a set order, so
+/// the same thing recorded twice is always found first in the same file.
+pub(crate) fn files(homes: &Homes, claude_depth: usize) -> Result<Vec<(Agent, PathBuf)>> {
+    let mut claude = Vec::new();
+    walk(&homes.claude, ".jsonl", claude_depth, &mut claude)?;
+    let listed = [
+        (Agent::Claude, claude),
+        (Agent::Codex, codex::every_rollout(&homes.codex)?),
+        (Agent::Antigravity, antigravity::transcripts(&homes.antigravity)?),
+    ];
+    let mut files: Vec<_> = listed
+        .into_iter()
+        .flat_map(|(agent, paths)| paths.into_iter().map(move |path| (agent, path)))
+        .collect();
+    files.sort();
+    Ok(files)
+}
+
+/// Opens a record to read, uncompressing one Codex has compressed.
+pub(crate) fn open(path: &Path) -> Option<Box<dyn Read>> {
+    let file = File::open(path).ok()?;
+    if path.extension().is_some_and(|extension| extension == "zst") {
+        Some(Box::new(zstd::Decoder::new(file).ok()?))
+    } else {
+        Some(Box::new(file))
     }
 }
 

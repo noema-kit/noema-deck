@@ -39,12 +39,12 @@ pub(crate) use self::environment::{known as known_environment, login as login_en
 pub use self::keep::{Kind, run_if_asked as keep_if_asked};
 use self::output::Output;
 pub use self::request::{Fork, Reply, Request, Start};
-use crate::agent::Launch;
+use crate::agent::{self, Launch};
 
 /// The command that runs the user's own shell in `folder`, as a new terminal
 /// tab would.
 pub(crate) fn shell(folder: &Path) -> Result<Launch> {
-    ensure!(folder.is_dir(), "{} is not a folder", folder.display());
+    agent::require_folder(folder)?;
     let login = login_environment().and_then(|environment| {
         environment.iter().find_map(|(name, value)| (name == "SHELL").then(|| value.clone()))
     });

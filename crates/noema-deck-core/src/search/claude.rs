@@ -3,24 +3,12 @@
 //! and pictures; an agent's is blocks, of which only the text is what it
 //! said. Records Claude Code wrote for itself are marked `isMeta`.
 
-use std::{
-    fs::File,
-    path::{Path, PathBuf},
-};
+use std::{fs::File, path::Path};
 
-use anyhow::Result;
 use serde::Deserialize;
 
 use super::Said;
-use crate::records::{lines, walk};
-
-/// Every session's transcript under `projects`, a folder per project.
-/// Sub-agents' transcripts lie deeper, and are not sessions.
-pub(super) fn files(projects: &Path) -> Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    walk(projects, ".jsonl", 1, &mut found)?;
-    Ok(found)
-}
+use crate::records::lines;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

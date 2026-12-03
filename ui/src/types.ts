@@ -344,7 +344,7 @@ export type ChatItem = { id: string; within?: string; at?: number } & (
 /** Something the agent waits for the person to answer: leave to use a tool, questions with choices, or a plan to approve. */
 export type ChatAsk = { id: string; step: string | null } & (
   | { ask: "allow"; tool: string; what: string; always: string | null }
-  | { ask: "question"; questions: { text: string; header: string; choices: { label: string; detail: string }[]; many: boolean }[] }
+  | { ask: "question"; questions: { text: string; choices: { label: string; detail: string }[]; many: boolean }[] }
   | { ask: "plan"; plan: string }
 );
 
@@ -352,7 +352,7 @@ export type ChatAsk = { id: string; step: string | null } & (
 export type ChatAnswer = { answer: "allow" | "always" } | { answer: "deny"; note: string } | { answer: "choices"; choices: string[][] };
 
 /** What a chat shows next. A record tells rows; the others come from an agent as it works. */
-export type ChatEvent = ({ event: "item" } & ChatItem) | { event: "more"; id: string; text: string } | ({ event: "ask" } & ChatAsk) | { event: "turn"; failed: boolean; took: number } | ({ event: "facts" } & ChatFacts);
+export type ChatEvent = ({ event: "item" } & ChatItem) | { event: "more"; id: string; text: string } | ({ event: "ask" } & ChatAsk) | { event: "turn"; failed: boolean } | ({ event: "facts" } & ChatFacts);
 
 /** A picture in a message: its media type and its bytes in base64. */
 export interface Picture {

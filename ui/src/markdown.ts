@@ -206,14 +206,13 @@ class Writer {
         return into.appendChild(this.code(code, language));
       }
       case "FootnoteDefinition":
+      case "LinkReference":
+      case "CommentBlock":
         return;
       case "HorizontalRule":
         return into.appendChild(el("hr"));
       case "Table":
         return into.appendChild(this.table(node));
-      case "LinkReference":
-      case "CommentBlock":
-        return;
       case "HTMLBlock":
         return into.appendChild(this.html(this.#of(node)));
       default: {
@@ -402,6 +401,7 @@ class Writer {
       case "WikiEmbed":
         return into.appendChild(this.wiki(node));
       case "Remark":
+      case "Comment":
         return;
       case "Tag":
         return into.appendChild(el("span", { className: "tag", textContent: this.#of(node) }));
@@ -431,8 +431,6 @@ class Writer {
         if (/^<img\b/i.test(tag)) return into.appendChild(this.html(tag));
         return;
       }
-      case "Comment":
-        return;
       default:
         if (MARKS.has(node.name)) return;
         return into.appendChild(document.createTextNode(this.#of(node)));
@@ -494,7 +492,7 @@ class Writer {
         const made = tag === "IMG" ? this.picture(node.getAttribute("src") ?? "", node.getAttribute("alt") ?? "") : document.createElement(tag.toLowerCase());
         for (const name of ATTRIBUTES) {
           const value = node.getAttribute(name);
-          if (value !== null && made instanceof Element) made.setAttribute(name, value);
+          if (value !== null) made.setAttribute(name, value);
         }
         if (made instanceof HTMLAnchorElement) {
           const href = node.getAttribute("href") ?? "";

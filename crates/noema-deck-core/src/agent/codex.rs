@@ -8,19 +8,21 @@
 
 use std::{
     collections::HashMap,
-    env,
-    fs::{self, File},
-    io::{BufRead, BufReader, Read},
+    fs::File,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use chrono::{SecondsFormat, Utc};
 use serde::Deserialize;
 
-use super::{Agent, Launch, append, clean_title, entries, is_uuid};
-use crate::session::{Session, SessionKey};
+use super::{Agent, Launch, append, clean_title, entries, is_uuid, require_folder, session_folder};
+use crate::{
+    folder,
+    records::{self, Kept},
+    session::{Session, SessionKey, unix_seconds},
+};
 
 /// Where Codex keeps the names sessions were given, by session.
 const INDEX: &str = "session_index.jsonl";
@@ -32,20 +34,15 @@ pub(crate) const INTERACTIVE: [&str; 2] = ["cli", "vscode"];
 
 /// Codex's own folder: `$CODEX_HOME`, else `~/.codex`.
 pub fn home() -> Result<PathBuf> {
-    match env::var_os("CODEX_HOME") {
-        Some(dir) if !dir.is_empty() => Ok(dir.into()),
-        _ => Ok(env::home_dir().context("No home directory")?.join(".codex")),
-    }
+    folder::from_env("CODEX_HOME", ".codex")
 }
 
 /// Remembers each rollout as last read, as Claude Code's listing does.
 #[derive(Default)]
 pub struct Listing {
     /// Each rollout, or `None` for one that is not a session a person can resume.
-    read: HashMap<PathBuf, (Stamp, Option<Rollout>)>,
+    read: Kept<Option<Rollout>>,
 }
-
-type Stamp = (SystemTime, u64);
 
 /// What a rollout says about its session.
 #[derive(Clone)]
@@ -61,32 +58,21 @@ impl Listing {
     /// order. A machine where Codex has never run has none.
     pub fn sessions(&mut self, home: &Path) -> Result<Vec<Session>> {
         let names = names(&home.join(INDEX))?;
-        let mut found = HashMap::new();
-        for rollout in rollouts(&home.join("sessions"))? {
-            // Codex replaces a rollout with its compressed copy, so one listed
-            // a moment ago may be gone.
-            let Ok(metadata) = fs::metadata(&rollout) else { continue };
-            let stamp = (metadata.modified()?, metadata.len());
-            let known = self.read.remove(&rollout).filter(|(read, _)| *read == stamp);
-            let read = match known {
-                Some((_, read)) => read,
-                None => read_rollout(&rollout),
-            };
-            found.insert(rollout, (stamp, read));
-        }
-        self.read = found;
-        let sessions = self.read.values().filter_map(|(stamp, rollout)| {
+        let rollouts = rollouts(&home.join("sessions"))?;
+        // Codex replaces a rollout with its compressed copy, so one listed a
+        // moment ago may be gone, and is passed over.
+        let rollouts: Vec<_> = rollouts.into_iter().map(|path| (Agent::Codex, path)).collect();
+        self.read.refresh(&rollouts, |_, path| read_rollout(path))?;
+        let sessions = self.read.iter().filter_map(|(_, modified, rollout)| {
             let Rollout { id, folder, prompt } = rollout.clone()?;
             // A session nobody typed in or named is empty, and Codex does not offer it.
             let title = names.get(&id).cloned().or(prompt)?;
-            let since_epoch = stamp.0.duration_since(UNIX_EPOCH).ok();
-            let updated = since_epoch.and_then(|age| i64::try_from(age.as_secs()).ok());
             let key = SessionKey { agent: Agent::Codex, id };
             Some(Session {
                 key,
                 title,
                 folder,
-                updated: updated.unwrap_or(0),
+                updated: unix_seconds(modified),
                 host: None,
                 acp: None,
             })
@@ -105,8 +91,8 @@ impl Listing {
         let listed = self
             .read
             .iter()
-            .filter(|(_, (_, rollout))| rollout.as_ref().is_some_and(|rollout| rollout.id == id));
-        let listed: Vec<PathBuf> = listed.map(|(path, _)| path.clone()).collect();
+            .filter(|(_, _, rollout)| rollout.as_ref().is_some_and(|rollout| rollout.id == id));
+        let listed: Vec<PathBuf> = listed.map(|(path, ..)| path.to_owned()).collect();
         let found = if listed.is_empty() {
             rollouts(&home.join("sessions"))?.into_iter().filter(named).collect()
         } else {
@@ -119,7 +105,7 @@ impl Listing {
 /// Names a session the way Codex does, by adding its name to the index, where
 /// `codex resume` also finds sessions by name. Answers with the name as stored.
 pub fn rename(home: &Path, id: &str, title: &str) -> Result<String> {
-    let title = clean_title(title).context("Enter a name for the session")?;
+    let title = super::title(title)?;
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
     let record = serde_json::json!({ "id": id, "thread_name": title, "updated_at": now });
     append(&home.join(INDEX), &record)?;
@@ -133,13 +119,10 @@ const MODE: &str = "--approve-for-me";
 
 /// The command that reopens `session` in Codex's own interface.
 pub fn open(session: &Session) -> Result<Launch> {
-    let id = &session.key.id;
-    let folder = session.folder.clone().with_context(|| format!("Session {id} has no folder"))?;
-    ensure!(folder.is_dir(), "Folder {} of session {id} no longer exists", folder.display());
     Ok(Launch {
-        folder,
+        folder: session_folder(session)?,
         program: program(),
-        args: vec!["resume".into(), id.clone(), MODE.into()],
+        args: vec!["resume".into(), session.key.id.clone(), MODE.into()],
         env: Vec::new(),
     })
 }
@@ -147,7 +130,7 @@ pub fn open(session: &Session) -> Result<Launch> {
 /// The command that starts a new session in `folder`. Codex chooses the
 /// session's ID itself and stores it once it has begun.
 pub fn start(folder: &Path) -> Result<Launch> {
-    ensure!(folder.is_dir(), "{} is not a folder", folder.display());
+    require_folder(folder)?;
     let args = vec![MODE.into()];
     Ok(Launch { folder: folder.into(), program: program(), args, env: Vec::new() })
 }
@@ -228,16 +211,6 @@ pub(crate) fn every_rollout(home: &Path) -> Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// Opens a rollout to read, uncompressing one Codex has compressed.
-pub(crate) fn open_rollout(path: &Path) -> Option<Box<dyn Read>> {
-    let file = File::open(path).ok()?;
-    if path.extension().is_some_and(|extension| extension == "zst") {
-        Some(Box::new(zstd::Decoder::new(file).ok()?))
-    } else {
-        Some(Box::new(file))
-    }
-}
-
 /// Whether `path` is a rollout, `rollout-<time>-<uuid>.jsonl`, compressed or not.
 fn is_rollout(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return false };
@@ -289,7 +262,7 @@ struct Content {
 /// Reads what Deck needs from a rollout, or `None` when it is not a session
 /// a person can resume, or cannot be read.
 fn read_rollout(path: &Path) -> Option<Rollout> {
-    let mut reader = BufReader::new(open_rollout(path)?);
+    let mut reader = BufReader::new(records::open(path)?);
     let mut line = Vec::new();
     reader.read_until(b'\n', &mut line).ok()?;
     let first: First = serde_json::from_slice(&line).ok()?;
@@ -342,7 +315,10 @@ pub(crate) fn is_typed(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{
+        fs,
+        time::{Duration, SystemTime},
+    };
 
     use serde_json::{Value, json};
 

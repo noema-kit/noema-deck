@@ -18,8 +18,8 @@ use anyhow::Result;
 use serde_json::Value;
 
 use crate::{
-    agent::{Agent, codex},
-    records::{Kept, lines},
+    agent::Agent,
+    records::{self, Kept, lines},
     session::SessionKey,
 };
 
@@ -93,23 +93,17 @@ fn read(agent: Agent, path: &Path) -> Vec<PathBuf> {
     // grows while its agent works, and is read again each time it does.
     let quoted =
         |tools: &[&str]| tools.iter().map(|tool| format!("\"{tool}\"")).collect::<Vec<_>>();
-    let (source, marks): (Option<Box<dyn std::io::Read>>, Vec<String>) = match agent {
-        Agent::Claude => (open(path), quoted(&CLAUDE_TOOLS)),
-        Agent::Codex => {
-            (codex::open_rollout(path), vec!["FileChange".into(), "apply_patch".into()])
-        }
-        Agent::Antigravity => (open(path), quoted(&ANTIGRAVITY_TOOLS)),
+    let marks = match agent {
+        Agent::Claude => quoted(&CLAUDE_TOOLS),
+        Agent::Codex => vec!["FileChange".into(), "apply_patch".into()],
+        Agent::Antigravity => quoted(&ANTIGRAVITY_TOOLS),
         // An agent named in Settings keeps no record Deck reads.
-        Agent::Acp => (None, Vec::new()),
+        Agent::Acp => return found,
     };
-    if let Some(source) = source {
+    if let Some(source) = records::open(path) {
         lines(source, usize::MAX, &marks.iter().map(String::as_str).collect::<Vec<_>>(), &mut take);
     }
     found
-}
-
-fn open(path: &Path) -> Option<Box<dyn std::io::Read>> {
-    Some(Box::new(std::fs::File::open(path).ok()?))
 }
 
 /// The files written by Claude Code's tools in one record.

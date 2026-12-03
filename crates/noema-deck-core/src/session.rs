@@ -1,6 +1,9 @@
 //! Sessions as Deck sees them.
 
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -38,4 +41,10 @@ impl Session {
     pub fn kept(&self) -> bool {
         self.host.is_some() || self.acp.is_some()
     }
+}
+
+/// `time` in Unix seconds, or 0 for a time before 1970.
+pub(crate) fn unix_seconds(time: SystemTime) -> i64 {
+    let since = time.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    i64::try_from(since).unwrap_or(0)
 }

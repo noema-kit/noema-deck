@@ -4,7 +4,7 @@
 // the agents' usage (`usage.ts` draws it and the profile's figures) and what
 // this copy of Deck is.
 
-import { $, targetOf } from "./dom";
+import { $, el, targetOf } from "./dom";
 import { ACTIONS, display, keyOf, pressed, setMoved } from "./keys";
 import { apply, groundOf, look, modeOf, type Theme, themes, watch } from "./theme";
 import type { Appearance, Font, Mode, Shortcuts } from "./types";
@@ -82,14 +82,9 @@ function drawMenu() {
   menu.at = Math.min(menu.at, Math.max(0, items.length - 1));
   $("font-list").replaceChildren(
     ...items.map((item, at) => {
-      const row = document.createElement("li");
-      row.role = "option";
-      row.className = at === menu!.at ? "active" : "";
-      row.ariaSelected = String(item.family === chosen);
-      const label = Object.assign(document.createElement("span"), { textContent: item.family ?? "Theme default" });
+      const label = el("span", { textContent: item.family ?? "Theme default" });
       if (item.family) label.style.fontFamily = `"${item.family}"`;
-      row.append(label);
-      if (item.icons) row.append(Object.assign(document.createElement("small"), { textContent: "Icons" }));
+      const row = el("li", { role: "option", className: at === menu!.at ? "active" : "", ariaSelected: String(item.family === chosen) }, label, item.icons && el("small", { textContent: "Icons" }));
       row.addEventListener("pointerdown", (event) => event.preventDefault());
       row.addEventListener("click", () => pick(item));
       return row;
@@ -122,18 +117,10 @@ function menuKeys(event: KeyboardEvent) {
 
 /** A small picture of a theme: its map, a plate and its accent. */
 function card(theme: Theme) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "theme-card";
-  button.dataset.theme = theme.id;
-  const picture = document.createElement("span");
-  picture.className = "swatch";
-  picture.innerHTML = "<i></i><b></b><b></b><b></b><u></u>";
-  const name = Object.assign(document.createElement("span"), { className: "name", textContent: theme.name });
+  const picture = el("span", { className: "swatch", innerHTML: "<i></i><b></b><b></b><b></b><u></u>" });
   const modes = theme.modes.length > 1 ? "Light and dark" : `${theme.modes[0] === "dark" ? "Dark" : "Light"} only`;
-  const note = Object.assign(document.createElement("span"), { className: "note", textContent: modes });
-  button.append(picture, name, note);
-  button.title = theme.description;
+  const button = el("button", { type: "button", className: "theme-card", title: theme.description }, picture, el("span", { className: "name", textContent: theme.name }), el("span", { className: "note", textContent: modes }));
+  button.dataset.theme = theme.id;
   button.addEventListener("click", () => choose({ theme: theme.id }));
   return button;
 }
@@ -202,30 +189,24 @@ function drawKeys(note = "") {
   const groups = [...new Set(ACTIONS.map((action) => action.group))];
   $("key-list").replaceChildren(
     ...groups.flatMap((group) => {
-      const head = Object.assign(document.createElement("h3"), { textContent: group });
-      const list = document.createElement("dl");
-      list.className = "keys";
+      const head = el("h3", { textContent: group });
+      const list = el("dl", { className: "keys" });
       for (const action of ACTIONS.filter((item) => item.group === group)) {
         const key = keyOf(action.id);
-        const cap = Object.assign(document.createElement("button"), { type: "button", className: "keycap" });
-        cap.textContent = recording === action.id ? "Press a key…" : display(key);
+        const cap = el("button", { type: "button", className: "keycap", textContent: recording === action.id ? "Press a key…" : display(key), title: "Click, then press the new key" });
         cap.classList.toggle("recording", recording === action.id);
-        cap.title = "Click, then press the new key";
         cap.addEventListener("click", () => {
           recording = recording === action.id ? null : action.id;
           drawKeys();
         });
-        const row = document.createElement("div");
-        const value = document.createElement("dd");
+        const value = el("dd");
         if (key !== action.key) {
-          const back = Object.assign(document.createElement("button"), { type: "button", className: "reset", textContent: "Reset" });
-          back.title = `Put back on ${display(action.key)}`;
+          const back = el("button", { type: "button", className: "reset", textContent: "Reset", title: `Put back on ${display(action.key)}` });
           back.addEventListener("click", () => moveKey(action.id, action.key));
           value.append(back);
         }
         value.append(cap);
-        row.append(Object.assign(document.createElement("dt"), { textContent: action.label }), value);
-        list.append(row);
+        list.append(el("div", {}, el("dt", { textContent: action.label }), value));
       }
       return [head, list];
     }),
@@ -318,7 +299,7 @@ export function setupSettings({ appearance, shortcuts, fonts: installed, choices
     button.addEventListener("click", () => choose({ mode: button.dataset.mode as Mode }));
   }
   for (const [id, pick] of Object.entries(choices)) {
-    const buttons = [...document.getElementById(id)!.children] as HTMLElement[];
+    const buttons = [...$(id).children];
     const show = (now: string) => buttons.forEach((button) => button.classList.toggle("on", button.dataset.value === now));
     for (const button of buttons) button.addEventListener("click", () => show(pick(button.dataset.value)));
     show(pick());

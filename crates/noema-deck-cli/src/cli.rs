@@ -101,7 +101,7 @@ pub enum DomainCommand {
     Add {
         name: String,
         /// The parent domain.
-        #[arg(long, value_name = "STAR")]
+        #[arg(long, value_name = "DOMAIN")]
         under: Option<String>,
     },
     /// Add a folder, and the folders inside it, as a tree of domains.
@@ -109,7 +109,7 @@ pub enum DomainCommand {
         /// The folder whose own domain heads the tree.
         folder: PathBuf,
         /// The parent domain.
-        #[arg(long, value_name = "STAR")]
+        #[arg(long, value_name = "DOMAIN")]
         under: Option<String>,
         /// How many levels of folders inside it to add.
         #[arg(long, default_value_t = import::DEPTH)]

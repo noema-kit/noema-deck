@@ -80,7 +80,7 @@ mod tests {
 
         assert_eq!(store.domains()?[0].name, "Kept");
         assert_eq!(store.links()?.len(), 1);
-        assert_eq!(store.sessions_on(store.domains()?[0].id, true)?.len(), 1);
+        assert_eq!(store.sessions_on(store.domains()?[0].id)?.len(), 1);
         store.set_last_folder(Path::new("/work"))?;
         assert_eq!(store.last_folder()?, Some("/work".into()));
         // Deleting still takes links and assignments along after the renames.

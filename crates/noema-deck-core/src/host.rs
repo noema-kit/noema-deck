@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 pub use self::secret::{Secret, answer_if_asked};
 use crate::{
     agent::{self, Launch, claude},
-    chat, pane,
+    chat, folder, pane,
 };
 
 /// Seconds a host's shared connection stays open after its last use.
@@ -176,7 +176,7 @@ impl Host {
 /// there, its home when none.
 pub fn shell(host: &Host, folder: Option<&str>) -> Result<Launch> {
     let enter = format!("{ENTER} 2>/dev/null; {LOGIN} -l");
-    in_pane(host, folder.map(|folder| remote(&enter, &[folder])))
+    over(host, "-t", folder.map(|folder| remote(&enter, &[folder])))
 }
 
 /// The command that runs `command` on the host in a pane, in `folder` there:
@@ -196,12 +196,6 @@ pub fn chatting(host: &Host, folder: &str, command: &[String]) -> Result<Launch>
 fn agent_in(folder: &str, command: &[String]) -> String {
     let line = command.iter().map(|word| quoted(word)).collect::<Vec<_>>().join(" ");
     remote(&format!("{ENTER} || exit; {LOGIN} -lic \"$2\""), &[folder, &line])
-}
-
-/// `ssh` for a pane on the host, to run `command` there, or the host's login
-/// shell when none.
-fn in_pane(host: &Host, command: Option<String>) -> Result<Launch> {
-    over(host, "-t", command)
 }
 
 /// `ssh` to run `command` on the host, with a terminal there (`-t`) or none (`-T`).
@@ -261,17 +255,24 @@ fn ask_bytes(ssh: &str, host: &Host, script: &str, wait: Duration) -> Result<Vec
 /// name the person gave it there, else the last Claude Code gave. None while
 /// it has neither.
 pub fn claude_title(host: &Host, id: &str) -> Result<Option<String>> {
+    let script =
+        for_transcript(id, r#"grep -a -E '"type":"(custom-title|ai-title)"' "$f" | tail -n 20"#)?;
+    Ok(claude::title_in(&ask(host, &script, Duration::from_secs(10))?))
+}
+
+/// A script that runs `each` for the transcript of Claude Code's session
+/// `id` on a host, as `$f`, if there is one.
+fn for_transcript(id: &str, each: &str) -> Result<String> {
     // An ID is all that goes into the script, and it is letters, digits and hyphens.
     ensure!(
         id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
         "`{id}` is not a session's ID"
     );
-    let script = format!(
+    Ok(format!(
         r#"for f in "${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}"/projects/*/{id}.jsonl; do
-  [ -f "$f" ] && grep -a -E '"type":"(custom-title|ai-title)"' "$f" | tail -n 20
+  [ -f "$f" ] && {each}
 done; true"#
-    );
-    Ok(claude::title_in(&ask(host, &script, Duration::from_secs(10))?))
+    ))
 }
 
 /// Claude Code's record of a session on a host, read a stretch at a time
@@ -287,15 +288,7 @@ impl Record {
     /// The record of the session `id` on `host`, as long as it is now, or
     /// none while Claude Code keeps none there.
     pub fn open(host: &Host, id: &str) -> Result<Option<Self>> {
-        ensure!(
-            id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
-            "`{id}` is not a session's ID"
-        );
-        let script = format!(
-            r#"for f in "${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}"/projects/*/{id}.jsonl; do
-  [ -f "$f" ] && {{ wc -c < "$f"; printf '%s\n' "$f"; break; }}
-done; true"#
-        );
+        let script = for_transcript(id, r#"{ wc -c < "$f"; printf '%s\n' "$f"; break; }"#)?;
         let ssh = program();
         let found = String::from_utf8_lossy(&ask_bytes(&ssh, host, &script, ANSWER)?).into_owned();
         let mut lines = found.lines();
@@ -519,10 +512,8 @@ fn capture(
 /// one machine's name, with the `HostName`, `User` and `Port` of its block.
 /// Files the config includes are read too.
 fn configured() -> Vec<Host> {
-    let set =
-        env::var_os("NOEMA_DECK_SSH_CONFIG").filter(|file| !file.is_empty()).map(PathBuf::from);
-    set.or_else(|| Some(env::home_dir()?.join(".ssh/config")))
-        .map_or_else(Vec::new, |file| configured_in(&file))
+    folder::from_env("NOEMA_DECK_SSH_CONFIG", ".ssh/config")
+        .map_or_else(|_| Vec::new(), |file| configured_in(&file))
 }
 
 fn configured_in(file: &Path) -> Vec<Host> {

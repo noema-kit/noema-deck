@@ -6,8 +6,8 @@ How Deck is built. [Design](design.md) says what it does.
 
 ```mermaid
 flowchart LR
-    UI["ui/: map, lists, terminals, side panel, monitor and settings"] -->|map, pane, files, usage, limits, search, monitor, hosts| APP["noema-deck: desktop window"]
-    UI -->|/map, /pane, /files, /usage, /limits, /search, /monitor, /hosts| CLI["noema-deck-cli: commands and local server"]
+    UI["ui/: map, lists, terminals, side panel, monitor and settings"] -->|map, pane, chat, files, usage, limits, search, monitor, hosts, fonts| APP["noema-deck: desktop window"]
+    UI -->|/map, /pane, /chat, /files, /usage, /limits, /search, /monitor, /hosts, /fonts| CLI["noema-deck-cli: commands and local server"]
     APP --> CLI
     APP --> CORE["noema-deck-core"]
     CLI --> CORE
@@ -23,7 +23,7 @@ flowchart LR
 | `noema-deck-core` | Everything Deck knows and does. No window, no arguments, no printing. |
 | `noema-deck-cli` | The commands, what they print, and a local server that gives the interface to a browser. |
 | `noema-deck` | The Tauri window. Given a command, it hands it to the CLI library, so one program is both the app and the command-line tool. Its `notify` tells macOS, under Deck's own name, of an agent that waits or finished while the window was away; a page in a browser uses the web's notifications instead. |
-| `ui/` | HTML, CSS and TypeScript with no framework, which Vite builds into `ui/dist`. In `ui/src`, `app.ts` sends requests and fills the lists, `map.ts` runs the map and hands its drawing to the theme's painter, `theme.ts` and `settings.ts` put on and change the look, `status.ts` reads what the programs in panes say they are doing, `side.ts` runs the side panel, with `changes.ts`, `browse.ts` and `web.ts` for its sections and `panel.ts` for what they share, `editor.ts` its editor, and `markdown.ts` its Markdown with `extend.ts` for what Obsidian and Pandoc add, `math.ts` for TeX and `diagram.ts` for Mermaid, each loaded when first needed, `monitor.ts` draws the Monitor view, `hosts.ts` the hosts in the list, the palette that connects to one and their page of Settings, `agents.ts` the page of Settings that names agents speaking ACP, `chat.ts` and `compose.ts` a session's chat and its composer, `usage.ts` draws the Usage and Profile pages of Settings, `profile.ts` keeps the name and picture, `keys.ts` holds the shortcuts, `commands.ts` the command center, `types.ts` mirrors what the core answers, `turn.ts` turns a program's colours over for the other mode and softens them to a theme's tone, and `xterm.ts` names the parts of xterm.js that it does not publish. `ui/public` holds what is served as written. Each theme is a folder in `ui/themes/`. |
+| `ui/` | HTML, CSS and TypeScript with no framework, which Vite builds into `ui/dist`. In `ui/src`, `app.ts` sends requests and fills the lists, `map.ts` runs the map and hands its drawing to the theme's painter, `theme.ts` and `settings.ts` put on and change the look, `status.ts` reads what the programs in panes say they are doing, `side.ts` runs the side panel, with `changes.ts`, `browse.ts` and `web.ts` for its sections and `panel.ts` for what they share, `editor.ts` its editor, and `markdown.ts` its Markdown with `extend.ts` for what Obsidian and Pandoc add, `math.ts` for TeX and `diagram.ts` for Mermaid, each loaded when first needed, `monitor.ts` draws the Monitor view, `hosts.ts` the hosts in the list, the palette that connects to one and their page of Settings, `agents.ts` the page of Settings that names agents speaking ACP, `chat.ts` and `compose.ts` a session's chat and its composer, `usage.ts` draws the Usage and Profile pages of Settings, `profile.ts` keeps the name and picture, `keys.ts` holds the shortcuts, `commands.ts` the command center, `types.ts` mirrors what the core answers, `dom.ts` finds the page's elements and makes new ones, `tip.ts` shows tooltips, `turn.ts` turns a program's colours over for the other mode and softens them to a theme's tone, `xterm.ts` names the parts of xterm.js that it does not publish, and `selftest.ts` drives the interface for `scripts/selftest.sh`. `ui/public` holds what is served as written. Each theme is a folder in `ui/themes/`. |
 
 ## Core modules
 
@@ -33,6 +33,7 @@ flowchart LR
 | `session`, `domain` | The records Deck works with. |
 | `store` | The SQLite file: tables and upgrades, domains, assignments, settings. |
 | `import` | A folder tree turned into domains laid out on rings. |
+| `folder` | Folders as the interface shows them, with the home directory as `~`, and as a person types them. |
 | `map` | Domains, links and assignments joined with the agents' sessions. One `Request` goes in and one `Snapshot` comes out. `map::arrange` lays the domains out by depth around one centre. |
 | `pane`, `pane::keep`, `pane::served` | Panes, each running a program that a keeper process holds: on a pseudoterminal, or a chat's agent on pipes; and the ports a pane's processes listen on. |
 | `chat`, `chat::claude`, `chat::codex`, `chat::antigravity`, `chat::acp` | A session as a chat: the few events an agent's record, and what it says when it runs without a terminal, are read into; a record read a stretch at a time, here or on a host; and a driver per agent that speaks to it, one for every agent that speaks ACP. |
@@ -89,7 +90,7 @@ One SQLite file in the per-user application data directory, beside `limits.json`
 | `domain` | `id`, `name`, `x`, `y` |
 | `link` | `parent`, `child` |
 | `assignment` | `domain`, `agent`, `session` |
-| `setting` | `name`, `value`: the last folder, the panes to reopen with their keepers and layout tree, the appearance, the shortcuts moved to other keys, the profile's name and picture, the hosts added in Deck, and the sessions Deck started on hosts |
+| `setting` | `name`, `value`: the last folder, the panes to reopen with their keepers and layout tree, the appearance, the shortcuts moved to other keys, the profile's name and picture, the hosts added in Deck, the sessions Deck started on hosts, the agent the last new session started with (`last_agent`), and the agents named in Settings (`acp_agents`) |
 
 `PRAGMA user_version` counts the upgrade steps a store has had. Opening runs the ones it lacks, and refuses a store from a newer Deck.
 

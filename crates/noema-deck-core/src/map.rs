@@ -9,7 +9,7 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::SystemTime,
 };
 
 use anyhow::{Context, Result, ensure};
@@ -26,7 +26,7 @@ use crate::{
     host::{self, Host, Secret, secret},
     import,
     pane::PaneId,
-    session::{Session, SessionKey},
+    session::{Session, SessionKey, unix_seconds},
     store::{self, KeptSession, Store},
 };
 
@@ -72,8 +72,7 @@ impl From<KeptSession> for Session {
 
 /// The time now, in Unix seconds.
 fn now() -> i64 {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_secs());
-    i64::try_from(now).unwrap_or(0)
+    unix_seconds(SystemTime::now())
 }
 
 /// The start of the key a session has until its agent chooses the ID.
@@ -123,11 +122,7 @@ impl Map {
     /// Opens the store at `store`, or the per-user one, beside the agents' own
     /// sessions.
     pub fn at(store: Option<&Path>) -> Result<Self> {
-        let store = match store {
-            Some(store) => store.to_owned(),
-            None => store::default_path()?,
-        };
-        Self::open(&store, Homes::find()?)
+        Self::open(&store::path(store)?, Homes::find()?)
     }
 
     /// Where the agents keep their sessions.
@@ -149,7 +144,7 @@ impl Map {
                 self.import(&folder::from_label(&folder), parent, position, depth)?;
             }
             Request::RenameDomain { domain, name } => self.store.rename_domain(domain, &name)?,
-            Request::MoveDomain { domain, x, y } => self.store.move_domain(domain, x, y)?,
+            Request::MoveDomain { domain, x, y } => self.store.move_domains(&[(domain, x, y)])?,
             Request::Arrange => {
                 let places = arrange::arrangement(&self.store.domains()?, &self.store.links()?);
                 self.store.move_domains(&places)?;
@@ -300,8 +295,7 @@ impl Map {
                 "On a host, Deck starts Claude Code sessions for now. Codex and Antigravity choose a session's ID themselves, and Deck cannot read it there yet."
             );
             let folder = host.folder_for(folder).unwrap_or("~").to_owned();
-            let mut command = vec![claude::program()];
-            command.extend(claude::start_args(&id, name));
+            let command = claude::on_host(claude::start_args(&id, name));
             let launch = host::running(host, &folder, &command)?;
             let remote = Some((host.name.clone(), folder));
             let key = SessionKey { agent, id };
@@ -449,7 +443,7 @@ impl Map {
     /// host or agent gives, unless the person has `named` it in Deck since,
     /// or the name the person now gives it. It also counts as used just now.
     pub fn retitle(&mut self, key: &SessionKey, title: &str, named: bool) -> Result<()> {
-        let title = agent::clean_title(title).context("Enter a name for the session")?;
+        let title = agent::title(title)?;
         let kept = self.store.kept_sessions()?.into_iter().find(|kept| &kept.key == key);
         let Some(mut kept) = kept else { return Ok(()) };
         if named || !kept.named {
@@ -475,7 +469,7 @@ impl Map {
     /// A session not stored yet keeps the name until it is.
     fn rename_session(&mut self, key: &SessionKey, title: &str) -> Result<()> {
         if let Some(started) = self.started.iter_mut().find(|started| &started.key == key) {
-            let name = agent::clean_title(title).context("Enter a name for the session")?;
+            let name = agent::title(title)?;
             for session in self.sessions.iter_mut().filter(|session| &session.key == key) {
                 session.title.clone_from(&name);
             }

@@ -7,6 +7,7 @@
 // behind, so its line moves steadily and never jumps.
 
 import { $, el } from "./dom";
+import { channels } from "./turn";
 import type { PaneId, Process, Sample } from "./types";
 
 const EVERY = 2000; // Milliseconds between readings.
@@ -102,7 +103,7 @@ function round(value: number) {
 
 /** A colour written as `#rrggbb`, let through by `alpha`. */
 function faded(hex: string, alpha: number) {
-  const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+  const [r, g, b] = channels(hex);
   return `rgb(${r} ${g} ${b} / ${alpha})`;
 }
 
@@ -470,7 +471,7 @@ function drawProcesses() {
   );
   const by = chosen.sort;
   const text = by === "name" || by === "user";
-  rows.sort((a, b) => (by === "name" || by === "user" ? a[by].localeCompare(b[by]) : b[by] - a[by]) || b.cpu - a.cpu || a.pid - b.pid);
+  rows.sort((a, b) => (text ? a[by].localeCompare(b[by]) : b[by] - a[by]) || b.cpu - a.cpu || a.pid - b.pid);
 
   write($("process-count"), rows.length);
   for (const head of $("monitor-processes").tHead!.rows[0].cells) {

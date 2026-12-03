@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use chrono::DateTime;
 use serde_json::Value;
 
-use super::{By, Does, Event, Item, Noted, Row, State, Step, Task, clipped, diff};
+use super::{By, Does, Event, Item, Noted, Row, State, Step, Task, clipped, diff, millis, word};
 use crate::files::written::{ANTIGRAVITY_KEYS, ANTIGRAVITY_TOOLS};
 
 /// Reads a transcript's steps in order, remembering the calls still to be answered.
@@ -102,17 +102,11 @@ fn request(content: &str) -> String {
     inner.map_or(content, |(request, _)| request).trim().to_owned()
 }
 
-/// When a step was written, in milliseconds since 1970.
-fn millis(at: &Value) -> Option<u64> {
-    let at = DateTime::parse_from_rfc3339(at.as_str()?).ok()?;
-    u64::try_from(at.timestamp_millis()).ok()
-}
-
 /// The task list a call of `update_steps` gives.
 pub(super) fn tasks(name: &str, args: &Value) -> Option<Row> {
     let steps = args["steps"].as_array().filter(|_| name == "update_steps")?;
     let task = |step: &Value| Task {
-        text: step["title"].as_str().unwrap_or_default().to_owned(),
+        text: word(step, "title"),
         state: match step["status"].as_str() {
             Some("done" | "completed") => State::Done,
             Some("in_progress") => State::Running,
@@ -144,38 +138,27 @@ pub(super) fn step_of(name: &str, args: &Value) -> Step {
         _ => (Does::Other, None),
     };
     Step {
-        tool: name.to_owned(),
         does,
         title: title.unwrap_or_else(|| name.to_owned()),
-        state: State::Running,
-        took: None,
         input: given("CommandLine").unwrap_or_else(|| args.to_string()),
-        output: String::new(),
-        cut: false,
         path,
         line: args["StartLine"].as_u64(),
         hunks: edits(args),
-        agent: None,
-        pictures: 0,
+        ..Step::running(name)
     }
 }
 
 /// What an edit's arguments change: a target replaced, replacements in
 /// chunks, or a file written whole.
 fn edits(args: &Value) -> Vec<super::Hunk> {
-    let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
     if let Some(chunks) = args["ReplacementChunks"].as_array() {
         let chunk =
-            |chunk: &Value| diff(&text(chunk, "TargetContent"), &text(chunk, "ReplacementContent"));
+            |chunk: &Value| diff(&word(chunk, "TargetContent"), &word(chunk, "ReplacementContent"));
         return chunks.iter().flat_map(chunk).collect();
     }
-    if args["Target"].is_string() || args["TargetContent"].is_string() {
-        let (old, new) = if args["Target"].is_string() {
-            (text(args, "Target"), text(args, "Replacement"))
-        } else {
-            (text(args, "TargetContent"), text(args, "ReplacementContent"))
-        };
-        return diff(&old, &new);
+    let pairs = [("Target", "Replacement"), ("TargetContent", "ReplacementContent")];
+    if let Some((old, new)) = pairs.iter().find(|(old, _)| args[old].is_string()) {
+        return diff(&word(args, old), &word(args, new));
     }
     ["Content", "CodeContent"]
         .iter()
@@ -217,20 +200,9 @@ pub(super) fn answered(step: &mut Step, text: &str, failed: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::rows;
 
     const RECORD: &str = include_str!("../../../../scripts/stand-ins/chat/agy-record.jsonl");
-
-    pub(crate) fn rows(events: &[Event]) -> Vec<Item> {
-        let mut rows: Vec<Item> = Vec::new();
-        for event in events {
-            let Event::Item(item) = event else { continue };
-            match rows.iter_mut().find(|row| row.id == item.id) {
-                Some(row) => *row = item.clone(),
-                None => rows.push(item.clone()),
-            }
-        }
-        rows
-    }
 
     #[test]
     fn a_transcript_reads_as_what_was_said_thought_and_done() {

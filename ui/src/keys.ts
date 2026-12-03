@@ -121,8 +121,7 @@ export function pressed(event: KeyboardEvent) {
   if (mac && event.ctrlKey) parts.push("ctrl");
   if (event.altKey) parts.push("alt");
   if (shift) parts.push("shift");
-  if (held) parts.push("mod");
-  return [...parts, event.code].join("+");
+  return [...parts, "mod", event.code].join("+");
 }
 
 /** The action a key press runs, if any: in a pane, one that acts on panes comes first. */

@@ -5,10 +5,11 @@
 // `docs/themes.md`). It knows nothing of sessions or requests: `app.ts` hands it
 // domains with their links and asks it where things are.
 
+import { keep, kept } from "./dom";
 import type { Domain, DomainId } from "./types";
 
 const TAU = Math.PI * 2;
-const SAVED = "noema-deck-view"; // Where the pan and zoom are kept between runs.
+const SAVED = "view"; // Where the pan and zoom are kept between runs.
 const ZOOM = [0.2, 3] as const; // The smallest and largest scale the map takes.
 const GLIDE = 460; // Milliseconds a glide to a new view takes.
 const RING = 320; // Milliseconds the focus ring takes to close on its domain.
@@ -316,7 +317,7 @@ export class MapView {
   #restore() {
     this.view = { x: this.#width / 2, y: this.#height / 2, k: 1 };
     try {
-      const { x, y, k } = JSON.parse(localStorage.getItem(SAVED)!);
+      const { x, y, k } = JSON.parse(kept(SAVED)!);
       if (![x, y, k].every(Number.isFinite) || k < ZOOM[0] || k > ZOOM[1]) return;
       [this.view, this.fresh] = [{ x, y, k }, false];
     } catch {
@@ -431,7 +432,7 @@ export class MapView {
     if (shown === this.#shown) return;
     this.#shown = shown;
     clearTimeout(this.#saving);
-    this.#saving = setTimeout(() => localStorage.setItem(SAVED, shown), 400);
+    this.#saving = setTimeout(() => keep(SAVED, shown), 400);
   }
 
   #paintMarks(scene: Scene, painter: Painter, now: number) {

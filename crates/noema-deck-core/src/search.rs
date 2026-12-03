@@ -22,8 +22,8 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    agent::{self, Agent, Homes},
-    records::Kept,
+    agent::{Agent, Homes},
+    records::{self, Kept},
     session::SessionKey,
 };
 
@@ -103,18 +103,10 @@ impl Texts {
         Ok(hits.into_values().collect())
     }
 
-    /// Reads the files that changed since last time.
+    /// Reads the files that changed since last time. Sub-agents' transcripts
+    /// lie deeper in Claude Code's folders, and are not sessions.
     fn read(&mut self, homes: &Homes) -> Result<()> {
-        let listed = [
-            (Agent::Claude, claude::files(&homes.claude)?),
-            (Agent::Codex, agent::codex::every_rollout(&homes.codex)?),
-            (Agent::Antigravity, agent::antigravity::transcripts(&homes.antigravity)?),
-        ];
-        let mut files: Vec<_> = listed
-            .into_iter()
-            .flat_map(|(agent, paths)| paths.into_iter().map(move |path| (agent, path)))
-            .collect();
-        files.sort();
+        let files = records::files(homes, 1)?;
         self.read.refresh(&files, |agent, path| match agent {
             Agent::Claude => claude::read(path),
             Agent::Codex => codex::read(path),

@@ -6,7 +6,7 @@
 import { $, button, el, hold } from "./dom";
 import type { Editor } from "./editor";
 import type { Links } from "./markdown";
-import { fileMenu, files, icon, inside, letter, menu, menuItem, nameOf, note, parentOf, rowKeys, same, score, shared, shortPath, slash } from "./panel";
+import { fileMenu, files, icon, inside, letter, menu, menuItem, nameOf, note, parentOf, relative, rowKeys, same, score, shared, shortPath, slash } from "./panel";
 import { watch } from "./theme";
 import type { ChangeKind, Listing, OpenedFile, Stamp } from "./types";
 
@@ -430,7 +430,7 @@ async function resolve(name: string, from: string) {
   const all = await names();
   const wanted = name.trim().replace(/^\/+/, "");
   const file = /\.\w+$/.test(wanted) ? wanted : `${wanted}.md`;
-  const here = inside(from, root) ? from.slice(root.length + 1) : "";
+  const here = relative(from, root) ?? "";
   for (const path of [here ? `${here}/${file}` : file, file]) if (all.includes(path)) return `${root}/${path}`;
   const tail = `/${file.toLowerCase()}`;
   const found = all.filter((path) => `/${path.toLowerCase()}`.endsWith(tail)).sort((a, b) => a.length - b.length)[0];
@@ -460,7 +460,10 @@ async function preview(doc: Doc, text: string, again = false) {
 function placeOf(path: string) {
   const root = home();
   const folder = parentOf(path);
-  if (root && inside(folder, root)) return folder === root ? nameOf(root) : `${nameOf(root)}/${folder.slice(root.length + 1)}`;
+  if (root && inside(folder, root)) {
+    const rest = relative(folder, root);
+    return rest ? `${nameOf(root)}/${rest}` : nameOf(root);
+  }
   return shortPath(folder);
 }
 

@@ -16,6 +16,18 @@ import { coreOf } from "./xterm";
 /** How far a ground's lightness bends as it turns: on the curve x^G + y^G = 1, its own inverse, as 1 is for text. */
 const GROUND = 1.4;
 
+/** A colour written in full, as `#rrggbb`. */
+export const HEX = /^#[0-9a-f]{6}$/i;
+
+/** A colour written as `#rrggbb`, apart into red, green and blue. */
+export const channels = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+
+/** A colour, as 0xRRGGBB, apart into red, green and blue. */
+const apart = (colour: number) => [colour >> 16, (colour >> 8) & 255, colour & 255];
+
+/** Halfway between a colour's strongest channel and its weakest. */
+const lightness = (channels: number[]) => (Math.max(...channels) + Math.min(...channels)) / 2;
+
 /**
  * A colour, as 0xRRGGBB, turned over: every channel moves by the same step,
  * which keeps the hue. Text swaps how far it is from black and from white; a
@@ -23,22 +35,14 @@ const GROUND = 1.4;
  * plate turns to a faint one, not a grey one.
  */
 export function turned(colour: number, ground = false) {
-  const red = (colour >> 16) & 255;
-  const green = (colour >> 8) & 255;
-  const blue = colour & 255;
-  const [most, least] = [Math.max(red, green, blue), Math.min(red, green, blue)];
-  const light = (most + least) / 2;
+  const channels = apart(colour);
+  const [most, least] = [Math.max(...channels), Math.min(...channels)];
+  const light = lightness(channels);
   const to = ground ? 255 * (1 - (light / 255) ** GROUND) ** (1 / GROUND) : 255 - light;
   // A strong colour moves only as far as its channels allow.
   const step = Math.max(-least, Math.min(255 - most, Math.round(to - light)));
-  return ((red + step) << 16) | ((green + step) << 8) | (blue + step);
+  return channels.reduce((out, channel) => (out << 8) | (channel + step), 0);
 }
-
-/** A colour, as 0xRRGGBB, apart into red, green and blue. */
-const apart = (colour: number) => [colour >> 16, (colour >> 8) & 255, colour & 255];
-
-/** Halfway between a colour's strongest channel and its weakest. */
-const lightness = (channels: number[]) => (Math.max(...channels) + Math.min(...channels)) / 2;
 
 /**
  * How a theme softens, in one mode, the colours a program names in full: the
@@ -55,8 +59,8 @@ const NEAR = 1.25;
 
 /** A theme's tone for a mode, from the share it keeps and the terminal's ground. None where colours keep all their strength. */
 export function toneFor(keep: number | undefined, ground: string | undefined): Tone | null {
-  if (keep === undefined || keep >= 1 || !/^#[0-9a-f]{6}$/i.test(ground ?? "")) return null;
-  return { keep, ground: lightness(apart(parseInt(ground!.slice(1), 16))) };
+  if (keep === undefined || keep >= 1 || !HEX.test(ground ?? "")) return null;
+  return { keep, ground: lightness(channels(ground!)) };
 }
 
 /**
@@ -89,7 +93,7 @@ const SIXTEEN = [...NAMES, ...NAMES.map((name) => `bright${name[0].toUpperCase()
 /** A terminal theme's sixteen colours, turned over. */
 export function turnedPalette(theme: ITheme): ITheme {
   const hex = (colour: number) => `#${colour.toString(16).padStart(6, "0")}`;
-  const solid = SIXTEEN.filter((name) => /^#[0-9a-f]{6}$/i.test(theme[name] ?? ""));
+  const solid = SIXTEEN.filter((name) => HEX.test(theme[name] ?? ""));
   return Object.fromEntries(solid.map((name) => [name, hex(turned(parseInt(theme[name]!.slice(1), 16)))]));
 }
 

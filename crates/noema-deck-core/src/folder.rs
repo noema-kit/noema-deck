@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use anyhow::{Context, Result};
+
 /// A folder for display, with the home directory written as `~`.
 #[must_use]
 pub fn label(folder: &Path) -> String {
@@ -23,6 +25,14 @@ pub fn from_label(label: &str) -> PathBuf {
             home.join(rest.trim_start_matches('/'))
         }
         _ => label.into(),
+    }
+}
+
+/// The path `variable` names when it is set, else `rest` in the home folder.
+pub(crate) fn from_env(variable: &str, rest: &str) -> Result<PathBuf> {
+    match env::var_os(variable) {
+        Some(path) if !path.is_empty() => Ok(path.into()),
+        _ => Ok(env::home_dir().context("No home directory")?.join(rest)),
     }
 }
 

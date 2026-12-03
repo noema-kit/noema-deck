@@ -13,7 +13,7 @@ use std::{
     str::FromStr,
 };
 
-use anyhow::{Context, Error, Result, bail};
+use anyhow::{Context, Error, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::session::{Session, SessionKey};
@@ -191,12 +191,13 @@ pub fn start(agent: Agent, folder: &Path) -> Result<Launch> {
 
 /// `launch`, which opens or starts a session of `agent`, as a chat: with no
 /// terminal, speaking lines of JSON.
-pub fn as_chat(agent: Agent, launch: Launch) -> Result<Launch> {
+#[must_use]
+pub fn as_chat(agent: Agent, launch: Launch) -> Launch {
     match agent {
-        Agent::Claude => Ok(claude::as_chat(launch)),
-        Agent::Codex => Ok(codex::as_chat(launch)),
-        Agent::Antigravity => Ok(antigravity::as_chat(launch)),
-        Agent::Acp => Ok(launch),
+        Agent::Claude => claude::as_chat(launch),
+        Agent::Codex => codex::as_chat(launch),
+        Agent::Antigravity => antigravity::as_chat(launch),
+        Agent::Acp => launch,
     }
 }
 
@@ -216,6 +217,25 @@ pub fn for_pane(agent: Agent, launch: Launch, light: bool) -> Launch {
 pub fn clean_title(title: &str) -> Option<String> {
     let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
     (!title.is_empty()).then_some(title)
+}
+
+/// A name as [`clean_title`] gives it, or an error asking for one.
+pub(crate) fn title(title: &str) -> Result<String> {
+    clean_title(title).context("Enter a name for the session")
+}
+
+/// The folder `session` runs in, which must still be there.
+fn session_folder(session: &Session) -> Result<PathBuf> {
+    let id = &session.key.id;
+    let folder = session.folder.clone().with_context(|| format!("Session {id} has no folder"))?;
+    ensure!(folder.is_dir(), "Folder {} of session {id} no longer exists", folder.display());
+    Ok(folder)
+}
+
+/// Fails unless `folder` is a folder, as something is to start in it.
+pub(crate) fn require_folder(folder: &Path) -> Result<()> {
+    ensure!(folder.is_dir(), "{} is not a folder", folder.display());
+    Ok(())
 }
 
 /// The executable `variable` names, else `program` wherever the `PATH` finds it.

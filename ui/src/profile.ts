@@ -2,7 +2,7 @@
 // and on the Profile page, as Claude's and Codex's desktop apps show the
 // person signed in. Deck has no accounts; the core keeps both on this machine.
 
-import { $ } from "./dom";
+import { $, el, svg } from "./dom";
 import type { Profile } from "./types";
 
 const SIDE = 256; // The picture is kept this many pixels square.
@@ -42,7 +42,7 @@ function change(part: Partial<Profile>) {
 /** Fills `box` with the picture, else the name's initials, else a head. */
 function avatar(box: HTMLElement) {
   if (profile.avatar) {
-    box.replaceChildren(Object.assign(document.createElement("img"), { src: profile.avatar, alt: "" }));
+    box.replaceChildren(el("img", { src: profile.avatar, alt: "" }));
     return;
   }
   const initials = (profile.name ?? "").split(/\s+/).filter(Boolean).slice(0, 2).map((word) => [...word][0]).join("");
@@ -50,8 +50,7 @@ function avatar(box: HTMLElement) {
     box.replaceChildren(initials.toUpperCase());
     return;
   }
-  const head = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  head.setAttribute("viewBox", "0 0 16 16");
+  const head = svg("svg", { viewBox: "0 0 16 16" });
   head.innerHTML = '<circle cx="8" cy="6" r="2.6"/><path d="M3 13.5c.6-2.6 2.6-4 5-4s4.4 1.4 5 4"/>';
   box.replaceChildren(head);
 }

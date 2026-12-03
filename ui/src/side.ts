@@ -11,6 +11,7 @@ import { changesFollow, refreshChanges, setupChanges } from "./changes";
 import { $, dragging, keep, kept } from "./dom";
 import { type Context, files, inside, onChanges, parentOf, same, setChanges, shared, type SideLent } from "./panel";
 import { look, watch } from "./theme";
+import { channels, HEX } from "./turn";
 import { refreshWeb, setupWeb, showPage } from "./web";
 
 export { focusFilter, saveDoc } from "./browse";
@@ -226,7 +227,7 @@ export async function openTarget(path: string, line: number | null = null, colum
 // Colours: the terminal palette, made readable on the editor's ground as VS Code does
 
 function luminance(hex: string) {
-  const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  const [r, g, b] = channels(hex).map((c) => c / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
@@ -237,9 +238,8 @@ const contrast = (a: string, b: string) => {
 
 /** `colour` moved toward `ink` until it reads on `ground`. */
 function readable(colour: string | undefined, ground: string, ink: string) {
-  const hex = /^#[0-9a-f]{6}$/i;
-  if (!colour || !hex.test(colour) || !hex.test(ground) || !hex.test(ink)) return colour ?? "";
-  const [from, to] = [colour, ink].map((value) => [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16)));
+  if (!colour || !HEX.test(colour) || !HEX.test(ground) || !HEX.test(ink)) return colour ?? "";
+  const [from, to] = [colour, ink].map(channels);
   for (let share = 0; share <= 1; share += 0.1) {
     const mixed = `#${from.map((value, at) => Math.round(value + (to[at] - value) * share).toString(16).padStart(2, "0")).join("")}`;
     if (contrast(mixed, ground) >= 4.5) return mixed;

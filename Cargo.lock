@@ -2328,6 +2328,7 @@ dependencies = [
  "chrono",
  "clap",
  "noema-deck-core",
+ "serde",
  "serde_json",
  "tempfile",
 ]

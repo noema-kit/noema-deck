@@ -12,11 +12,13 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 
+use crate::agent;
+
 /// The program that opens a link as a click in Finder would, unless
 /// `NOEMA_DECK_OPEN` names another, as the self-test's stand-in.
 fn opener() -> String {
     let own = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
-    env::var("NOEMA_DECK_OPEN").ok().filter(|program| !program.is_empty()).unwrap_or(own.into())
+    agent::program("NOEMA_DECK_OPEN", own)
 }
 
 /// The schemes of the web addresses a link may open. Any other scheme could

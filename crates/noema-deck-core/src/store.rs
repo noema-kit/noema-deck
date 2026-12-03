@@ -18,6 +18,8 @@ use std::{
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 
+use crate::folder;
+
 pub struct Store {
     connection: Connection,
 }
@@ -46,19 +48,22 @@ impl Store {
     }
 }
 
+/// The store at `store`, else the per-user one.
+pub fn path(store: Option<&Path>) -> Result<PathBuf> {
+    store.map_or_else(default_path, |store| Ok(store.to_owned()))
+}
+
 /// The per-user store: `$NOEMA_DECK_STORE` when set, else
 /// `~/Library/Application Support/noema-deck/deck.db` on macOS and
 /// `$XDG_DATA_HOME/noema-deck/deck.db` elsewhere.
-pub fn default_path() -> Result<PathBuf> {
-    let set = |name| env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-    if let Some(path) = set("NOEMA_DECK_STORE") {
-        return Ok(path);
+fn default_path() -> Result<PathBuf> {
+    if let Some(path) = env::var_os("NOEMA_DECK_STORE").filter(|value| !value.is_empty()) {
+        return Ok(path.into());
     }
-    let home = env::home_dir().context("No home directory")?;
     let data = if cfg!(target_os = "macos") {
-        home.join("Library/Application Support")
+        env::home_dir().context("No home directory")?.join("Library/Application Support")
     } else {
-        set("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"))
+        folder::from_env("XDG_DATA_HOME", ".local/share")?
     };
     Ok(data.join("noema-deck/deck.db"))
 }

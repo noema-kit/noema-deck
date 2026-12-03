@@ -30,8 +30,8 @@ use chrono::{DateTime, Local, TimeZone};
 use serde::Serialize;
 
 use crate::{
-    agent::{self, Agent, Homes},
-    records::Kept,
+    agent::{Agent, Homes},
+    records::{self, Kept},
     session::SessionKey,
 };
 
@@ -171,21 +171,10 @@ impl Ledger {
         self.files.iter().filter_map(|(agent, path)| Some((*agent, self.read.get(path)?)))
     }
 
-    /// Reads the files that changed since last time.
+    /// Reads the files that changed since last time. Sub-agents' transcripts
+    /// lie deeper in Claude Code's folders, and their replies count too.
     fn read(&mut self, homes: &Homes) -> Result<()> {
-        let listed = [
-            (Agent::Claude, claude::files(&homes.claude)?),
-            (Agent::Codex, agent::codex::every_rollout(&homes.codex)?),
-            (Agent::Antigravity, agent::antigravity::transcripts(&homes.antigravity)?),
-        ];
-        let mut files: Vec<_> = listed
-            .into_iter()
-            .flat_map(|(agent, paths)| paths.into_iter().map(move |path| (agent, path)))
-            .collect();
-        // Read in a set order, so the same reply recorded twice always counts
-        // for the same session.
-        files.sort();
-
+        let files = records::files(homes, 4)?;
         self.read.refresh(&files, |agent, path| match agent {
             Agent::Claude => claude::read(path),
             Agent::Codex => codex::read(path),

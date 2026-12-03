@@ -130,9 +130,10 @@ impl Asker {
                     "--tools",
                     "",
                     "--strict-mcp-config",
+                    "--setting-sources",
+                    "",
+                    "--no-session-persistence",
                 ];
-                let args =
-                    [&args[..], &["--setting-sources", "", "--no-session-persistence"]].concat();
                 let quiet = [
                     ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", Some("1")),
                     ("DISABLE_TELEMETRY", Some("1")),

@@ -25,7 +25,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use chrono::DateTime;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{agent::Agent, session::SessionKey};
 
@@ -242,15 +244,15 @@ fn reply(lines: Vec<Line>, from: u64, to: u64) -> Reply {
 /// chat's events only count a message's pictures, each of which may be
 /// megabytes, and one is read when it is to be shown.
 pub fn picture(agent: Agent, record: &Source, row: &str, nth: usize, from: u64) -> Result<Picture> {
+    const GONE: &str = "The record no longer holds that picture";
+    let find = match agent {
+        Agent::Claude => claude::picture,
+        Agent::Codex => codex::picture,
+        Agent::Antigravity | Agent::Acp => bail!(GONE),
+    };
     let mut file = Record::open(record)?;
     let bytes = file.bytes(from, file.end())?;
-    lines(&bytes)
-        .find_map(|line| match agent {
-            Agent::Claude => claude::picture(line, row, nth),
-            Agent::Codex => codex::picture(line, row, nth),
-            Agent::Antigravity | Agent::Acp => None,
-        })
-        .context("The record no longer holds that picture")
+    lines(&bytes).find_map(|line| find(line, row, nth)).context(GONE)
 }
 
 /// Where a fork of the session `record` holds, from the row `row` the person
@@ -260,11 +262,19 @@ pub fn picture(agent: Agent, record: &Source, row: &str, nth: usize, from: u64) 
 pub fn fork_point(agent: Agent, record: &Source, row: &str) -> Result<Point> {
     let mut file = Record::open(record)?;
     let bytes = file.bytes(0, file.end())?;
-    match agent {
+    let point = match agent {
         Agent::Claude => claude::fork_point(lines(&bytes), row),
         Agent::Codex => codex::fork_point(lines(&bytes), row),
         Agent::Antigravity | Agent::Acp => bail!("This agent cannot fork a conversation"),
-    }
+    };
+    let Some(point) = point else {
+        bail!(if row.is_empty() {
+            "The session has nothing to fork yet"
+        } else {
+            "The record no longer holds that message"
+        })
+    };
+    Ok(point)
 }
 
 /// Where a fork holds, as [`fork_point`] finds it.
@@ -289,6 +299,27 @@ fn whole_lines(rest: &mut String, printed: &str) -> Vec<String> {
 /// The lines of `bytes` that are text.
 fn lines(bytes: &[u8]) -> impl Iterator<Item = &str> {
     bytes.split(|byte| *byte == b'\n').filter_map(|line| std::str::from_utf8(line).ok())
+}
+
+/// The text `value` holds under `key`, or none.
+fn word(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_owned()
+}
+
+/// A time written as RFC 3339, in milliseconds since 1970.
+fn millis(at: &Value) -> Option<u64> {
+    let at = DateTime::parse_from_rfc3339(at.as_str()?).ok()?;
+    u64::try_from(at.timestamp_millis()).ok()
+}
+
+/// `value` as a line to an agent.
+fn line(value: &Value) -> String {
+    format!("{value}\n")
+}
+
+/// A request's ID as an ask names it: JSON-RPC allows a number or a string.
+fn request_id(id: &Value) -> String {
+    id.as_str().map_or_else(|| id.to_string(), str::to_owned)
 }
 
 /// Whether Codex compressed the record at `path`.
@@ -462,6 +493,27 @@ pub enum Row {
     Tasks { tasks: Vec<Task> },
 }
 
+impl Step {
+    /// A step of `tool` that runs, not yet told anything more of.
+    fn running(tool: &str) -> Self {
+        Self {
+            tool: tool.to_owned(),
+            does: Does::Other,
+            title: String::new(),
+            state: State::Running,
+            took: None,
+            input: String::new(),
+            output: String::new(),
+            cut: false,
+            path: None,
+            line: None,
+            hunks: Vec::new(),
+            agent: None,
+            pictures: 0,
+        }
+    }
+}
+
 impl Row {
     /// A note in no words of the agent's own.
     #[must_use]
@@ -610,8 +662,6 @@ pub enum Answer {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Question {
     pub text: String,
-    /// A word or two that names the question.
-    pub header: String,
     pub choices: Vec<Choice>,
     /// Whether several choices may be taken.
     pub many: bool,
@@ -623,11 +673,10 @@ pub struct Choice {
     pub detail: String,
 }
 
-/// How a turn ended, and how many milliseconds it took.
+/// How a turn ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Turn {
     pub failed: bool,
-    pub took: u64,
 }
 
 /// What an agent that runs says of itself. Only what it tells anew is held.
@@ -647,8 +696,8 @@ pub struct Facts {
     pub jobs: Option<Vec<Job>>,
 }
 
-/// How many tokens of its context window the conversation takes, and what
-/// takes them, where the agent says.
+/// How many tokens of its context window the conversation takes, where the
+/// agent says.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Fill {
     pub used: u64,
@@ -676,12 +725,24 @@ pub struct Setting {
     pub choices: Vec<Offer>,
 }
 
+impl Setting {
+    fn new(name: &str, label: &str, now: Option<String>, choices: Vec<Offer>) -> Self {
+        Self { name: name.to_owned(), label: label.to_owned(), now, choices }
+    }
+}
+
 /// A value a setting may take.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Offer {
     pub value: String,
     pub label: String,
     pub detail: String,
+}
+
+impl Offer {
+    fn new(value: &str, label: &str, detail: &str) -> Self {
+        Self { value: value.to_owned(), label: label.to_owned(), detail: detail.to_owned() }
+    }
 }
 
 /// A command of the agent's own, or a skill.
@@ -696,6 +757,40 @@ pub struct Command {
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "Serde hands a field by reference")]
 fn none(count: &usize) -> bool {
     *count == 0
+}
+
+/// One of the agent's questions, with its choices, of which `many` may be taken.
+fn question(asked: &Value, many: bool) -> Question {
+    let options = asked["options"].as_array().into_iter().flatten();
+    Question {
+        text: word(asked, "question"),
+        choices: options
+            .map(|option| Choice {
+                label: word(option, "label"),
+                detail: word(option, "description"),
+            })
+            .collect(),
+        many,
+    }
+}
+
+/// What an agent said of trouble: the last few lines of it, the oldest first.
+#[derive(Default)]
+struct Said(Vec<String>);
+
+impl Said {
+    fn keep(&mut self, said: &str) {
+        if said.trim().is_empty() {
+            return;
+        }
+        self.0.push(said.trim().to_owned());
+        let over = self.0.len().saturating_sub(4);
+        self.0.drain(..over);
+    }
+
+    fn told(&self) -> Option<String> {
+        (!self.0.is_empty()).then(|| self.0.join("\n"))
+    }
 }
 
 /// An effort level as a person reads it.
@@ -738,6 +833,43 @@ fn clipped(text: &str) -> (String, bool) {
         Some((end, _)) => (text[..end].to_owned(), true),
         None => (text.to_owned(), false),
     }
+}
+
+/// The rows `events` leave on screen: each as last told, where first told,
+/// with the text added to it since.
+#[cfg(test)]
+fn rows(events: &[Event]) -> Vec<Item> {
+    let mut rows: Vec<Item> = Vec::new();
+    for event in events {
+        match event {
+            Event::Item(item) => match rows.iter_mut().find(|row| row.id == item.id) {
+                Some(row) => *row = item.clone(),
+                None => rows.push(item.clone()),
+            },
+            Event::More { id, text } => {
+                let row = rows.iter_mut().find(|row| &row.id == id).expect("more of a row told");
+                if let Row::Said { text: told, .. } | Row::Thought { text: told, .. } = &mut row.row
+                {
+                    told.push_str(text);
+                }
+            }
+            _ => {}
+        }
+    }
+    rows
+}
+
+/// The lines kept in `frames` that went `way`: "in" to the agent or "out" of it.
+#[cfg(test)]
+fn kept(frames: &str, way: &str) -> Result<Vec<Value>> {
+    let mut kept = Vec::new();
+    for line in frames.lines() {
+        let frame: Value = serde_json::from_str(line)?;
+        if frame["way"] == way {
+            kept.push(frame["line"].clone());
+        }
+    }
+    Ok(kept)
 }
 
 #[cfg(test)]

@@ -66,6 +66,8 @@ export const slash = (path: string) => path.replace(/\/+$/, "") || "/";
 export const nameOf = (path: string) => slash(path).split("/").pop() || path;
 export const parentOf = (path: string) => slash(path).replace(/\/[^/]*$/, "") || "/";
 export const inside = (path: string, folder: string) => path === folder || path.startsWith(folder === "/" ? "/" : `${slash(folder)}/`);
+/** Where `path` lies from `root`, or null when it is `root` itself or outside it. */
+export const relative = (path: string, root?: string | null) => (root && inside(path, root) && path !== root ? path.slice(slash(root).length + 1) : null);
 /** A path as the person reads it, from `~`. */
 export const shortPath = (path: string) => path.replace(/^\/Users\/[^/]+/, "~");
 
@@ -214,13 +216,12 @@ export const copy = (text: string) => navigator.clipboard?.writeText(text).then(
 /** What a right click on a file or folder offers: opening it, finding it, and copying where it is. */
 export function fileMenu(row: HTMLElement, path: string, event: MouseEvent, open?: () => unknown) {
   event.preventDefault();
-  const root = shared.context?.root;
-  const relative = root && inside(path, root) && path !== root ? path.slice(slash(root).length + 1) : null;
+  const within = relative(path, shared.context?.root);
   menu(row, [
     open ? menuItem("Open", open) : null,
     menuItem("Open in its app", () => shared.lent.outside(path)),
     menuItem("Show in Finder", () => shared.lent.outside(parentOf(path))),
     menuItem("Copy path", () => copy(path)),
-    relative ? menuItem("Copy relative path", () => copy(relative)) : null,
+    within ? menuItem("Copy relative path", () => copy(within)) : null,
   ], { x: event.clientX, y: event.clientY });
 }

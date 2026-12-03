@@ -8,10 +8,9 @@
 // The core adds every reply up by day, model and session; this file picks a
 // span and an agent, and draws the sums.
 
-import { $, el, type Part } from "./dom";
+import { $, el, keep, kept, type Part, svg } from "./dom";
 import type { Agent, DayUse, Limit, Plan, Report, Session, SessionUse, Tokens } from "./types";
 
-const SVG = "http://www.w3.org/2000/svg";
 /** The agents in the order their bars stack, bottom first. Each keeps its colour whatever is shown. */
 const ORDER: Agent[] = ["claude", "codex", "antigravity"];
 /** The spans to choose from. A year is drawn a week to a bar. */
@@ -61,12 +60,12 @@ const chosen = { tab: "overview", days: 30, agent: null as Agent | null, top: "s
 /** Takes what the pages need from `app.ts`, and fills their controls. */
 export function setupUsage(given: Lent) {
   lent = given;
-  const days = Number(kept("days"));
+  const days = Number(kept("usage-days"));
   if (SPANS.some(([span]) => span === days)) chosen.days = days;
   for (const tab of $("usage-tabs").children) tab.addEventListener("click", () => showTab(tab.dataset.tab!));
   segmented($("usage-span"), SPANS, () => chosen.days, (days) => {
     chosen.days = days;
-    keep("days", days);
+    keep("usage-days", days);
   });
   segmented($("usage-top-kind"), [["sessions", "Sessions"], ["models", "Models"]], () => chosen.top, (top) => {
     chosen.top = top;
@@ -304,18 +303,18 @@ function chart(days: string[], rows: DayUse[], all: number) {
   const band = (width - left - right) / buckets.length;
   const bar = Math.max(2, Math.min(22, band * 0.62));
 
-  const svg = node("svg", { viewBox: `0 0 ${width} ${height}`, width, height, role: "img" });
-  svg.setAttribute("aria-label", `Tokens by ${week > 1 ? "week" : "day"}`);
+  const plot = svg("svg", { viewBox: `0 0 ${width} ${height}`, width, height, role: "img" });
+  plot.setAttribute("aria-label", `Tokens by ${week > 1 ? "week" : "day"}`);
   for (let value = 0; value <= (most ? ceiling : 0); value += every) {
     const y = height - bottom - scale(value);
-    svg.append(node("line", { x1: left, x2: width - right, y1: y, y2: y, class: value ? "grid" : "base" }));
-    svg.append(node("text", { x: left - 8, y: y + 4, class: "tick", "text-anchor": "end" }, short(value)));
+    plot.append(svg("line", { x1: left, x2: width - right, y1: y, y2: y, class: value ? "grid" : "base" }));
+    plot.append(svg("text", { x: left - 8, y: y + 4, class: "tick", "text-anchor": "end" }, short(value)));
   }
   const labelled = Math.max(1, Math.ceil(buckets.length / Math.max(2, Math.floor((width - left - right) / 64))));
   buckets.forEach((bucket, at) => {
     const x = left + band * at + (band - bar) / 2;
-    const column = node("g", { class: "column" });
-    column.append(node("rect", { x: left + band * at, y: top, width: band, height: height - bottom - top, class: "hit" }));
+    const column = svg("g", { class: "column" });
+    column.append(svg("rect", { x: left + band * at, y: top, width: band, height: height - bottom - top, class: "hit" }));
     let base = height - bottom;
     const used = agents.filter((agent) => sums[at][agent] > 0);
     used.forEach((agent, index) => {
@@ -324,24 +323,23 @@ function chart(days: string[], rows: DayUse[], all: number) {
       // A two-pixel gap of the surface parts each segment from the next.
       const drawn = Math.max(1, last ? tall : tall - 2);
       const round = last ? Math.min(3, bar / 2, drawn) : 0;
-      column.append(node("path", { d: segment(x, base - tall + (last ? 0 : 2), bar, drawn, round), class: `fill ${agent}` }));
+      column.append(svg("path", { d: segment(x, base - tall + (last ? 0 : 2), bar, drawn, round), class: `fill ${agent}` }));
       base -= tall;
     });
     if (at % labelled === (buckets.length - 1) % labelled) {
-      svg.append(node("text", { x: left + band * at + band / 2, y: height - 5, class: "tick", "text-anchor": "middle" }, dateLabel(bucket[0])));
+      plot.append(svg("text", { x: left + band * at + band / 2, y: height - 5, class: "tick", "text-anchor": "middle" }, dateLabel(bucket[0])));
     }
     hover(column, () => [
       week > 1 ? `${dateLabel(bucket[0])} – ${dateLabel(bucket.at(-1)!)}` : dateLabel(bucket[0], true),
       ...used.map((agent): [Agent, number] => [agent, sums[at][agent]]),
     ]);
-    svg.append(column);
+    plot.append(column);
   });
-  box.replaceChildren(svg);
+  box.replaceChildren(plot);
 }
 
-/** A bar's segment, its top corners rounded by `round`. */
-function segment(x: number, y: number, width: number, height: number, round: number) {
-  const r = Math.max(0, round);
+/** A bar's segment, its top corners rounded by `r`. */
+function segment(x: number, y: number, width: number, height: number, r: number) {
   return `M${x} ${y + height}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + width - r}Q${x + width} ${y} ${x + width} ${y + r}V${y + height}Z`;
 }
 
@@ -456,9 +454,9 @@ function activity() {
   const step = Math.max(7, (width - left) / weeks);
   const cell = step * 0.78;
   const height = 16 + step * 7;
-  const svg = node("svg", { viewBox: `0 0 ${left + step * weeks} ${height}`, width: left + step * weeks, height, role: "img" });
-  svg.setAttribute("aria-label", "Tokens by day across the past year");
-  ["Mon", "Wed", "Fri"].forEach((name, at) => svg.append(node("text", { x: 0, y: 16 + step * (at * 2) + cell - 1, class: "tick" }, name)));
+  const plot = svg("svg", { viewBox: `0 0 ${left + step * weeks} ${height}`, width: left + step * weeks, height, role: "img" });
+  plot.setAttribute("aria-label", "Tokens by day across the past year");
+  ["Mon", "Wed", "Fri"].forEach((name, at) => plot.append(svg("text", { x: 0, y: 16 + step * (at * 2) + cell - 1, class: "tick" }, name)));
   let [month, labelled] = [-1, -3];
   for (let at = 0; at < weeks * 7; at += 1) {
     const date = new Date(first.getTime() + at * DAY);
@@ -469,17 +467,17 @@ function activity() {
     if (row === 0 && date.getMonth() !== month) {
       month = date.getMonth();
       if ((column > 0 || date.getDate() <= 7) && column - labelled >= 3 && column < weeks - 2) {
-        svg.append(node("text", { x: left + column * step, y: 9, class: "tick" }, date.toLocaleDateString(undefined, { month: "short" })));
+        plot.append(svg("text", { x: left + column * step, y: 9, class: "tick" }, date.toLocaleDateString(undefined, { month: "short" })));
         labelled = column;
       }
     }
     const day = dayOf(date);
     const value = sums.get(day) ?? 0;
-    const square = node("rect", { x: left + column * step, y: 16 + row * step, width: cell, height: cell, rx: cell * 0.3, class: `day shade-${shade(value)}` });
+    const square = svg("rect", { x: left + column * step, y: 16 + row * step, width: cell, height: cell, rx: cell * 0.3, class: `day shade-${shade(value)}` });
     hover(square, () => [dateLabel(day, true), ["", value]]);
-    svg.append(square);
+    plot.append(square);
   }
-  box.replaceChildren(svg);
+  box.replaceChildren(plot);
 }
 
 // The hover note
@@ -543,29 +541,4 @@ function since(seconds: number) {
   if (minutes < 120) return `${Math.round(minutes)} minutes ago`;
   if (minutes < 48 * 60) return `${Math.round(minutes / 60)} hours ago`;
   return `${Math.round(minutes / 1440)} days ago`;
-}
-
-// Elements
-
-function node(tag: string, attributes: Record<string, string | number> = {}, text?: string) {
-  const made = document.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(attributes)) made.setAttribute(name, String(value));
-  if (text !== undefined) made.textContent = text;
-  return made;
-}
-
-function keep(name: string, value: string | number) {
-  try {
-    localStorage.setItem(`noema-deck-usage-${name}`, String(value));
-  } catch {
-    // The choice holds for this run only.
-  }
-}
-
-function kept(name: string) {
-  try {
-    return localStorage.getItem(`noema-deck-usage-${name}`);
-  } catch {
-    return null;
-  }
 }

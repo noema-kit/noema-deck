@@ -67,19 +67,19 @@ impl Store {
         Ok(assignments)
     }
 
-    /// The distinct sessions on `domain`, and on every subdomain when
-    /// `nested` is set. With it set, their number is the domain's count.
-    pub fn sessions_on(&self, domain: DomainId, nested: bool) -> Result<Vec<SessionKey>> {
+    /// The distinct sessions on `domain` and on every subdomain. Their number
+    /// is the domain's count.
+    pub fn sessions_on(&self, domain: DomainId) -> Result<Vec<SessionKey>> {
         self.require(domain)?;
         let mut statement = self.connection.prepare(
             "WITH RECURSIVE under (id) AS (
                  SELECT ?1
                  UNION
-                 SELECT link.child FROM link JOIN under ON link.parent = under.id WHERE ?2)
+                 SELECT link.child FROM link JOIN under ON link.parent = under.id)
              SELECT DISTINCT agent, session FROM assignment
              WHERE domain IN (SELECT id FROM under) ORDER BY agent, session",
         )?;
-        let mut rows = statement.query((domain, nested))?;
+        let mut rows = statement.query([domain])?;
         let mut sessions = Vec::new();
         while let Some(row) = rows.next()? {
             sessions.push(session_key(row)?);
@@ -117,14 +117,13 @@ mod tests {
         store.assign(shared, &session("c"))?;
         store.assign(shared, &session("c"))?;
 
-        assert_eq!(store.sessions_on(top, false)?, [session("a")]);
-        assert_eq!(store.sessions_on(top, true)?, [session("a"), session("b"), session("c")]);
-        assert_eq!(store.sessions_on(right, true)?, [session("b"), session("c")]);
-        assert!(store.sessions_on(DomainId::new(99), true).is_err());
+        assert_eq!(store.sessions_on(top)?, [session("a"), session("b"), session("c")]);
+        assert_eq!(store.sessions_on(right)?, [session("b"), session("c")]);
+        assert!(store.sessions_on(DomainId::new(99)).is_err());
         assert!(store.assign(DomainId::new(99), &session("a")).is_err());
 
         store.unassign(shared, &session("b"))?;
-        assert_eq!(store.sessions_on(right, true)?, [session("c")]);
+        assert_eq!(store.sessions_on(right)?, [session("c")]);
         assert!(store.unassign(shared, &session("b")).is_err());
         assert_eq!(store.assignments()?.len(), 3);
         Ok(())

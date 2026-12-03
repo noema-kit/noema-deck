@@ -23,7 +23,7 @@ impl Named {
     /// written as the person would type it, as `FOO=1 opencode acp`. The
     /// shell becomes a simple command's program itself.
     pub fn launch(&self, folder: &Path) -> Result<Launch> {
-        ensure!(folder.is_dir(), "{} is not a folder", folder.display());
+        super::require_folder(folder)?;
         Ok(Launch {
             folder: folder.to_owned(),
             program: "/bin/sh".into(),

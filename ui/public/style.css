@@ -419,8 +419,6 @@ input:not([type="checkbox"]):focus-visible, select:focus-visible { outline: none
 /* While the pointer or the keyboard is on a row, its tools take the place of
    its count or time, so the two never overlap. */
 .node .tools { display: none; flex: none; gap: 2px; margin-right: -4px; }
-.node .tools button { width: 26px; height: 26px; }
-.node .tools button svg { width: 16px; height: 16px; }
 .node:hover .tools, .node:focus-within .tools { display: flex; }
 .node:hover .meta, .node:focus-within .meta { display: none; }
 
@@ -1377,7 +1375,7 @@ body.side-wide #side-edge { display: none; }
 .markdown h2 { padding-bottom: 0.25em; border-bottom: 1px solid var(--line); font-size: 1.4em; }
 .markdown h3 { font-size: 1.15em; }
 .markdown h4 { font-size: 1em; }
-.markdown p, .markdown ul, .markdown ol, .markdown pre, .markdown table, .markdown blockquote { margin: 0 0 1em; }
+.markdown p, .markdown ul, .markdown ol, .markdown table, .markdown blockquote { margin: 0 0 1em; }
 .markdown ul, .markdown ol { padding-left: 1.5em; }
 .markdown li + li { margin-top: 0.25em; }
 .markdown li > p { margin: 0; }
@@ -1709,10 +1707,10 @@ svg.agent.shell { color: var(--muted); }
 
 #font-preview { margin: 0; padding: 16px 18px; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; white-space: pre; -webkit-user-select: text; user-select: text; }
 
-  top: 0;
-  left: 0;
 #ghost {
   position: fixed;
+  top: 0;
+  left: 0;
   z-index: 9;
   max-width: 260px;
   padding: 4px 10px;

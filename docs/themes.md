@@ -65,4 +65,4 @@ A **scene** (`Scene`) is one frame: `ctx`, `width`, `height`, `ratio`, `view`, `
 2. Change the manifest, the tokens and the painter.
 3. Choose it in Settings, under Appearance (⌘,).
 
-Themes are part of the interface and run with its rights. Loading themes from outside the app is planned.
+Themes are part of the interface and run with its rights.

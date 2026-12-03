@@ -33,15 +33,15 @@
 
 use std::collections::HashMap;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use chrono::{DateTime, Local, TimeDelta};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    About, Answer, Ask, By, Choice, Command, Does, Driver, Event, Facts, Fill, Hunk, Item, Job,
-    Noted, Offer, Picture, Point, Question, Row, Setting, State, Step, Task, Turn, clipped,
-    effort_label,
+    About, Answer, Ask, By, Command, Does, Driver, Event, Facts, Fill, Hunk, Item, Job, Noted,
+    Offer, Picture, Point, Row, Said, Setting, State, Step, Task, Turn, clipped, effort_label,
+    line, millis, question, word,
 };
 use crate::files::written::{CLAUDE_KEYS, CLAUDE_TOOLS};
 
@@ -115,11 +115,8 @@ impl Decoder {
             Some("control_request") => ask(&line).into_iter().collect(),
             Some("system") if line["subtype"] == "compact_boundary" => {
                 let note = item(line["uuid"].as_str(), &line, Row::note(Noted::Compacted));
-                self.compacted = note.clone().and_then(|note| match note {
-                    Event::Item(note) => Some(Box::new(note)),
-                    _ => None,
-                });
-                note.into_iter().collect()
+                self.compacted = note.clone().map(Box::new);
+                note.map(Event::Item).into_iter().collect()
             }
             // What a command printed, as a record keeps it of an agent that ran as a chat.
             Some("system") if line["subtype"] == "local_command" => {
@@ -129,12 +126,10 @@ impl Decoder {
                     text,
                     pictures: 0,
                 });
-                row.and_then(|row| item(line["uuid"].as_str(), &line, row)).into_iter().collect()
+                let told = row.and_then(|row| item(line["uuid"].as_str(), &line, row));
+                told.map(Event::Item).into_iter().collect()
             }
-            Some("result") => vec![Event::Turn(Turn {
-                failed: line["is_error"] == true,
-                took: line["duration_ms"].as_u64().unwrap_or_default(),
-            })],
+            Some("result") => vec![Event::Turn(Turn { failed: line["is_error"] == true })],
             Some("rate_limit_event") => self.limit(&line).into_iter().collect(),
             _ => Vec::new(),
         }
@@ -164,7 +159,7 @@ impl Decoder {
                 .format(if soon { " · resets %-I:%M %p" } else { " · resets %a %-I:%M %p" })
                 .to_string();
         }
-        item(line["uuid"].as_str(), line, Row::Note { note: Noted::Limit, text })
+        item(line["uuid"].as_str(), line, Row::Note { note: Noted::Limit, text }).map(Event::Item)
     }
 
     /// The blocks of one of the agent's messages.
@@ -196,12 +191,12 @@ impl Decoder {
                         },
                     });
                     let row = Row::Tasks { tasks: tasks.collect() };
-                    events.extend(item(block["id"].as_str(), line, row));
+                    events.extend(item(block["id"].as_str(), line, row).map(Event::Item));
                     continue;
                 }
                 Some("tool_use") => {
                     let row = Row::Step(step(&word(block, "name"), &block["input"]));
-                    if let Some(Event::Item(step)) = item(block["id"].as_str(), line, row) {
+                    if let Some(step) = item(block["id"].as_str(), line, row) {
                         self.running.insert(step.id.clone(), step.clone());
                         events.push(Event::Item(step));
                     }
@@ -209,7 +204,7 @@ impl Decoder {
                 }
                 _ => continue,
             };
-            events.extend(item(Some(&format!("{id}:{place}")), line, row));
+            events.extend(item(Some(&format!("{id}:{place}")), line, row).map(Event::Item));
         }
         events
     }
@@ -251,7 +246,7 @@ impl Decoder {
                 self::typed(&said).or_else(|| (pictures > 0).then(|| (By::You, String::new())));
             said.map(|(by, text)| Row::Said { by, text, pictures })
         };
-        events.extend(row.and_then(|row| item(line["uuid"].as_str(), line, row)));
+        events.extend(row.and_then(|row| item(line["uuid"].as_str(), line, row)).map(Event::Item));
         events
     }
 
@@ -276,7 +271,8 @@ impl Decoder {
     /// The step a `tool_result` block ends, with what it answered.
     fn result(&mut self, block: &Value, line: &Value) -> Option<Event> {
         let mut ended = self.running.remove(block["tool_use_id"].as_str()?)?;
-        let took = millis(line).zip(ended.at).map(|(end, start)| end.saturating_sub(start));
+        let took =
+            millis(&line["timestamp"]).zip(ended.at).map(|(end, start)| end.saturating_sub(start));
         if let Row::Step(step) = &mut ended.row {
             step.state = if block["is_error"] == true { State::Failed } else { State::Done };
             step.took = took;
@@ -313,7 +309,7 @@ impl Decoder {
                     // A tool's input streams as broken JSON; the call comes whole a moment later.
                     _ => return Vec::new(),
                 };
-                item(Some(&id), line, row)
+                item(Some(&id), line, row).map(Event::Item)
             }
             Some("content_block_delta") => {
                 let delta = &event["delta"];
@@ -332,19 +328,9 @@ impl Decoder {
 }
 
 /// A row under `id`, made when `line` says, by the sub-agent it names if one did.
-fn item(id: Option<&str>, line: &Value, row: Row) -> Option<Event> {
+fn item(id: Option<&str>, line: &Value, row: Row) -> Option<Item> {
     let within = line["parent_tool_use_id"].as_str().map(str::to_owned);
-    Some(Event::Item(Item { id: id?.to_owned(), within, at: millis(line), row }))
-}
-
-/// When a line was written, in milliseconds since 1970.
-fn millis(line: &Value) -> Option<u64> {
-    let at = DateTime::parse_from_rfc3339(line["timestamp"].as_str()?).ok()?;
-    u64::try_from(at.timestamp_millis()).ok()
-}
-
-fn word(value: &Value, key: &str) -> String {
-    value[key].as_str().unwrap_or_default().to_owned()
+    Some(Item { id: id?.to_owned(), within, at: millis(&line["timestamp"]), row })
 }
 
 /// What a typed message reads as, and whose word it is: the person's text, a
@@ -438,27 +424,21 @@ fn step(tool: &str, input: &Value) -> Step {
         _ => (Does::Other, tool.strip_prefix("mcp__").map(|name| name.replace("__", " · "))),
     };
     Step {
-        tool: tool.to_owned(),
         does,
         title: title.unwrap_or_else(|| tool.to_owned()),
-        state: State::Running,
-        took: None,
         input: given("command").unwrap_or_else(|| input.to_string()),
-        output: String::new(),
-        cut: false,
         path,
         line: input["offset"].as_u64(),
-        hunks: Vec::new(),
-        agent: None,
-        pictures: 0,
+        ..Step::running(tool)
     }
 }
 
 /// The ID of the agent's last message before the person said the row `row`,
 /// which Claude Code resumes a fork up to, and none before the first; with
 /// no row, its last message of all, for a fork of the whole session. The
-/// fork goes on with the session's own model.
-pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) -> Result<Point> {
+/// fork goes on with the session's own model. Nothing where `lines` hold no
+/// such message.
+pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) -> Option<Point> {
     #[derive(Deserialize)]
     struct Head<'a> {
         #[serde(rename = "type")]
@@ -470,21 +450,14 @@ pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) ->
     let mut last = None;
     for head in lines.filter_map(|line| serde_json::from_str::<Head>(line).ok()) {
         if !row.is_empty() && head.uuid == Some(row) {
-            return Ok(Point { last, ran: Vec::new() });
+            return Some(Point { last, ran: Vec::new() });
         }
         if head.kind == Some("assistant") && !head.aside {
             last = head.uuid.map(str::to_owned);
         }
     }
     // No row is the whole session, through the agent's last message.
-    if row.is_empty() && last.is_some() {
-        return Ok(Point { last, ran: Vec::new() });
-    }
-    bail!(if row.is_empty() {
-        "The session has nothing to fork yet"
-    } else {
-        "The record no longer holds that message"
-    })
+    (row.is_empty() && last.is_some()).then(|| Point { last, ran: Vec::new() })
 }
 
 /// What a tool answered: a string, or the text of its blocks.
@@ -514,19 +487,9 @@ fn ask(line: &Value) -> Option<Event> {
         return None;
     }
     let about = if request["tool_name"] == "AskUserQuestion" {
-        let question = |question: &Value| Question {
-            text: word(question, "question"),
-            header: word(question, "header"),
-            choices: (question["options"].as_array().into_iter().flatten())
-                .map(|option| Choice {
-                    label: word(option, "label"),
-                    detail: word(option, "description"),
-                })
-                .collect(),
-            many: question["multiSelect"] == true,
-        };
         let asked = request["input"]["questions"].as_array().into_iter().flatten();
-        About::Question { questions: asked.map(question).collect() }
+        let questions = asked.map(|asked| question(asked, asked["multiSelect"] == true));
+        About::Question { questions: questions.collect() }
     } else if request["tool_name"] == "ExitPlanMode" {
         About::Plan { plan: word(&request["input"], "plan") }
     } else {
@@ -572,7 +535,7 @@ pub struct Live {
     /// What the agent asked and nobody has answered, by the request's ID.
     asks: HashMap<String, Value>,
     /// The last lines it printed that were no frame.
-    said: Vec<String>,
+    said: Said,
     /// The models it offers.
     models: Vec<Model>,
     /// What it runs with now, as far as it has said.
@@ -618,8 +581,7 @@ impl Driver for Live {
                     let error = serde_json::json!({ "subtype": "error", "request_id": id, "error": "Deck does not answer this" });
                     let refusal =
                         serde_json::json!({ "type": "control_response", "response": error });
-                    back += &refusal.to_string();
-                    back.push('\n');
+                    back += &super::line(&refusal);
                 }
                 // A turn that ends leaves nothing asked.
                 Ok(frame) if frame["type"] == "result" => self.asks.clear(),
@@ -641,11 +603,7 @@ impl Driver for Live {
                 }
                 Ok(frame) => events.extend(self.facts(&frame)),
                 Err(_) if line.trim().is_empty() => {}
-                Err(_) => {
-                    self.said.push(line.trim().to_owned());
-                    let over = self.said.len().saturating_sub(4);
-                    self.said.drain(..over);
-                }
+                Err(_) => self.said.keep(&line),
             }
             events.extend(told);
         }
@@ -659,7 +617,7 @@ impl Driver for Live {
     }
 
     fn said(&self) -> Option<String> {
-        (!self.said.is_empty()).then(|| self.said.join("\n"))
+        self.said.told()
     }
 
     fn send(&mut self, text: &str, pictures: &[Picture]) -> (String, Vec<Event>) {
@@ -675,8 +633,8 @@ impl Driver for Live {
             said.into_iter().chain(pictures.iter().map(picture)).collect()
         };
         let message = serde_json::json!({ "role": "user", "content": content });
-        let line = serde_json::json!({ "type": "user", "message": message, "parent_tool_use_id": null, "session_id": "" });
-        (format!("{line}\n"), Vec::new())
+        let said = serde_json::json!({ "type": "user", "message": message, "parent_tool_use_id": null, "session_id": "" });
+        (line(&said), Vec::new())
     }
 
     /// Claude Code tells a setting again once it has changed it.
@@ -692,9 +650,9 @@ impl Driver for Live {
         };
         // The answer names only its request, so the request names what it changes.
         let id = format!("set:{name}:{value}");
-        let line =
+        let asked =
             serde_json::json!({ "type": "control_request", "request_id": id, "request": request });
-        Ok((format!("{line}\n"), Vec::new()))
+        Ok((line(&asked), Vec::new()))
     }
 
     fn stop(&mut self) -> String {
@@ -703,8 +661,8 @@ impl Driver for Live {
 
     fn halt(&mut self, job: &str) -> Result<String> {
         let request = serde_json::json!({ "subtype": "stop_task", "task_id": job });
-        let line = serde_json::json!({ "type": "control_request", "request_id": format!("halt:{job}"), "request": request });
-        Ok(format!("{line}\n"))
+        let asked = serde_json::json!({ "type": "control_request", "request_id": format!("halt:{job}"), "request": request });
+        Ok(line(&asked))
     }
 
     /// Asks first which files would go back, as only that answer names them.
@@ -743,7 +701,7 @@ impl Driver for Live {
         };
         let reply =
             serde_json::json!({ "subtype": "success", "request_id": id, "response": response });
-        Ok(format!("{}\n", serde_json::json!({ "type": "control_response", "response": reply })))
+        Ok(line(&serde_json::json!({ "type": "control_response", "response": reply })))
     }
 }
 
@@ -848,26 +806,16 @@ impl Live {
     /// offer by its own.
     fn settings(&self) -> Vec<Setting> {
         let runs = self.models.iter().find(|model| Some(&model.resolved) == self.model.as_ref());
-        let offer = |value: &str, label: &str, detail: &str| Offer {
-            value: value.to_owned(),
-            label: label.to_owned(),
-            detail: detail.to_owned(),
-        };
-        let setting = |name: &str, label: &str, now: Option<String>, choices| Setting {
-            name: name.to_owned(),
-            label: label.to_owned(),
-            now,
-            choices,
-        };
         // A model thinks as hard as it is told only if it has levels to be told.
         let efforts = runs.map_or(&[][..], |model| &model.efforts);
-        let efforts = efforts.iter().map(|level| offer(level, &effort_label(level), ""));
+        let efforts = efforts.iter().map(|level| Offer::new(level, &effort_label(level), ""));
         let named = runs.map(|model| model.offer.value.clone()).or(self.model.clone());
-        let modes = MODES.iter().map(|(value, label, detail)| offer(value, label, detail));
+        let modes = MODES.iter().map(|(value, label, detail)| Offer::new(value, label, detail));
+        let offered = self.models.iter().map(|m| m.offer.clone()).collect();
         vec![
-            setting("model", "Model", named, self.models.iter().map(|m| m.offer.clone()).collect()),
-            setting("effort", "Effort", self.effort.clone(), efforts.collect()),
-            setting("mode", "Mode", self.mode.clone(), modes.collect()),
+            Setting::new("model", "Model", named, offered),
+            Setting::new("effort", "Effort", self.effort.clone(), efforts.collect()),
+            Setting::new("mode", "Mode", self.mode.clone(), modes.collect()),
         ]
     }
 }
@@ -877,11 +825,11 @@ impl Live {
 fn models(offered: &Value) -> Vec<Model> {
     let all: Vec<Model> = (offered.as_array().into_iter().flatten())
         .map(|model| Model {
-            offer: Offer {
-                value: word(model, "value"),
-                label: word(model, "displayName"),
-                detail: word(model, "description"),
-            },
+            offer: Offer::new(
+                &word(model, "value"),
+                &word(model, "displayName"),
+                &word(model, "description"),
+            ),
             resolved: word(model, "resolvedModel"),
             efforts: (model["supportedEffortLevels"].as_array().into_iter().flatten())
                 .filter_map(|level| level.as_str().map(str::to_owned))
@@ -913,10 +861,7 @@ fn rewind(number: u64, row: &str, dry: bool) -> String {
     let request =
         serde_json::json!({ "subtype": "rewind_files", "user_message_id": row, "dry_run": dry });
     let id = format!("restore:{number}{}", if dry { ":dry" } else { "" });
-    format!(
-        "{}\n",
-        serde_json::json!({ "type": "control_request", "request_id": id, "request": request })
-    )
+    line(&serde_json::json!({ "type": "control_request", "request_id": id, "request": request }))
 }
 
 /// The commands an agent tells, without those it keeps for itself.
@@ -936,14 +881,14 @@ mod tests {
     use anyhow::{Result, bail};
 
     use super::*;
-    use crate::chat::Driver;
+    use crate::chat::{Driver, kept, rows};
 
     /// One short real turn, kept twice: what the agent printed in its
     /// structured mode, and what it wrote to its record.
     const FRAMES: &str = include_str!("../../../../scripts/stand-ins/chat/claude.jsonl");
     const RECORD: &str = include_str!("../../../../scripts/stand-ins/chat/claude-record.jsonl");
 
-    /// What the lines of `text` tell, read in order.
+    /// What `lines` tell, read in order.
     fn read<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Event> {
         let mut decoder = Decoder::default();
         lines.flat_map(|line| decoder.read(line)).collect()
@@ -956,27 +901,7 @@ mod tests {
 
     /// What the agent printed in the kept frames.
     fn printed() -> Result<Vec<String>> {
-        let mut printed = Vec::new();
-        for line in FRAMES.lines() {
-            let kept: Value = serde_json::from_str(line)?;
-            if kept["way"] == "out" {
-                printed.push(kept["line"].to_string());
-            }
-        }
-        Ok(printed)
-    }
-
-    /// The rows `events` leave on screen: each as last told, where first told.
-    fn rows(events: &[Event]) -> Vec<Item> {
-        let mut rows: Vec<Item> = Vec::new();
-        for event in events {
-            let Event::Item(told) = event else { continue };
-            match rows.iter_mut().find(|row| row.id == told.id) {
-                Some(row) => *row = told.clone(),
-                None => rows.push(told.clone()),
-            }
-        }
-        rows
+        Ok(kept(FRAMES, "out")?.iter().map(Value::to_string).collect())
     }
 
     fn step_of(item: &Item) -> Option<&Step> {
@@ -1074,8 +999,8 @@ mod tests {
         };
         let [asked] = &questions[..] else { bail!("one question, not {}", questions.len()) };
         assert_eq!(
-            (asked.text.as_str(), asked.header.as_str(), asked.many),
-            ("Which word should I add to notes.txt?", "Word", false)
+            (asked.text.as_str(), asked.many),
+            ("Which word should I add to notes.txt?", false)
         );
         assert_eq!(
             asked.choices.iter().map(|choice| choice.label.as_str()).collect::<Vec<_>>(),
@@ -1096,7 +1021,7 @@ mod tests {
             );
         }
 
-        assert_eq!(events.last(), Some(&Event::Turn(Turn { failed: false, took: 8902 })));
+        assert_eq!(events.last(), Some(&Event::Turn(Turn { failed: false })));
         Ok(())
     }
 
@@ -1525,22 +1450,22 @@ mod tests {
     }
 
     #[test]
-    fn a_fork_resumes_up_to_the_agents_last_message_before_the_row() -> Result<()> {
+    fn a_fork_resumes_up_to_the_agents_last_message_before_the_row() {
         let lines = [
             r#"{"type":"user","uuid":"u1","message":{"content":"First"}}"#,
             r#"{"type":"assistant","uuid":"a1","message":{"id":"m1","content":[]}}"#,
             r#"{"type":"assistant","uuid":"s1","isSidechain":true,"message":{"id":"m2","content":[]}}"#,
             r#"{"type":"user","uuid":"u2","message":{"content":"Second"}}"#,
         ];
-        assert_eq!(fork_point(lines.into_iter(), "u2")?.last, Some("a1".into()));
-        assert_eq!(fork_point(lines.into_iter(), "u1")?, Point::default());
-        assert!(fork_point(lines.into_iter(), "u9").is_err());
+        let last = |row: &str| fork_point(lines.into_iter(), row).map(|point| point.last);
+        assert_eq!(last("u2"), Some(Some("a1".into())));
+        assert_eq!(fork_point(lines.into_iter(), "u1"), Some(Point::default()));
+        assert_eq!(last("u9"), None);
         // No row forks the whole session, through the agent's last message.
-        assert_eq!(fork_point(lines.into_iter(), "")?.last, Some("a1".into()));
-        assert!(fork_point(lines[..1].iter().copied(), "").is_err());
+        assert_eq!(last(""), Some(Some("a1".into())));
+        assert!(fork_point(lines[..1].iter().copied(), "").is_none());
         let args = crate::agent::claude::fork_args("p1", Some("a1"));
         assert_eq!(args, ["--resume", "p1", "--fork-session", "--resume-session-at", "a1"]);
         assert!(crate::agent::claude::fork_args("p1", None).is_empty());
-        Ok(())
     }
 }

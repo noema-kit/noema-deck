@@ -5,23 +5,12 @@
 //! output, is kept. Sub-agents keep transcripts of their own inside the
 //! session's folder, under the session's ID.
 
-use std::{
-    fs::File,
-    path::{Path, PathBuf},
-};
+use std::{fs::File, path::Path};
 
-use anyhow::Result;
 use serde::Deserialize;
 
 use super::{Records, Reply, Tokens, seconds};
-use crate::records::{lines, walk};
-
-/// Every transcript under `projects`, sub-agents' included.
-pub(super) fn files(projects: &Path) -> Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    walk(projects, ".jsonl", 4, &mut found)?;
-    Ok(found)
-}
+use crate::records::lines;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,6 +78,8 @@ pub(super) fn read(path: &Path) -> Records {
 #[cfg(test)]
 mod tests {
     use std::fs;
+
+    use anyhow::Result;
 
     use super::*;
 

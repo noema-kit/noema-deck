@@ -6,7 +6,7 @@
 import { address, type Message, makeComposer } from "./compose";
 import { button, type Child, el } from "./dom";
 import type { Links } from "./markdown";
-import { counts, inside, nameOf, shortPath, slash } from "./panel";
+import { counts, nameOf, relative, shortPath, slash } from "./panel";
 import type { ChatAnswer, ChatAsk, ChatEvent, ChatItem, ChatJob, ChatReply, ChatStep, Picture, Plan } from "./types";
 
 /** What a chat needs of the page. */
@@ -149,6 +149,9 @@ function changed(steps: Step[]) {
 
 const isStep = (item: ChatItem): item is Step => item.row === "step";
 
+/** Lines led by a space, `-` or `+`, drawn as a hunk with what was added and taken away marked. */
+const hunkOf = (lines: string[]) => el("div", { className: "hunk" }, ...lines.map((line) => el("div", { className: line.startsWith("+") ? "plus" : line.startsWith("-") ? "minus" : "", textContent: line || " " })));
+
 /** What an edit would change, as lines led by a space, `-` or `+`: its hunks where the agent told them, else what its input replaces or writes. */
 function proposed(step: Step) {
   const told = (step.hunks ?? []).flatMap((hunk) => hunk.lines);
@@ -251,11 +254,11 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   jump.hidden = true;
   foot.prepend(jump);
   const node = el("div", { className: "chat", hidden: true }, scroll, foot);
+  // Whether it shows: it, its pane and the terminal view are hidden only so, and asking costs no layout.
+  const inSight = () => node.isConnected && !node.closest("[hidden]");
   const items = new Map<string, ChatItem>(); // Every row told, by its ID.
   let order: string[] = []; // Their IDs, as the record has them.
   const unfolded = new Set<string>(); // The work lines and steps that are open, by ID, so a row drawn again stays as it was.
-  // Whether it shows: it, its pane and the terminal view are hidden only so, and asking costs no layout.
-  const inSight = () => node.isConnected && !node.closest("[hidden]");
   const made = new Map<string, { shows: string; node: HTMLElement }>(); // What is drawn, by key, with what it was drawn from.
   let place: { from: number; turn: number; to: number } | null = null; // Where what was read lies in the record.
   let busy = false;
@@ -311,7 +314,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   const home = folder ? slash(shortPath(folder)) : null;
   const shown = (path: string) => {
     const short = shortPath(path);
-    return home && inside(short, home) && short !== home ? short.slice(home.length + 1) : short;
+    return relative(short, home) ?? short;
   };
 
   const version = (id: string) => versions.get(id) ?? 0;
@@ -474,10 +477,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       if (!under.length) fetchKids(item);
       if (under.length) box.append(el("div", { className: "steps" }, ...under.map(line)));
     }
-    for (const hunk of item.hunks ?? []) {
-      const lines = hunk.lines.map((line) => el("div", { className: line.startsWith("+") ? "plus" : line.startsWith("-") ? "minus" : "", textContent: line || " " }));
-      box.append(el("div", { className: "hunk" }, ...lines));
-    }
+    for (const hunk of item.hunks ?? []) box.append(hunkOf(hunk.lines));
     const given = item.does === "read" || item.does === "edit" || item.input === item.title ? "" : item.input;
     const answer = item.hunks?.length ? "" : item.output.replace(/\s+$/, "");
     const answered = answer ? el("pre", { className: item.state === "failed" ? "answer failed" : "answer", textContent: answer }) : null;
@@ -963,14 +963,13 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
 
   /** What the agent asks, as a card over the composer: leave, a plan, or questions with their choices. */
   function card(ask: ChatAsk) {
-    const choice = (className: string, label: string, hint: string, act: () => void) => button(className, label, hint, act);
     // What is typed goes with a refusal, as what to do instead.
     const deny = () => answer(ask, { answer: "deny", note: words() });
     if (ask.ask === "question") {
       const picked = ask.questions.map(() => new Set<string>());
       const done = () => answer(ask, { answer: "choices", choices: picked.map((set) => [...set]) });
       const whole = ask.questions.length === 1 && !ask.questions[0].many;
-      const send = choice("primary", "Send", "Send these answers", done);
+      const send = button("primary", "Send", "Send these answers", done);
       send.disabled = true;
       const parts = ask.questions.map((question, at) => {
         const pick = (label: string, node: HTMLElement) => {
@@ -983,8 +982,8 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
           for (const other of node.children) other.classList.toggle("on", picked[at].has(other.textContent!));
           send.disabled = picked.some((set) => !set.size);
         };
-        const choices = question.choices.map((option) => choice("", option.label, option.detail, () => pick(option.label, node)));
-        const node = el("div", { className: "choices" }, ...choices);
+        const choices = question.choices.map((option) => button("", option.label, option.detail, () => pick(option.label, node)));
+        const node: HTMLElement = el("div", { className: "choices" }, ...choices);
         return el("div", { className: "question" }, el("p", { textContent: question.text }), node);
       });
       return el("div", { className: "ask" }, ...parts, whole ? null : el("div", { className: "choices" }, send));
@@ -992,7 +991,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     if (ask.ask === "plan") {
       const plan = el("div", { className: "plan" });
       render?.(plan, ask.plan, folder ?? "/", links);
-      const act = el("div", { className: "choices" }, choice("primary", "Approve", "Go on with this plan", () => answer(ask, { answer: "allow" })), choice("", "Keep planning", "Refuse it, with what you typed as what to change", deny));
+      const act = el("div", { className: "choices" }, button("primary", "Approve", "Go on with this plan", () => answer(ask, { answer: "allow" })), button("", "Keep planning", "Refuse it, with what you typed as what to change", deny));
       return el("div", { className: "ask" }, el("p", { textContent: "Approve this plan?" }), plan, act);
     }
     const step = ask.step ? items.get(ask.step) : undefined;
@@ -1000,14 +999,13 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     const given = step?.row === "step" && step.does === "run" && step.input !== ask.what ? el("pre", { className: "given", textContent: step.input }) : null;
     // An edit shows the change it asks leave for.
     const change = step?.row === "step" && step.does === "edit" ? proposed(step) : [];
-    const lines = change.map((line) => el("div", { className: line.startsWith("+") ? "plus" : line.startsWith("-") ? "minus" : "", textContent: line || " " }));
-    const shown = lines.length ? el("div", { className: "hunk" }, ...lines) : null;
+    const shown = change.length ? hunkOf(change) : null;
     const act = el(
       "div",
       { className: "choices" },
-      choice("primary", "Allow", "Allow it this once", () => answer(ask, { answer: "allow" })),
-      ask.always ? choice("", ask.always, "Allow it, and this from now on", () => answer(ask, { answer: "always" })) : null,
-      choice("", "Deny", "Refuse it, with what you typed as what to do instead", deny),
+      button("primary", "Allow", "Allow it this once", () => answer(ask, { answer: "allow" })),
+      ask.always ? button("", ask.always, "Allow it, and this from now on", () => answer(ask, { answer: "always" })) : null,
+      button("", "Deny", "Refuse it, with what you typed as what to do instead", deny),
     );
     return el("div", { className: "ask" }, el("p", { textContent: `Allow ${[ask.tool, ask.what].filter(Boolean).join(" · ")}?` }), given, shown, act);
   }
@@ -1030,12 +1028,18 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     return el("div", { className: "queued" }, el("span", { className: "text", textContent: message.text }), count, button("", lent.icon("send"), "Send now", () => send(out()[0])), button("", lent.icon("edit"), "Edit", edit), button("", lent.icon("trash"), "Drop", drop));
   }
 
+  /** The latest word of a limit of the person's plan, if there is one. */
+  function lastLimit() {
+    const id = order.findLast((id) => { const item = items.get(id)!; return item.row === "note" && item.note === "limit"; });
+    return id === undefined ? undefined : items.get(id);
+  }
+
   /**
    * The latest word of a limit of the person's plan, and the work the agent
    * runs in the background, each with a way to stop it.
    */
   function drawList() {
-    const limit = order.map((id) => items.get(id)!).findLast((item) => item.row === "note" && item.note === "limit");
+    const limit = lastLimit();
     const running = jobs.map((job) => el("div", { className: "job" }, el("span", { className: "sign" }, lent.icon(SIGNS[job.does])), el("span", { className: "text", textContent: job.title }), button("", lent.icon("stop"), "Stop", () => lent.halt(job.id))));
     const reached = limit?.row === "note" ? el("div", { className: "reached", textContent: limit.text || NOTES.limit }) : null;
     listed.replaceChildren(...(reached ? [reached] : []), ...running);
@@ -1068,8 +1072,8 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     }
     // The task list, background work, word of a limit and what waits are made
     // again only when one of them changed, not as each row streams in.
-    const limit = order.findLast((id) => { const item = items.get(id)!; return item.row === "note" && item.note === "limit"; });
-    const shows = JSON.stringify([limit && version(limit), jobs, queue.map((message) => [message.text, message.pictures.length])]);
+    const limit = lastLimit();
+    const shows = JSON.stringify([limit && version(limit.id), jobs, queue.map((message) => [message.text, message.pictures.length])]);
     if (shows !== footShows) {
       footShows = shows;
       drawList();
