@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::Claude;
 use crate::{
-    records::lines,
+    agent::records::lines,
     search::{Said, Search},
 };
 

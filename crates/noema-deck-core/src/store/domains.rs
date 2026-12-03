@@ -3,10 +3,7 @@
 use anyhow::{Context, Result, ensure};
 
 use super::Store;
-use crate::{
-    domain::{Domain, DomainId},
-    import::Seed,
-};
+use crate::model::{Domain, DomainId, Seed};
 
 impl Store {
     /// Adds a domain under `parent`, or a root domain when there is none. Without a

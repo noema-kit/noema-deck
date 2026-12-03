@@ -10,13 +10,13 @@ use crate::{
     agent::{self, Agent, Homes, claude},
     chat,
     files::{self, Written},
-    folder, host,
+    host,
     map::{self, Map, Snapshot},
-    monitor::{self, Monitor, Sample},
+    model::{Session, SessionKey, folder},
     pane::{self, Kind, PaneId, Panes, login_environment},
     search::{Hit, Query, Texts},
-    session::{Session, SessionKey},
     store,
+    system::monitor::{self, Monitor, Sample},
     usage::{Asker, Ledger, LimitsRequest, Plan, Report},
 };
 
@@ -52,7 +52,7 @@ impl Deck {
         // is asked now and not when the first pane opens.
         thread::spawn(login_environment);
         // So is reading every installed font, for Settings.
-        thread::spawn(crate::fonts::installed);
+        thread::spawn(crate::system::fonts::installed);
         let store = store::path(store)?;
         let mut map = Map::open(&store, Homes::find()?)?;
         map.forget_stand_ins()?;

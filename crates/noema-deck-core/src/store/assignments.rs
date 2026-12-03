@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use rusqlite::Row;
 
 use super::{OpenPane, Store};
-use crate::{domain::DomainId, session::SessionKey};
+use crate::model::{DomainId, SessionKey};
 
 impl Store {
     pub fn assign(&self, domain: DomainId, session: &SessionKey) -> Result<()> {

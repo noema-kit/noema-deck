@@ -4,9 +4,8 @@ use serde::Deserialize;
 
 use crate::{
     agent::acp::Named,
-    domain::DomainId,
     host::{Host, Secret},
-    session::SessionKey,
+    model::{DomainId, SessionKey},
     store::{Appearance, OpenPanes, Profile, Shortcuts},
 };
 

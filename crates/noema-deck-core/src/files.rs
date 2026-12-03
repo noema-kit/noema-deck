@@ -25,7 +25,7 @@ pub use self::{
     git::{Base, Change, Changes, Kind, Match, Repo},
     target::Target,
 };
-use crate::{folder::from_label, session::SessionKey};
+use crate::model::{SessionKey, folder::from_label};
 
 /// The most text an editor opens. A larger file opens in its own app.
 const TEXT_MOST: u64 = 4 << 20;

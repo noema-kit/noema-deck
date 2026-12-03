@@ -19,8 +19,8 @@ use anyhow::Result;
 use serde_json::Value;
 
 use crate::{
-    records::{self, Kept, lines},
-    session::SessionKey,
+    agent::records::{self, Kept, lines},
+    model::SessionKey,
 };
 
 /// The headers of a patch that name a file it writes.

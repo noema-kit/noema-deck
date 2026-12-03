@@ -28,9 +28,8 @@ use super::{
     Agent, Launch, Lister, Sessions, clean_title, entries, is_uuid, require_folder, session_folder,
 };
 use crate::{
-    folder,
+    model::{Session, SessionKey, folder, session::unix_seconds},
     pane::link::file_path,
-    session::{Session, SessionKey, unix_seconds},
 };
 
 /// Antigravity, as Deck runs and reads it.

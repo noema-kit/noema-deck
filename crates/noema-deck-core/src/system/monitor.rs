@@ -4,8 +4,6 @@
 //! Nothing is read until someone asks. A reading covers the time since the
 //! one before, so a rate is the average over that time.
 
-mod processes;
-
 use std::{
     path::PathBuf,
     thread,
@@ -16,9 +14,9 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sysinfo::{DiskRefreshKind, Disks, Gpus, Networks, System};
 
-pub use self::processes::Process;
-use self::processes::attribute;
-pub(crate) use self::processes::{Processes, Row};
+pub use super::processes::Process;
+use super::processes::attribute;
+pub(crate) use super::processes::{Processes, Row};
 use crate::pane::PaneId;
 
 /// Which machine to read: this one, or a host reached over SSH, by the name

@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::{Codex, INTERACTIVE, is_typed};
 use crate::{
-    records::{self, lines},
+    agent::records::{self, lines},
     search::{Said, Search},
 };
 

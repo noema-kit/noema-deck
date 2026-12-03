@@ -7,10 +7,8 @@ use serde::Serialize;
 
 use crate::{
     agent::{Agent, acp::Named},
-    domain::DomainId,
-    folder,
     host::{self, Host},
-    session::{Session, SessionKey},
+    model::{DomainId, Session, SessionKey, folder},
     store::{Appearance, OpenPanes, Profile, Shortcuts, Store},
 };
 

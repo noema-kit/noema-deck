@@ -15,7 +15,7 @@ use std::{
 use anyhow::Result;
 
 use super::{Host, ask};
-use crate::monitor::{
+use crate::system::monitor::{
     Cpu, Disk, Gpu, Host as Machine, Memory, Network, PRIME, Processes, Row, STALE, Sample, Volume,
 };
 

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use noema_deck_core::import;
+use noema_deck_core::map::import;
 
 #[derive(Parser)]
 #[command(

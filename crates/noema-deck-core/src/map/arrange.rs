@@ -10,7 +10,7 @@ use std::{
     f64::consts::TAU,
 };
 
-use crate::domain::{Domain, DomainId};
+use crate::model::{Domain, DomainId};
 
 /// The least radius of the ring the root domains share.
 const CORE: f64 = 150.0;

@@ -18,7 +18,7 @@ use std::{
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 
-use crate::folder;
+use crate::model::folder;
 
 pub struct Store {
     connection: Connection,

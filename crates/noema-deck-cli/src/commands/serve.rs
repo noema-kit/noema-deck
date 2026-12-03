@@ -132,7 +132,7 @@ impl Server {
             "/search" => serde_json::to_vec(&deck.search(&parse(body)?)?),
             "/monitor" => serde_json::to_vec(&deck.monitor(&parse(body)?)?),
             "/files" => serde_json::to_vec(&deck.files(parse(body)?)?),
-            "/fonts" => serde_json::to_vec(noema_deck_core::fonts::installed()),
+            "/fonts" => serde_json::to_vec(noema_deck_core::system::fonts::installed()),
             "/hosts" => serde_json::to_vec(&deck.hosts(parse(body)?)?),
             _ => return Ok(None),
         };

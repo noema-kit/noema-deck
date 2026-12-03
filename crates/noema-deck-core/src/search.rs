@@ -22,9 +22,11 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    agent::{Agent, Homes},
-    records::{self, Kept},
-    session::SessionKey,
+    agent::{
+        Agent, Homes,
+        records::{self, Kept},
+    },
+    model::SessionKey,
 };
 
 /// The fewest characters looked for. One letter is in every session.

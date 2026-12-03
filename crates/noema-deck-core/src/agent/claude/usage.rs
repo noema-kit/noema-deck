@@ -18,8 +18,7 @@ use serde_json::Value;
 
 use super::{Claude, program, state_file};
 use crate::{
-    agent::Agent,
-    records::lines,
+    agent::{Agent, records::lines},
     usage::{Limit, Plan, Records, Reply, Tokens, Usage, limits::run, seconds},
 };
 

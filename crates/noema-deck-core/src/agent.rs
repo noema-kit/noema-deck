@@ -18,6 +18,7 @@ pub mod acp;
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
+pub(crate) mod records;
 
 use std::{
     fmt,
@@ -32,8 +33,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     chat::Chat,
+    model::{Session, SessionKey},
     search::Search,
-    session::{Session, SessionKey},
     usage::Usage,
 };
 

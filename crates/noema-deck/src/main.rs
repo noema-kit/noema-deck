@@ -15,12 +15,14 @@ use noema_deck_core::{
     Deck, Snapshot,
     chat::{Reply as ChatReply, Request as ChatRequest},
     files::{Reply as FilesReply, Request as FilesRequest, Target},
-    fonts::{self, Font},
     host::{Reply as HostReply, Request as HostRequest},
     map::Request as MapRequest,
-    monitor::{Request as MonitorRequest, Sample},
     pane::{Reply as PaneReply, Request as PaneRequest},
     search::{Hit, Query},
+    system::{
+        fonts::{self, Font},
+        monitor::{Request as MonitorRequest, Sample},
+    },
     usage::{LimitsRequest, Plan, Report},
 };
 use parking_lot::Mutex;

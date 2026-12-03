@@ -6,13 +6,9 @@
 //! one program is both the window and the command-line tool.
 
 mod cli;
-mod domains;
+mod commands;
 mod find;
-mod monitor;
 mod print;
-mod serve;
-mod sessions;
-mod usage;
 
 use std::path::Path;
 
@@ -20,6 +16,7 @@ use anyhow::Result;
 use noema_deck_core::{Deck, Map, files::Target};
 
 pub use self::cli::{Cli, Command, DomainCommand};
+use self::commands::{domains, monitor, serve, sessions, usage};
 
 /// Carries out one command against the store at `store`, or the per-user one.
 pub fn run(store: Option<&Path>, command: Command) -> Result<()> {

@@ -26,9 +26,8 @@ use super::{
     session_folder,
 };
 use crate::{
-    folder,
-    records::{Stamp, walk},
-    session::{Session, SessionKey, unix_seconds},
+    agent::records::{Stamp, walk},
+    model::{Session, SessionKey, folder, session::unix_seconds},
 };
 
 /// Claude Code, as Deck runs and reads it.

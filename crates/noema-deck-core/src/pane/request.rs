@@ -6,8 +6,7 @@ use super::PaneId;
 use crate::{
     agent::Agent,
     chat::{Answer, Event, Picture},
-    domain::DomainId,
-    session::SessionKey,
+    model::{DomainId, SessionKey},
 };
 
 /// A request about a pane.

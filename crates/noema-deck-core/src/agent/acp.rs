@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use super::{Agent, Launch, Sessions};
 use crate::{
     chat::{Chat, Driver},
+    model::Session,
     search::Search,
-    session::Session,
     usage::Usage,
 };
 

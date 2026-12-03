@@ -3,7 +3,7 @@
 use anyhow::Result;
 use noema_deck_core::{
     host::{Host, monitor::Watch},
-    monitor::Monitor,
+    system::monitor::Monitor,
 };
 
 /// Prints what the machine is doing, or `host` over SSH, and the `count`

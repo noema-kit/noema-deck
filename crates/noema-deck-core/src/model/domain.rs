@@ -50,3 +50,12 @@ pub struct Domain {
     pub x: f64,
     pub y: f64,
 }
+
+/// A domain to add: its name, its position, and the earlier seed it is under.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seed {
+    pub name: String,
+    pub parent: Option<usize>,
+    pub x: f64,
+    pub y: f64,
+}

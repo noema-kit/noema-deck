@@ -13,7 +13,7 @@ use super::Store;
 use crate::{
     agent::{Agent, acp::Named},
     host::{self, Host},
-    session::SessionKey,
+    model::SessionKey,
 };
 
 /// A session Deck keeps what it knows of, as it cannot read its agent's

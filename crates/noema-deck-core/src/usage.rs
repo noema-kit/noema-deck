@@ -28,9 +28,11 @@ use chrono::{DateTime, Local, TimeZone};
 use serde::Serialize;
 
 use crate::{
-    agent::{Agent, Homes},
-    records::{self, Kept},
-    session::SessionKey,
+    agent::{
+        Agent, Homes,
+        records::{self, Kept},
+    },
+    model::SessionKey,
 };
 
 /// Counts of tokens, and of the replies that took them. `input` is what the

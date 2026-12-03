@@ -2,6 +2,7 @@
 //! agent lists. One request goes in and one snapshot comes out.
 
 mod arrange;
+pub mod import;
 mod request;
 mod snapshot;
 
@@ -21,12 +22,9 @@ pub use self::{
 };
 use crate::{
     agent::{self, Agent, Homes, Launch, acp, claude},
-    domain::DomainId,
-    folder,
     host::{self, Host, Secret, secret},
-    import,
+    model::{DomainId, Session, SessionKey, folder, session::unix_seconds},
     pane::PaneId,
-    session::{Session, SessionKey, unix_seconds},
     store::{self, KeptSession, Store},
 };
 

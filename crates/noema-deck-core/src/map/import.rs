@@ -5,6 +5,8 @@ use std::{f64::consts::TAU, fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
 
+use crate::model::Seed;
+
 /// How many levels of folders inside the imported one become domains by default.
 pub const DEPTH: usize = 2;
 /// A tree with more folders than this is refused as a likely mistake.
@@ -13,15 +15,6 @@ const LIMIT: usize = 300;
 const GAP: f64 = 120.0;
 /// The least distance between one ring and the next.
 const RING: f64 = 230.0;
-
-/// A domain to add: its name, its position, and the earlier seed it is under.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Seed {
-    pub name: String,
-    pub parent: Option<usize>,
-    pub x: f64,
-    pub y: f64,
-}
 
 struct Folder {
     name: String,
