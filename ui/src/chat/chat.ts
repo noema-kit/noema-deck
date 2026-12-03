@@ -96,6 +96,7 @@ type Kind = ChatStep["does"] | "thought";
 const EVERY = 1500; // Milliseconds between looks at a record that may have grown.
 const EDGE = 240; // How near an end of the transcript counts as at it, in pixels.
 const PINNED = 16; // How far below the top of the view what was sent stands, in pixels.
+const FILLED = 12; // How many rows at the end are filled in at once, more than a screen holds.
 const NOTES = { compacted: "Earlier turns were summarised", stopped: "Stopped", failed: "The agent could not go on", limit: "Reached a limit of your plan", restored: "Files put back" };
 /** A web address on this Mac, as a dev server prints it. */
 const LOCAL = /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/[^\s"'`<>)\]]*)?/g;
@@ -261,6 +262,21 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   let order: string[] = []; // Their IDs, as the record has them.
   const unfolded = new Set<string>(); // The work lines and steps that are open, by ID, so a row drawn again stays as it was.
   const made = new Map<string, { shows: string; node: HTMLElement }>(); // What is drawn, by key, with what it was drawn from.
+  // A reply far from the end is filled in as the reader nears it. A long chat
+  // holds tens of thousands of elements otherwise, which WebKit styles again
+  // whenever its pane shows; until then a row stands at its guessed height.
+  const unfilled = new WeakMap<Element, () => void>();
+  const nearing = new IntersectionObserver(
+    (entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        nearing.unobserve(target);
+        unfilled.get(target)?.();
+        unfilled.delete(target);
+      }
+    },
+    { root: scroll, rootMargin: "100% 0px" },
+  );
   let place: { from: number; turn: number; to: number } | null = null; // Where what was read lies in the record.
   let busy = false;
   let timer = 0;
@@ -723,7 +739,8 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       turn = [];
       if (of.length > 1 && !open) put(`turn:${of[0].id}`, of.map((item) => `${item.id}:${version(item.id)}`).join(), () => ending(of));
     };
-    for (const item of all) {
+    const near = all.length - FILLED;
+    for (const [at, item] of all.entries()) {
       if (item.row === "said" && item.by === "you") endTurn(false);
       turn.push(item);
       if (isWork(item)) {
@@ -742,7 +759,12 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
         put(item.id, item.id === writing ? "writing" : shows, () => {
           if (item.id === writing) return writer(item.id);
           const said = el("div", { className: "reply" });
-          render?.(said, item.text, folder ?? "/", links);
+          const fillIn = () => render?.(said, item.text, folder ?? "/", links);
+          // One drawn before may be in sight, and is filled in at once.
+          if (at < near && !made.has(item.id)) {
+            unfilled.set(said, fillIn);
+            nearing.observe(said);
+          } else fillIn();
           return said;
         });
     }
@@ -756,7 +778,11 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     if (!nodes.length && (place || live)) {
       put("empty", "", () => el("div", { className: "empty" }, lent.mark(), el("p", { className: "who", textContent: lent.agent }), folder ? el("p", { className: "where", textContent: shown(folder) }) : null, el("p", { className: "hint", textContent: "Type / for a command, or @ for a file" })));
     }
-    for (const key of [...made.keys()]) if (!used.has(key)) made.delete(key);
+    for (const [key, kept] of made) {
+      if (used.has(key)) continue;
+      nearing.unobserve(kept.node);
+      made.delete(key);
+    }
     fill(column, nodes);
     drawn = performance.now();
     rest = Math.min(600, Math.max(50, (drawn - start) * 4));
@@ -796,6 +822,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       // What was drawn before Markdown could be is drawn again.
       if (!render) {
         render = (await import("../markdown/markdown")).render;
+        nearing.disconnect();
         made.clear();
       }
       // An agent whose record Deck cannot read tells every row itself.

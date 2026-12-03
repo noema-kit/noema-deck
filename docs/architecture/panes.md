@@ -4,7 +4,7 @@ A pane runs one command on a pseudoterminal: an agent on a session, or the user'
 
 ## Tabs and faces
 
-- **Tabs.** The page keeps the open panes as a tree: a group of tabs, or a split of parts in a row or a column, each with its share of the room. Every open pane is a tab of one group, and only the one in front is shown. The tree is kept in the store with each group's tabs and the one in front, so the next run tiles them as they were; a pane alone, as Deck kept it before it had tabs, is read as a group of one. The page builds its groups again only when a tab joins, leaves or moves; bringing another tab forward only shows and hides.
+- **Tabs.** The page keeps the open panes as a tree: a group of tabs, or a split of parts in a row or a column, each with its share of the room. Every open pane is a tab of one group, and only the one in front is shown. The tree is kept in the store with each group's tabs and the one in front, so the next run tiles them as they were; a pane alone, as Deck kept it before it had tabs, is read as a group of one. The page builds its groups again only when the splits change. A tab that joins, leaves or moves leaves the groups' boxes in place, and only a pane that comes from another group moves, as WebKit styles a moved one again from scratch. Bringing another tab forward only shows and hides.
 - **Faces.** What fills a pane's body is its face, today a terminal. The page asks a face to focus, fit, clear, find, take dropped files, take on a look and close, and only the terminal's own code reaches xterm.js, so a body of another kind can answer the same calls.
 
 ## Keepers

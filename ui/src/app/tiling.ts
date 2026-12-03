@@ -23,10 +23,11 @@ export type Tiling<Part> = Part | { dir: Direction; items: Tiling<Part>[]; sizes
 export type Leaf = { tabs: Pane[]; front: Pane; box?: Box; dir?: undefined; items?: undefined; sizes?: undefined };
 type Split = { tabs?: undefined; front?: undefined; box?: undefined; dir: Direction; items: Tile[]; sizes: number[] };
 export type Tile = Leaf | Split;
-/** A group on the page: its box, the empty part of its strip, where the strip shows the front tab's tools, and its end, which holds the window's own at the top right. */
-type Box = { node: HTMLElement; gap: HTMLElement; slot: HTMLElement; end: HTMLElement };
+/** A group on the page: its box, its tabs, the empty part of its strip, where the strip shows the front tab's tools, and its end, which holds the window's own at the top right. */
+type Box = { node: HTMLElement; tabs: HTMLElement; gap: HTMLElement; slot: HTMLElement; end: HTMLElement };
 
 let built = ""; // The layout now on the page, as text, so an unchanged one is not built again.
+let framed = ""; // Its splits and groups, without their tabs, so groups that only change tabs are kept.
 
 /** The groups of the layout, in reading order. */
 export const groups = (node: Tile | null): Leaf[] => (!node ? [] : node.tabs ? [node] : node.items.flatMap(groups));
@@ -134,8 +135,20 @@ function groupBox(leaf: Leaf) {
   const end = el("span", { className: "end" });
   const strip = el("header", { className: "strip" }, tabs, add, gap, slot, end);
   const node = el("div", { className: "group" }, strip, ...leaf.tabs.map((pane) => pane.node));
-  leaf.box = { node, gap, slot, end };
+  leaf.box = { node, tabs, gap, slot, end };
   return node;
+}
+
+/**
+ * Gives a group already on the page the tabs it holds now. Only a terminal
+ * that comes from another group moves: WebKit styles a moved one again from
+ * scratch, as it does one that shows again.
+ */
+function refill(leaf: Leaf) {
+  const box = leaf.box!;
+  box.tabs.replaceChildren(...leaf.tabs.map((pane) => pane.tab));
+  for (const pane of box.node.querySelectorAll(":scope > .pane")) if (!leaf.tabs.some((tab) => tab.node === pane)) pane.remove();
+  for (const pane of leaf.tabs) if (pane.node.parentElement !== box.node) box.node.append(pane.node);
 }
 
 /**
@@ -192,8 +205,8 @@ function divider(node: Split, at: number) {
  * must be built again. Which tab is in front is not part of it: bringing
  * another forward only shows and hides.
  */
-const shape = (node: Tile | null): string =>
-  !node ? "" : node.tabs ? `[${node.tabs.map((pane) => pane.serial).join(" ")}]` : `${node.dir}(${node.items.map(shape).join(",")})`;
+const shape = (node: Tile | null, tabs = true): string =>
+  !node ? "" : node.tabs ? `[${tabs ? node.tabs.map((pane) => pane.serial).join(" ") : ""}]` : `${node.dir}(${node.items.map((item) => shape(item, tabs)).join(",")})`;
 
 /** Puts the groups on screen as the layout tiles them, each showing the tab in front, and keeps the rest running behind it. */
 export function arrange() {
@@ -204,14 +217,20 @@ export function arrange() {
   const now = shape(state.layout);
   if (now !== built) {
     built = now;
-    // The new groups take their tabs and terminals out of the old ones, which then go.
-    const old = [...$("shell").querySelectorAll(":scope > .split, :scope > .group")];
-    if (state.layout) {
-      const root = build(state.layout);
-      root.style.flex = "1 1 0";
-      $("shell").append(root);
+    const frame = shape(state.layout, false);
+    const boxes = [...$("shell").querySelectorAll(".group")];
+    if (frame === framed && all.length === boxes.length && all.every((group, at) => group.box?.node === boxes[at])) all.forEach(refill);
+    else {
+      framed = frame;
+      // The new groups take their tabs and terminals out of the old ones, which then go.
+      const old = [...$("shell").querySelectorAll(":scope > .split, :scope > .group")];
+      if (state.layout) {
+        const root = build(state.layout);
+        root.style.flex = "1 1 0";
+        $("shell").append(root);
+      }
+      for (const box of old) box.remove();
     }
-    for (const box of old) box.remove();
   }
   for (const group of all) {
     group.box!.node.classList.toggle("active", group.tabs.includes(state.active!) && all.length > 1);
