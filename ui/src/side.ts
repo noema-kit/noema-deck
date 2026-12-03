@@ -115,7 +115,8 @@ export function sideKey(target: Element | null, action: string | null): (() => u
   const section = target?.closest?.<HTMLElement>(".side-section");
   if (!section) return undefined;
   const name = section.id.replace("-section", "") as Section;
-  if (action === "find") return target!.closest(".cm-editor") ? null : name === "files" ? focusFilter : undefined;
+  // In the panel, searching finds in what it shows, as finding does.
+  if (action === "find" || action === "search") return target!.closest(".cm-editor") ? null : name === "files" ? focusFilter : undefined;
   if (action === "close_pane") return () => (name === "files" && closeDoc()) || showSection(name, false);
   return undefined;
 }

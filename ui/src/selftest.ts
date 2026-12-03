@@ -364,17 +364,17 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     if (hold) await sleep(15000);
   }],
   ["keys switch between the map and the terminal, and hide the list", async () => {
-    key("1", { metaKey: true });
+    key("1", { ctrlKey: true, metaKey: true });
     expect($("shell").hidden, "the terminal stayed up");
-    key("2", { metaKey: true });
+    key("2", { ctrlKey: true, metaKey: true });
     expect(!$("shell").hidden, "the terminal did not come back");
-    key("b", { metaKey: true });
+    key("h", { metaKey: true });
     expect($("shell").getBoundingClientRect().left === 0, "the list stayed");
-    key("b", { metaKey: true });
+    key("h", { metaKey: true });
     expect($("shell").getBoundingClientRect().left === 264, "the list did not come back");
   }],
-  ["⌘3 shows what the machine is doing, and what the open pane's processes add up to", async () => {
-    key("3", { metaKey: true });
+  ["⌃⌘3 shows what the machine is doing, and what the open pane's processes add up to", async () => {
+    key("3", { ctrlKey: true, metaKey: true });
     expect(!$("monitor").hidden && $("shell").hidden, "the monitor did not take the window");
     await until("the first reading", () => /^\d+%$/.test($("cpu-figure").textContent));
     expect(/ [MG]B$/.test($("memory-figure").textContent), `memory read "${$("memory-figure").textContent}"`);
@@ -454,6 +454,39 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(onTop() === beta && alpha.node.hidden, "⇧⌘] did not bring the next tab");
     key("[", { code: "BracketLeft", shiftKey: true, metaKey: true });
     expect(onTop() === alpha, "⇧⌘[ did not bring the previous tab");
+    // As in browsers: Control-Tab, which reaches no program, and ⌘1 to ⌘9.
+    expect(!key("Tab", { ctrlKey: true }) && onTop() === beta, "⌃⇥ did not bring the next tab");
+    expect(!key("Tab", { ctrlKey: true, shiftKey: true }) && onTop() === alpha, "⌃⇧⇥ did not bring the previous tab");
+    expect(!key("2", { metaKey: true }) && onTop() === beta, "⌘2 did not bring the second tab");
+    expect(!key("1", { metaKey: true }) && onTop() === alpha, "⌘1 did not bring the first tab");
+    expect(!key("9", { metaKey: true }) && onTop() === beta && !$("shell").hidden, "⌘9 did not bring the last tab");
+    key("1", { metaKey: true });
+  }],
+  ["the command center brings a tab by its name, and runs a command by its name", async () => {
+    const [alpha, beta] = ["Alpha", "Beta"].map((title) => panes.find((pane) => pane.title.textContent === title)!);
+    const onTop = () => panes.find((pane) => !pane.node.hidden);
+    const input = $("commands-input");
+    const type = (text: string) => ((input.value = text), input.dispatchEvent(new Event("input")));
+    const enter = () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const choices = () => all(".choice .title", $("commands-list")).map((node) => node.textContent).join();
+    expect(!key("p", { metaKey: true }) && !$("commands").hidden && document.activeElement === input, "⌘P opened nothing");
+    expect(choices() === "Alpha,Beta" && one(".choice.on .title", $("commands-list")).textContent === "Beta", `⌘P offered ${choices()}, Beta not first`);
+    type("bet");
+    expect(choices() === "Beta", `for "bet", ⌘P offered ${choices()}`);
+    enter();
+    expect($("commands").hidden && onTop() === beta, "Return did not bring Beta");
+    expect(!key("p", { shiftKey: true, metaKey: true }) && input.value === ">", "⇧⌘P did not ask for commands");
+    expect(all(".choice", $("commands-list")).length > 20 && !choices().includes("Tab 1"), `⇧⌘P offered ${choices()}`);
+    type(">monit");
+    expect(choices() === "Monitor" && one(".choice kbd", $("commands-list")).textContent === "⌃⌘3", `for "monit", ⇧⌘P offered ${choices()}`);
+    enter();
+    expect($("commands").hidden && !$("monitor").hidden, "Return did not run the command");
+    key("2", { ctrlKey: true, metaKey: true });
+    key("p", { metaKey: true });
+    key("Escape");
+    expect($("commands").hidden, "Escape left the command center open");
+    key("1", { metaKey: true });
+    expect(onTop() === alpha, "⌘1 did not bring Alpha back");
   }],
   ["a tab comes forward at a press, moves along its strip when carried, and says how its session is doing", async () => {
     const [alpha, beta] = ["Alpha", "Beta"].map((title) => panes.find((pane) => pane.title.textContent === title)!);
@@ -813,7 +846,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
       filter.value = text;
       filter.dispatchEvent(new Event("input", { bubbles: true }));
     };
-    key("p", { metaKey: true });
+    key("p", { altKey: true, metaKey: true });
     await until("the filter", () => document.activeElement === filter);
     search("nts");
     await until("the name found", () => document.querySelector("#files-tree .found-name .name")?.textContent === "notes.md");
@@ -872,12 +905,14 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(!key("k", { metaKey: true }), "⌘K in the pane ran nothing");
     expect(term.buffer.active.length === term.rows, `the pane kept ${term.buffer.active.length - term.rows} lines of scrollback`);
     expect(document.activeElement !== $("list-search"), "⌘K in the pane searched instead");
+    expect(!key("f", { metaKey: true }) && document.activeElement === $("list-search"), "⌘F did not search the sessions");
+    term.focus();
 
     key("t", { metaKey: true });
     await until("a shell beside", () => panes.at(-1) !== first && newest().id != null);
     const second = newest();
     expect(second.folder!.endsWith("/topics"), `the new shell opened in ${second.folder}`);
-    key("d", { metaKey: true });
+    key("v", { ctrlKey: true, metaKey: true });
     await until("a split", () => panes.at(-1) !== second && newest().id != null);
     expect(newest().folder!.endsWith("/topics"), `the split opened in ${newest().folder}`);
 
@@ -959,7 +994,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     for (const node of all(".close", $("open-list"))) node.click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
-  ["⌘F finds text in a pane, match by match, and ⎋ puts the bar away", async () => {
+  ["⇧⌘F finds text in a pane, match by match, and ⎋ puts the bar away", async () => {
     $("new-shell").click();
     await until("a shell", () => panes.at(-1)?.id != null);
     const pane = newest();
@@ -969,7 +1004,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     term.textarea!.dispatchEvent(new InputEvent("input", { data: "clear; w=need; echo ${w}le one; echo plain; echo ${w}le two; echo ${w}le three\r", inputType: "insertText", bubbles: true }));
     const shown = (text: string) => Array.from({ length: term.buffer.active.length }, (_, row) => term.buffer.active.getLine(row)!.translateToString(true)).includes(text);
     await until("the lines", () => shown("needle three"));
-    expect(!key("f", { metaKey: true }), "⌘F ran nothing");
+    expect(!key("f", { shiftKey: true, metaKey: true }), "⇧⌘F ran nothing");
     const { input, count } = pane.find;
     expect(!pane.find.node.hidden && document.activeElement === input, "the find bar did not open with the keys in it");
     const look = (text: string) => {
@@ -1038,7 +1073,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
           return false;
         });
         shown = undefined;
-        key("b", { metaKey: true });
+        key("h", { metaKey: true });
         await until("the pane to change size", () => shown !== undefined);
         expect(term.cols >= width || when !== "the list went", `the pane without the list is too narrow to join the lines: ${term.cols}`);
         expect(shown!.startsWith(at), `a program that ${does}: when ${when}, the first frame showed ${JSON.stringify(shown)}`);
@@ -1064,7 +1099,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the rows", () => buffer.baseY > 500 && !pane.held);
     for (const when of ["the list went", "the list came back"]) {
       const resized = pane.resized;
-      key("b", { metaKey: true });
+      key("h", { metaKey: true });
       await until("the pane to change size", () => pane.resized !== resized && !pane.held);
       const foot = buffer.viewportY;
       term.scrollLines(-3);
@@ -1286,13 +1321,13 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const cap = (label: string) =>
       one(".keycap", all("dt", $("key-list")).find((node) => node.textContent === label)!.nextElementSibling!);
     cap("Session list").click();
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", metaKey: true, bubbles: true, cancelable: true }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "t", code: "KeyT", metaKey: true, bubbles: true, cancelable: true }));
     expect($("key-note").textContent.includes("already"), "a key in use was taken");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", code: "KeyL", metaKey: true, bubbles: true, cancelable: true }));
     await until("the moved key kept", () => state.snapshot.shortcuts?.list === "mod+KeyL");
     expect($("toggle-list").title.endsWith("(⌘L)"), `the button's title was ${$("toggle-list").title}`);
     $("close-settings").click();
-    key("b", { metaKey: true });
+    key("h", { metaKey: true });
     expect(document.body.classList.contains("listed"), "the old key still hid the list");
     key("l", { metaKey: true });
     expect(!document.body.classList.contains("listed"), "the new key did not hide the list");
@@ -1645,7 +1680,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     $("monitor-where").value = "";
     $("monitor-where").dispatchEvent(new Event("change"));
     await until("this machine's reading", () => !$("monitor-body").classList.contains("waiting"), 20000);
-    key("1", { metaKey: true });
+    key("1", { ctrlKey: true, metaKey: true });
   }],
   ["a session started on a host joins its domain, and opens there again", async () => {
     await clickDomain("Memory");

@@ -19,6 +19,7 @@ interface Parts {
   "namer-input": HTMLInputElement;
   "files-filter": HTMLInputElement;
   "connect-input": HTMLInputElement;
+  "commands-input": HTMLInputElement;
   "host-name": HTMLInputElement;
   "host-address": HTMLInputElement;
   "host-port": HTMLInputElement;

@@ -19,13 +19,16 @@ export interface Action {
 
 /** Every shortcut, in the order Settings lists them, with its own key. */
 export const ACTIONS: Action[] = [
-  { id: "map", label: "Map", group: "Window", key: "mod+Digit1" },
-  { id: "shell", label: "Terminal", group: "Window", key: "mod+Digit2" },
-  { id: "monitor", label: "Monitor", group: "Window", key: "mod+Digit3" },
-  { id: "list", label: "Session list", group: "Window", key: "mod+KeyB" },
-  { id: "search", label: "Search sessions", group: "Window", key: "mod+KeyK" },
+  { id: "map", label: "Map", group: "Window", key: "ctrl+mod+Digit1" },
+  { id: "shell", label: "Terminal", group: "Window", key: "ctrl+mod+Digit2" },
+  { id: "monitor", label: "Monitor", group: "Window", key: "ctrl+mod+Digit3" },
+  { id: "list", label: "Session list", group: "Window", key: "mod+KeyH" },
+  { id: "search", label: "Search sessions", group: "Window", key: "mod+KeyF" },
   { id: "settings", label: "Settings", group: "Window", key: "mod+Comma" },
   { id: "shortcuts", label: "Keyboard shortcuts", group: "Window", key: "mod+Slash" },
+  // As in VS Code.
+  { id: "commands", label: "Command center", group: "Window", key: "shift+mod+KeyP" },
+  { id: "go_to_tab", label: "Go to a tab", group: "Tabs", key: "mod+KeyP" },
   { id: "zoom_in", label: "Zoom in", group: "Window", key: "mod+Equal" },
   { id: "zoom_out", label: "Zoom out", group: "Window", key: "mod+Minus" },
   { id: "zoom_reset", label: "Actual size", group: "Window", key: "mod+Digit0" },
@@ -36,14 +39,21 @@ export const ACTIONS: Action[] = [
   { id: "connect", label: "Connect to a host", group: "Terminal", key: "shift+mod+KeyK" },
   { id: "close_pane", label: "Close tab", group: "Terminal", key: "mod+KeyW" },
   // Their names in the store are older than tabs.
-  { id: "next_open", label: "Next tab", group: "Terminal", key: "shift+mod+BracketRight" },
-  { id: "previous_open", label: "Previous tab", group: "Terminal", key: "shift+mod+BracketLeft" },
-  // As in Terminal and iTerm2. Its key also searches, outside a pane.
+  { id: "next_open", label: "Next tab", group: "Tabs", key: "shift+mod+BracketRight" },
+  { id: "previous_open", label: "Previous tab", group: "Tabs", key: "shift+mod+BracketLeft" },
+  // As in browsers and iTerm2: Control-Tab, which a terminal has no use for, on macOS too.
+  { id: "next_tab", label: "Cycle tabs", group: "Tabs", key: mac ? "ctrl+Tab" : "mod+Tab" },
+  { id: "previous_tab", label: "Cycle tabs back", group: "Tabs", key: mac ? "ctrl+shift+Tab" : "shift+mod+Tab" },
+  // ⌘1 to ⌘8 bring that tab of the group in front, and ⌘9 its last.
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ id: `tab_${n}`, label: `Tab ${n}`, group: "Tabs", key: `mod+Digit${n}` })),
+  { id: "tab_last", label: "Last tab", group: "Tabs", key: "mod+Digit9" },
+  // As in Terminal and iTerm2.
   { id: "clear", label: "Clear the pane", group: "Terminal", key: "mod+KeyK", inPane: true },
-  { id: "find", label: "Find in the pane", group: "Terminal", key: "mod+KeyF" },
+  { id: "find", label: "Find in the pane", group: "Terminal", key: "shift+mod+KeyF" },
   { id: "reopen_pane", label: "Reopen closed tab", group: "Terminal", key: "shift+mod+KeyT" },
-  { id: "split_right", label: "Split the pane right", group: "Terminal", key: "mod+KeyD" },
-  { id: "split_down", label: "Split the pane down", group: "Terminal", key: "shift+mod+KeyD" },
+  // As in Vim: a vertical split puts the panes side by side.
+  { id: "split_right", label: "Split the pane right", group: "Terminal", key: mac ? "ctrl+mod+KeyV" : "mod+KeyD" },
+  { id: "split_down", label: "Split the pane down", group: "Terminal", key: mac ? "ctrl+mod+KeyH" : "shift+mod+KeyD" },
   { id: "next_pane", label: "Next pane", group: "Terminal", key: "mod+BracketRight" },
   { id: "previous_pane", label: "Previous pane", group: "Terminal", key: "mod+BracketLeft" },
   { id: "pane_left", label: "Pane on the left", group: "Terminal", key: "alt+mod+ArrowLeft" },
@@ -53,7 +63,7 @@ export const ACTIONS: Action[] = [
   { id: "files", label: "Files", group: "Files", key: "shift+mod+KeyE" },
   { id: "changes", label: "Changes", group: "Files", key: "shift+mod+KeyG" },
   { id: "side", label: "Side panel", group: "Files", key: "alt+mod+KeyB" },
-  { id: "go_to_file", label: "Go to a file", group: "Files", key: "mod+KeyP" },
+  { id: "go_to_file", label: "Go to a file", group: "Files", key: "alt+mod+KeyP" },
   { id: "save", label: "Save the file", group: "Files", key: "mod+KeyS" },
   { id: "fit", label: "Show every domain", group: "Map", key: "shift+mod+Digit0" },
 ];
@@ -90,10 +100,10 @@ export function display(key: string) {
 
 /**
  * The key a press makes, or null without Command (Control elsewhere than
- * macOS), which every shortcut is held with, so Control keys reach the
- * terminal. Elsewhere than macOS, Control with a letter or a bracket belongs
- * to the terminal (Control-[ is Escape), so such a shortcut takes Shift as
- * well, and that Shift is not part of the key.
+ * macOS), which every shortcut but Control-Tab is held with, so Control keys
+ * reach the terminal. Elsewhere than macOS, Control with a letter or a
+ * bracket belongs to the terminal (Control-[ is Escape), so such a shortcut
+ * takes Shift as well, and that Shift is not part of the key.
  */
 export function pressed(event: KeyboardEvent) {
   if (["Meta", "Control", "Alt", "Shift"].includes(event.key)) return null;
@@ -104,6 +114,8 @@ export function pressed(event: KeyboardEvent) {
     shift = false;
   }
   const held = mac ? event.metaKey : event.ctrlKey;
+  // Control-Tab is the one key held without Command, as no terminal program takes it.
+  if (mac && !held && event.ctrlKey && event.code === "Tab") return `ctrl+${event.altKey ? "alt+" : ""}${event.shiftKey ? "shift+" : ""}Tab`;
   if (!held) return null;
   const parts = [];
   if (mac && event.ctrlKey) parts.push("ctrl");

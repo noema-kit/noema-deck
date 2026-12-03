@@ -9,9 +9,10 @@ import { type IBuffer, type ILink, type IMarker, Terminal } from "@xterm/xterm";
 import type { Chat } from "./chat";
 import { $, button, type Child, composing, dragging, el, keep, kept, targetOf } from "./dom";
 import { drawAgents, setupAgents } from "./agents";
+import { closeCommands, openCommands, setupCommands } from "./commands";
 import { checkHosts, closeConnect, drawHosts, listedHosts, openConnect, setupHosts } from "./hosts";
 import { MapView } from "./map";
-import { actionFor, label as labelKeys, mac, setMoved } from "./keys";
+import { ACTIONS, actionFor, display, keyOf as keyOn, label as labelKeys, mac, setMoved } from "./keys";
 import { restyleMonitor, setupMonitor, showMonitor, watchHost } from "./monitor";
 import { copy, menu, menuItem, menuRule, shortPath } from "./panel";
 import { setupProfile, showProfile } from "./profile";
@@ -3212,6 +3213,13 @@ function goToTab(by: number) {
   showPane(tabs[(tabs.indexOf(active!) + by + tabs.length) % tabs.length]);
 }
 
+/** Brings forward the tab at `at` of the group in front, counted from its end when negative. */
+function tabAt(at: number) {
+  const tabs = leafOf(active)?.leaf.tabs ?? panes;
+  const tab = tabs.at(at);
+  if (tab) showPane(tab);
+}
+
 /** Brings the next open session that waits for the person, else the next that finished out of sight. */
 function goToWaiting() {
   const now = Date.now();
@@ -3366,6 +3374,10 @@ const SHORTCUTS: Record<string, () => unknown> = {
   new_session: () => openStarter($("new-session")),
   next_open: () => goToTab(1),
   previous_open: () => goToTab(-1),
+  next_tab: () => goToTab(1),
+  previous_tab: () => goToTab(-1),
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((n) => [`tab_${n}`, () => tabAt(n - 1)])),
+  tab_last: () => tabAt(-1),
   needs_you: () => goToWaiting(),
   face: () => state.view === "shell" && active && showChat(active as TermPane, !(active as TermPane).reads),
   new_shell: () => openShell(),
@@ -3399,6 +3411,8 @@ const SHORTCUTS: Record<string, () => unknown> = {
   },
   settings: () => ($("settings").hidden ? openSettings() : closeSettings()),
   shortcuts: () => openSettings("shortcuts"),
+  commands: () => openCommands(true),
+  go_to_tab: () => openCommands(false),
   search: () => {
     showList(true);
     $("list-search").focus();
@@ -3430,7 +3444,7 @@ document.addEventListener(
 
 /** Closes the sheet or popup in front, if one is open. True when one was. */
 function closeFront() {
-  if (closeConnect()) return true;
+  if (closeConnect() || closeCommands()) return true;
   if (!$("settings").hidden) closeSettings();
   else if (!$("picker").hidden) closePicker();
   else if (!$("starter").hidden) closeStarter();
@@ -3438,6 +3452,27 @@ function closeFront() {
   else return false;
   return true;
 }
+
+// The command center offers every shortcut by name, but those that pick a tab by its place, and the open tabs in their groups' order.
+setupCommands({
+  commands: () =>
+    ACTIONS.filter((action) => SHORTCUTS[action.id] && !/^(tab_|commands$|go_to_tab$)/.test(action.id)).map((action) => ({
+      title: action.label,
+      meta: action.group,
+      key: display(keyOn(action.id)),
+      run: SHORTCUTS[action.id],
+    })),
+  tabs: () =>
+    groups(layout)
+      .flatMap((group) => group.tabs)
+      .map((pane) => ({
+        title: pane.title.textContent ?? "",
+        meta: [pane.host, pane.folder && shortPath(pane.folder)].filter(Boolean).join(" · "),
+        front: pane === active,
+        mark: pane.tab.querySelector(".kind > svg")?.cloneNode(true) as Element | null,
+        run: () => showPane(pane),
+      })),
+});
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || closeFront()) return;

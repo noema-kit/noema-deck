@@ -26,7 +26,7 @@ use noema_deck_core::{
 use parking_lot::Mutex;
 #[cfg(target_os = "macos")]
 use tauri::menu::{
-    AboutMetadata, HELP_SUBMENU_ID, Menu, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
+    AboutMetadata, HELP_SUBMENU_ID, Menu, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
 };
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, webview::PageLoadEvent};
 
@@ -159,7 +159,11 @@ fn main() -> Result<()> {
     let selftest = env::var("NOEMA_DECK_SELFTEST").ok();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(menu);
+    let builder = builder.menu(menu).on_menu_event(|app, event| {
+        if event.id() == "hide" {
+            let _ = app.hide();
+        }
+    });
     let app = builder
         .manage(Arc::new(deck))
         .manage(Opened::default())
@@ -244,7 +248,14 @@ fn menu<R: tauri::Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                     &line()?,
                     &PredefinedMenuItem::services(app, None)?,
                     &line()?,
-                    &PredefinedMenuItem::hide(app, None)?,
+                    // Hide without its ⌘H, which shows and hides the session list.
+                    &MenuItem::with_id(
+                        app,
+                        "hide",
+                        format!("Hide {}", info.name),
+                        true,
+                        None::<&str>,
+                    )?,
                     &PredefinedMenuItem::hide_others(app, None)?,
                     &line()?,
                     &PredefinedMenuItem::quit(app, None)?,

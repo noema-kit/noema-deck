@@ -1512,15 +1512,15 @@ body.side-wide #side-edge { display: none; }
 
 #picker, #settings { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: var(--scrim); }
 
-/* The connect palette: a field near the top of the window, and the hosts under it. */
-#connect { position: fixed; inset: 0; z-index: 8; display: grid; align-content: start; justify-items: center; padding-top: 13vh; background: var(--scrim); }
+/* The connect palette and the command center: a field near the top of the window, and the choices under it. */
+#connect, #commands { position: fixed; inset: 0; z-index: 8; display: grid; align-content: start; justify-items: center; padding-top: 13vh; background: var(--scrim); }
 .sheet.palette { width: min(520px, 90vw); height: auto; max-height: min(430px, 70vh); padding: 6px; border-radius: 12px; }
 .palette .search { display: flex; flex: none; align-items: center; gap: 10px; height: 42px; padding: 0 10px; cursor: text; }
 .palette .search svg { flex: none; width: 18px; height: 18px; color: var(--muted); }
 .palette .search input { flex: 1; height: 38px; padding: 0; border: 0; background: none; font-size: 15px; }
 .palette .search input:focus-visible { border: 0; }
-#connect-list { min-height: 0; margin: 0; padding: 6px 0 0; overflow-y: auto; border-top: 1px solid var(--line); list-style: none; }
-#connect-list:empty { display: none; }
+#connect-list, #commands-list { min-height: 0; margin: 0; padding: 6px 0 0; overflow-y: auto; border-top: 1px solid var(--line); list-style: none; }
+#connect-list:empty, #commands-list:empty { display: none; }
 .choice { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: 7px; cursor: pointer; }
 .choice:hover { background: var(--field); }
 .choice.on { background: var(--accent-wash); }
@@ -1528,7 +1528,10 @@ body.side-wide #side-edge { display: none; }
 .choice .meta { flex: none; max-width: 50%; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .choice .kind, .field.host .kind { display: grid; flex: none; place-items: center; width: 18px; height: 18px; color: var(--muted); }
 .choice.typed .title { color: var(--accent); }
-#connect-note { margin: 0; padding: 12px 10px 10px; border-top: 1px solid var(--line); }
+.choice kbd { flex: none; color: var(--muted); font: 12px var(--font-ui); }
+.choice .kind svg { width: 16px; height: 16px; }
+#commands .search svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+#connect-note, #commands-note { margin: 0; padding: 12px 10px 10px; border-top: 1px solid var(--line); }
 
 /* Settings, Hosts: every host with where it is and what it last answered, and the form that keeps one. */
 .hosts { margin: 0; padding: 0; list-style: none; }

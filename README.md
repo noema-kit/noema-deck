@@ -115,7 +115,7 @@ cargo run -- --help         # the command-line tool
 
 1. **Add a domain.** Double-click the map. A folder path imports its tree.
 2. **Add sessions.** **New session** (⌘N) with any agent, or **Add existing**.
-3. **Work.** Click a session to open it. ⇧⌘J turns chat and terminal, ⌘D splits, ⌘/ lists every shortcut.
+3. **Work.** Click a session to open it. ⇧⌘J turns chat and terminal, ⌃⌘V splits, ⇧⌘P runs a command, ⌘P goes to a tab, ⌘/ lists every shortcut.
 
 ## How it works
 
