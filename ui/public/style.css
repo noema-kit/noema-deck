@@ -1,7 +1,11 @@
 /* Layout and parts of the window. Every colour and typeface is a token that
    the active theme's `theme.css` sets (see `docs/themes.md`); this file names
    only what each token is for. The docked plates stay quiet and flat, and the
-   map is the one large surface. */
+   map is the one large surface.
+
+   A long chat holds tens of thousands of elements, which WebKit styles again
+   each time it shows. A selector therefore ends in a tag or a class, not
+   `:is()` or `*`: WebKit tries those against every element on the page. */
 
 :root {
   /* What a theme leaves unset. Its main button is filled with the accent. */
@@ -50,6 +54,11 @@ body.focused { --right: var(--panel); }
    bar, except in full screen, which hides them. They keep their size when the
    page is zoomed, so the room they take on the page shrinks as it grows. */
 body.overlaid:not(.full-screen) { --lights: calc(80px / var(--zoom, 1)); }
+/* These lengths change as the list shows or a plate is resized, and every
+   element under body inherits them. Set again where long content begins,
+   which uses none of them, they stop there: a change restyles the plates
+   and not every row of a long chat, 50 ms and more in WebKit. */
+.pane, .side-section, #list-body, #monitor-body { --left: 0px; --right: 0px; --list: 0px; --panel: 0px; --side: 0px; --lights: 0px; --zoom: 1; }
 
 /* The map */
 
@@ -283,7 +292,7 @@ input:not([type="checkbox"]), select {
 input::placeholder { color: var(--muted); opacity: 0.75; }
 
 /* What was said and what a document holds can be selected and copied, unlike the window's own chrome. */
-.markdown, .chat :is(.bubble, .reply, .detail, .ask p, .ask .given) { -webkit-user-select: text; user-select: text; cursor: auto; }
+.markdown, .chat .bubble, .chat .reply, .chat .detail, .chat .ask p, .chat .ask .given { -webkit-user-select: text; user-select: text; cursor: auto; }
 input:not([type="checkbox"]):focus-visible, select:focus-visible { outline: none; border-color: var(--accent); }
 
 .note { margin: 2px 16px 0; color: var(--muted); font-size: 13px; }
@@ -326,7 +335,6 @@ input:not([type="checkbox"]):focus-visible, select:focus-visible { outline: none
 .part.before::before, .part.after::after { position: absolute; right: 14px; left: 14px; height: 2px; border-radius: 1px; background: var(--accent); content: ""; pointer-events: none; }
 .part.before::before { top: 6px; }
 .part.after::after { bottom: -7px; }
-body.sorting, body.sorting * { cursor: grabbing !important; }
 #parts-hidden { display: block; margin: 14px 14px 0; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; }
 #parts-hidden:hover { color: var(--ink); }
 #list h3 { display: flex; align-items: center; gap: 2px; height: 28px; margin: 16px 8px 4px 8px; }
@@ -586,7 +594,7 @@ footer.actions { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line
 .settings [role=tabpanel] { display: grid; }
 
 .usage-head { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; }
-.usage-head > :is(h3, .note) { flex: 1; }
+.usage-head > h3, .usage-head > .note { flex: 1; }
 .settings h3 + .usage-head, .settings .usage-head:not(:first-child) { margin-top: 32px; }
 .settings .usage-head h3, .settings .usage-head .note { margin: 0; }
 .segmented.small { padding: 2px; border-radius: 8px; }
@@ -887,7 +895,7 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 /* A reply being written is always laid out, and its blocks, each drawn once it has ended, stand as one reply's. */
 .chat .column > .reply.writing { content-visibility: visible; }
 .chat .reply.writing > .part + .part { margin-top: 0.6em; }
-.chat .reply.writing > .part + .part > .markdown > :is(h1, h2, h3, h4):first-child { margin-top: 0.5em; }
+.chat .reply.writing > .part + .part > .markdown > h1:first-child, .chat .reply.writing > .part + .part > .markdown > h2:first-child, .chat .reply.writing > .part + .part > .markdown > h3:first-child, .chat .reply.writing > .part + .part > .markdown > h4:first-child { margin-top: 0.5em; }
 
 /* What you said: on a plate on its own side, with Copy, Fork and Put back
    under it while the pointer rests on it. */
@@ -915,27 +923,27 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
    headings than a document's, closer paragraphs, and code on quiet plates. */
 .chat .reply .markdown { max-width: none; margin: 0; padding: 0; font-size: inherit; line-height: inherit; }
 .chat .reply .markdown > :last-child { margin-bottom: 0; }
-.chat .reply .markdown :is(p, ul, ol, blockquote, .code, .table, .callout, .diagram) { margin: 0 0 0.6em; }
-.chat .reply .markdown :is(h1, h2, h3, h4) { margin: 1.1em 0 0.35em; line-height: 1.3; }
-.chat .reply .markdown > :is(h1, h2, h3, h4):first-child { margin-top: 0; }
+.chat .reply .markdown p, .chat .reply .markdown ul, .chat .reply .markdown ol, .chat .reply .markdown blockquote, .chat .reply .markdown .code, .chat .reply .markdown .table, .chat .reply .markdown .callout, .chat .reply .markdown .diagram { margin: 0 0 0.6em; }
+.chat .reply .markdown h1, .chat .reply .markdown h2, .chat .reply .markdown h3, .chat .reply .markdown h4 { margin: 1.1em 0 0.35em; line-height: 1.3; }
+.chat .reply .markdown > h1:first-child, .chat .reply .markdown > h2:first-child, .chat .reply .markdown > h3:first-child, .chat .reply .markdown > h4:first-child { margin-top: 0; }
 .chat .reply .markdown h1 { font-size: 1.25em; }
 .chat .reply .markdown h2 { padding: 0; border: 0; font-size: 1.12em; }
-.chat .reply .markdown :is(h3, h4) { font-size: 1em; }
-.chat .reply .markdown :is(ul, ol) { padding-left: 1.4em; }
+.chat .reply .markdown h3, .chat .reply .markdown h4 { font-size: 1em; }
+.chat .reply .markdown ul, .chat .reply .markdown ol { padding-left: 1.4em; }
 .chat .reply .markdown ul ul { list-style-type: circle; }
 .chat .reply .markdown ul ul ul { list-style-type: "–  "; }
 /* A list item's paragraphs and lists sit close, as in a list kept tight. */
 .chat .reply .markdown li + li { margin-top: 0.15em; }
-.chat .reply .markdown li > :is(p, ul, ol) { margin: 0; }
-.chat .reply .markdown li > * + :is(p, ul, ol) { margin-top: 0.15em; }
+.chat .reply .markdown li > p, .chat .reply .markdown li > ul, .chat .reply .markdown li > ol { margin: 0; }
+.chat .reply .markdown li > * + p, .chat .reply .markdown li > * + ul, .chat .reply .markdown li > * + ol { margin-top: 0.15em; }
 .chat .reply .markdown li::marker { color: var(--quiet); }
-.chat .reply .markdown :is(strong, b) { font-weight: 600; }
+.chat .reply .markdown strong, .chat .reply .markdown b { font-weight: 600; }
 .chat .reply .markdown code { margin: 0 0.06em; padding: 0.06em 0.3em; border-radius: 4px; background: var(--code-tint); font-size: 0.85em; font-variant-ligatures: none; }
 .chat .reply .markdown blockquote { padding: 1px 0 1px 14px; border-left: 2px solid var(--accent-line); color: var(--muted); }
 .chat .reply .markdown hr { margin: 1.1em 0; }
 .chat .reply .markdown .table { border: 1px solid var(--line); border-radius: 10px; }
 .chat .reply .markdown .table table { width: 100%; border-collapse: collapse; font-size: 0.9em; line-height: 1.5; }
-.chat .reply .markdown :is(th, td) { padding: 7px 12px; border: 0; border-top: 1px solid var(--line); }
+.chat .reply .markdown th, .chat .reply .markdown td { padding: 7px 12px; border: 0; border-top: 1px solid var(--line); }
 .chat .reply .markdown thead th { border-top: 0; background: var(--field); color: var(--ink); }
 .chat .reply .markdown .code { position: relative; border: 1px solid var(--edge); border-radius: 10px; background: var(--well); }
 .chat .reply .markdown .code-head { height: 30px; padding: 0 6px 0 14px; border: 0; color: var(--quiet); font-size: 11.5px; }
@@ -998,7 +1006,7 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .work.running .did { animation: breathe 1.4s ease-in-out infinite alternate; }
 @keyframes breathe { from { opacity: 1; } to { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) {
-  .chat .work.running .did, .chat .activity :is(.doing, .stir, .stir i), .chat .todo .running .mark { animation: none; }
+  .chat .work.running .did, .chat .activity .doing, .chat .activity .stir, .chat .activity .stir i, .chat .todo .running .mark { animation: none; }
 }
 
 /* A chat with nothing said yet: whom it speaks to, where, and how to begin. */
@@ -1011,7 +1019,7 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 
 /* How long a turn took and what it changed, under its last answer. */
 .chat .turn { display: flex; align-items: center; gap: 8px; margin-top: -6px; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
-.chat .turn > :is(span, a) + :is(span, a)::before { margin-right: 8px; content: "·"; }
+.chat .turn > :is(span, a) + span::before, .chat .turn > :is(span, a) + a::before { margin-right: 8px; content: "·"; }
 .chat .turn .copy { display: grid; place-items: center; width: 26px; height: 24px; margin-left: -2px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--quiet); opacity: 0; transition: opacity 120ms; }
 .chat .turn .copy:hover { background: var(--field); color: var(--ink); }
 .chat .turn .copy svg { width: 14px; height: 14px; }
@@ -1085,7 +1093,7 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .composer .bar .add svg { width: 16px; height: 16px; }
 .chat .composer .under { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: 26px; padding: 0 4px; }
 .chat .composer .under button { height: 24px; padding: 0 7px; color: var(--quiet); }
-.chat .composer :is(.options, .modes) { display: flex; min-width: 0; }
+.chat .composer .options, .chat .composer .modes { display: flex; min-width: 0; }
 .chat .composer .options { flex: 0 1 auto; }
 .chat .composer .setting { flex: 0 1 auto; min-width: 0; }
 .chat .composer .setting .value { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1159,7 +1167,7 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .usage-menu .quota { display: flex; flex-direction: column; gap: 6px; padding: 6px 10px 8px; font-size: 12.5px; }
 .usage-menu .quota .said { display: flex; gap: 10px; }
 .usage-menu .quota .label { flex: 1; color: var(--ink); }
-.usage-menu .quota :is(.hint, .used) { color: var(--muted); font-variant-numeric: tabular-nums; }
+.usage-menu .quota .hint, .usage-menu .quota .used { color: var(--muted); font-variant-numeric: tabular-nums; }
 .usage-menu .quota .meter { height: 4px; overflow: hidden; border-radius: 2px; background: var(--field); }
 .usage-menu .quota .meter span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .usage-menu .quota .meter.high span { background: var(--danger); }
@@ -1225,11 +1233,11 @@ body.side-wide #side-edge { display: none; }
 :is(#side .tool, .chevron, .picker, .side-row, .change-head) svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 
 /* A change's kind as a colour, for its letter, its name and the folders that hold it. */
-[data-kind] { --kind: var(--ink); }
-[data-kind="modified"] { --kind: var(--ready); }
-[data-kind="added"], [data-kind="untracked"] { --kind: var(--live); }
-[data-kind="deleted"], [data-kind="conflicted"] { --kind: var(--danger); }
-[data-kind="renamed"] { --kind: var(--accent); }
+.side-row[data-kind], .change-head[data-kind] { --kind: var(--ink); }
+.side-row[data-kind="modified"], .change-head[data-kind="modified"] { --kind: var(--ready); }
+.side-row[data-kind="added"], .side-row[data-kind="untracked"], .change-head[data-kind="added"], .change-head[data-kind="untracked"] { --kind: var(--live); }
+.side-row[data-kind="deleted"], .side-row[data-kind="conflicted"], .change-head[data-kind="deleted"], .change-head[data-kind="conflicted"] { --kind: var(--danger); }
+.side-row[data-kind="renamed"], .change-head[data-kind="renamed"] { --kind: var(--accent); }
 .letter { flex: none; width: 14px; color: var(--kind); font: 600 11px var(--font-mono); text-align: center; }
 .counts { display: flex; flex: none; gap: 6px; font: 500 12px var(--font-mono); }
 .counts .plus { color: var(--live); }
@@ -1246,8 +1254,8 @@ body.side-wide #side-edge { display: none; }
 /* The picker of repository and comparison, as in Claude's desktop app. */
 .picker { display: flex; flex: 0 1 auto; align-items: center; gap: 7px; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--ink); font-size: 13.5px; white-space: nowrap; transition: border-color 100ms; }
 .picker:hover { border-color: var(--accent-line); }
-.picker :is(.repo, .arrow) { color: var(--muted); }
-.picker :is(.from, .to) { overflow: hidden; text-overflow: ellipsis; }
+.picker .repo, .picker .arrow { color: var(--muted); }
+.picker .from, .picker .to { overflow: hidden; text-overflow: ellipsis; }
 .picker svg { flex: none; width: 13px; height: 13px; color: var(--muted); }
 .session-chip { flex: none; height: 26px; padding: 0 11px; border: 1px solid var(--line); border-radius: 13px; background: none; color: var(--muted); font-size: 12px; }
 .session-chip:hover { color: var(--ink); }
@@ -1290,7 +1298,7 @@ body.side-wide #side-edge { display: none; }
 #files-section.file-only .files-tree-column, #files-section.tree-only .files-doc { display: none; }
 #files-section.tree-only .files-tree-column { flex: 1; width: auto; border-left: 0; }
 .files-docs { position: relative; flex: 1; min-height: 0; }
-.files-docs :is(.doc, .editor) { position: absolute; inset: 0; }
+.files-docs .doc, .files-docs .editor { position: absolute; inset: 0; }
 .files-docs .doc:not([hidden]) { animation: appear 120ms ease-out; }
 .file-tabs { display: flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .file-tabs::-webkit-scrollbar { display: none; }
@@ -1364,13 +1372,13 @@ body.side-wide #side-edge { display: none; }
 .preview { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; }
 .markdown { max-width: 760px; margin: 0 auto; padding: 24px 28px 80px; color: var(--ink); font-size: 15px; line-height: 1.65; overflow-wrap: break-word; }
 .markdown > :first-child { margin-top: 0; }
-.markdown :is(h1, h2, h3, h4) { margin: 1.6em 0 0.6em; font-family: var(--font-display); font-weight: 600; line-height: 1.25; scroll-margin-top: 12px; }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4 { margin: 1.6em 0 0.6em; font-family: var(--font-display); font-weight: 600; line-height: 1.25; scroll-margin-top: 12px; }
 .markdown h1 { font-size: 1.85em; font-weight: 500; }
 .markdown h2 { padding-bottom: 0.25em; border-bottom: 1px solid var(--line); font-size: 1.4em; }
 .markdown h3 { font-size: 1.15em; }
 .markdown h4 { font-size: 1em; }
-.markdown :is(p, ul, ol, pre, table, blockquote) { margin: 0 0 1em; }
-.markdown :is(ul, ol) { padding-left: 1.5em; }
+.markdown p, .markdown ul, .markdown ol, .markdown pre, .markdown table, .markdown blockquote { margin: 0 0 1em; }
+.markdown ul, .markdown ol { padding-left: 1.5em; }
 .markdown li + li { margin-top: 0.25em; }
 .markdown li > p { margin: 0; }
 .markdown li.task { list-style: none; }
@@ -1434,20 +1442,20 @@ body.side-wide #side-edge { display: none; }
 .markdown blockquote { padding: 0 0 0 1em; border-left: 3px solid var(--line); color: var(--muted); }
 .markdown hr { height: 1px; margin: 1.6em 0; border: 0; background: var(--line); }
 .markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 0.93em; }
-.markdown :is(th, td) { padding: 6px 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.markdown th, .markdown td { padding: 6px 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
 .markdown th { background: var(--field); font-weight: 600; }
 .markdown img { max-width: 100%; border-radius: 6px; }
 .markdown .picture-away { color: var(--muted); font-style: italic; }
 .markdown table.properties { display: table; width: 100%; margin-bottom: 1.6em; border: 0; font-size: 0.85em; }
-.markdown table.properties :is(th, td) { padding: 3px 10px 3px 0; border: 0; background: none; }
+.markdown table.properties th, .markdown table.properties td { padding: 3px 10px 3px 0; border: 0; background: none; }
 .markdown table.properties th { width: 1%; color: var(--muted); font-weight: 500; white-space: nowrap; }
 .markdown .tok-keyword { color: var(--syntax-keyword); }
-.markdown :is(.tok-string, .tok-string2) { color: var(--syntax-string); }
-.markdown :is(.tok-number, .tok-bool, .tok-atom, .tok-literal) { color: var(--syntax-constant); }
+.markdown .tok-string, .markdown .tok-string2 { color: var(--syntax-string); }
+.markdown .tok-number, .markdown .tok-bool, .markdown .tok-atom, .markdown .tok-literal { color: var(--syntax-constant); }
 .markdown .tok-comment { color: var(--syntax-comment); font-style: italic; }
-.markdown :is(.tok-definition, .tok-function, .tok-macroName) { color: var(--syntax-function); }
-.markdown :is(.tok-typeName, .tok-className, .tok-namespace) { color: var(--syntax-type); }
-.markdown :is(.tok-meta, .tok-tagName) { color: var(--syntax-tag); }
+.markdown .tok-definition, .markdown .tok-function, .markdown .tok-macroName { color: var(--syntax-function); }
+.markdown .tok-typeName, .markdown .tok-className, .markdown .tok-namespace { color: var(--syntax-type); }
+.markdown .tok-meta, .markdown .tok-tagName { color: var(--syntax-tag); }
 
 /* Finding text: a small bar over the pane's top right, as in Terminal. */
 .pane .find {
@@ -1701,6 +1709,8 @@ svg.agent.shell { color: var(--muted); }
 
 #font-preview { margin: 0; padding: 16px 18px; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; white-space: pre; -webkit-user-select: text; user-select: text; }
 
+  top: 0;
+  left: 0;
 #ghost {
   position: fixed;
   z-index: 9;
@@ -1735,9 +1745,12 @@ svg.agent.shell { color: var(--muted); }
 /* A note that is not a refusal, such as one offering to undo. */
 #toast button { padding: 2px 8px; border: 1px solid var(--accent); border-radius: 4px; background: none; color: var(--accent); }
 
-/* Carrying a session or a pane: the spot it would land on. */
-body.carrying, body.carrying * { cursor: grabbing !important; }
-body.carrying .xterm { pointer-events: none; }
+/* Carrying a session or a pane, or moving a part of the list: a clear
+   cover over the window takes the pointer, which shows the grab and keeps
+   hovers, terminals and selections out of it; and the spot a carry would
+   land on. One element shown restyles nothing else, where a rule for every
+   element restyles the whole page. */
+#cover { position: fixed; inset: 0; z-index: 50; cursor: grabbing; }
 #drop {
   position: fixed;
   z-index: 8;

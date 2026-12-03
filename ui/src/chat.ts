@@ -254,6 +254,8 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   const items = new Map<string, ChatItem>(); // Every row told, by its ID.
   let order: string[] = []; // Their IDs, as the record has them.
   const unfolded = new Set<string>(); // The work lines and steps that are open, by ID, so a row drawn again stays as it was.
+  // Whether it shows: it, its pane and the terminal view are hidden only so, and asking costs no layout.
+  const inSight = () => node.isConnected && !node.closest("[hidden]");
   const made = new Map<string, { shows: string; node: HTMLElement }>(); // What is drawn, by key, with what it was drawn from.
   let place: { from: number; turn: number; to: number } | null = null; // Where what was read lies in the record.
   let busy = false;
@@ -265,7 +267,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   let began = Date.now(); // When the turn it takes began.
   // The time a turn has taken counts up while it shows, without drawing the chat again.
   setInterval(() => {
-    const since = working && node.offsetParent && node.querySelector(".activity .since");
+    const since = working && inSight() && node.querySelector(".activity .since");
     if (since) since.textContent = lasted(Date.now() - began);
   }, 1000);
   let said = ""; // What an agent that could not go on said of it.
@@ -284,7 +286,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     lent.wake();
   };
   /** Starts it as a chat in sight does, so tabs behind others start nothing until they come forward. */
-  const wakeInSight = () => node.offsetParent && wake();
+  const wakeInSight = () => inSight() && wake();
   let jobs: ChatJob[] = []; // What the agent runs in the background.
   let restoring: string | null = null; // The row whose files are to be put back, once the person says so.
   const fetched = new Set<string>(); // The sub-agents whose own records were asked for.
@@ -810,7 +812,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     }
     // Turns that do not fill the view bring the ones before, as no scroll would.
     const nearer = place !== null && place.from > 0 && (was === undefined || place.from < was);
-    if (nearer && node.offsetParent && scroll.scrollHeight - scroll.clientHeight < EDGE) look(true);
+    if (nearer && inSight() && scroll.scrollHeight - scroll.clientHeight < EDGE) look(true);
   }
 
   /** Lets go of every row, to read the record from its end again. */
@@ -1144,7 +1146,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       // agent the chat runs tells its rows itself, once the record it writes
       // is there: a new session's or a fork's comes a moment after it starts.
       timer = window.setInterval(() => {
-        if (!node.offsetParent) return;
+        if (!inSight()) return;
         // A tab that comes forward starts its agent as one opened in sight does.
         if (lent.wakes() || lent.record === "none") wake();
         if (!live || (lent.record === "same" && !place?.to)) look();

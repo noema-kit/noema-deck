@@ -100,6 +100,10 @@ export function render(into: HTMLElement, text: string, folder: string, links: L
   return headings.map((heading) => ({ id: heading.id, text: heading.textContent ?? "", level: Number(heading.tagName[1]) }));
 }
 
+/** Reads entities such as `&amp;`: a text area's content is text, so nothing in it runs or loads. */
+const decoder = document.createElement("textarea");
+const entity = (text: string) => ((decoder.innerHTML = text), decoder.value);
+
 /** Makes the page from the parse, one node at a time. */
 class Writer {
   #defined = new Map<string, string>(); // Reference links' addresses, by label.
@@ -416,7 +420,7 @@ class Writer {
       case "Escape":
         return into.appendChild(document.createTextNode(this.#of(node).slice(1)));
       case "Entity":
-        return into.appendChild(document.createTextNode(new DOMParser().parseFromString(this.#of(node), "text/html").documentElement.textContent ?? ""));
+        return into.appendChild(document.createTextNode(entity(this.#of(node))));
       case "HardBreak":
         return into.appendChild(el("br"));
       case "HTMLTag": {

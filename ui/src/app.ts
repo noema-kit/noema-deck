@@ -86,6 +86,7 @@ export interface TermPane extends Pane {
   search: SearchAddon;
   find: { node: HTMLElement; input: HTMLInputElement; count: HTMLElement; colours?: string };
   watch: ResizeObserver;
+  drawer?: WebglAddon | null; // What draws it on the graphics card while it has that, or null once the card took it back.
   replaying?: boolean; // Whether it is drawing what its keeper kept, whose questions are long answered.
   sent: Promise<unknown>; // The last keystroke on its way.
   wheel: number; // What is left of a line the wheel turned.
@@ -509,12 +510,14 @@ function toast(message: string, action?: { label: string; act: () => unknown }) 
 
 
 // Views: the map, the terminals or the monitor fill the window, with the session list beside each
+/** What lies at a screen point, under the cover a carry spreads. */
+const under = (x: number, y: number) => document.elementsFromPoint(x, y).find((node) => node !== $("cover"));
 
 const freeLeft = () => (state.listed ? state.widths.list : 0);
 const freeRight = () => innerWidth - ($("panel").hidden ? 0 : state.widths.panel);
 const fit = () => map.fit(freeLeft(), freeRight());
 /** ID of the domain drawn under a screen point, unless something covers the map there. */
-const domainUnder = (x: number, y: number) => (document.elementFromPoint(x, y) === $("map") ? map.domainAt(x, y) : null);
+const domainUnder = (x: number, y: number) => (under(x, y) === $("map") ? map.domainAt(x, y) : null);
 
 export function show(view: View) {
   state.view = view;
@@ -1052,9 +1055,8 @@ for (const part of PARTS) {
     const move = (event: PointerEvent) => {
       if (lands === undefined && Math.abs(event.clientY - pressed.clientY) < 6) return;
       if (lands === undefined) {
-        head.setPointerCapture(event.pointerId);
         node.classList.add("moving");
-        document.body.classList.add("sorting");
+        $("cover").hidden = false;
       }
       // It lands before the first other part whose middle is below the pointer.
       const below = (item: Part) => event.clientY < (partNode(item).getBoundingClientRect().top + partNode(item).getBoundingClientRect().bottom) / 2;
@@ -1064,7 +1066,7 @@ for (const part of PARTS) {
     const stop = (event: PointerEvent) => {
       held.abort();
       node.classList.remove("moving");
-      document.body.classList.remove("sorting");
+      $("cover").hidden = true;
       mark();
       if (lands === undefined) return;
       // The click of this press comes next, before anything waiting does.
@@ -1629,14 +1631,14 @@ const inside = (box: Rect, x: number, y: number) => x >= box.left && x < box.rig
 function dropAt(x: number, y: number): Drop | null {
   const { pane, session, assignOnly } = carry!.what;
   // A domain in the list takes a session in either view.
-  const row = session && document.elementFromPoint(x, y)?.closest<HTMLElement>("#tree .node.domain");
+  const row = session && under(x, y)?.closest<HTMLElement>("#tree .node.domain");
   if (row) return { domain: Number(row.dataset.domain), row };
   // The monitor takes nothing dropped on it.
   if (state.view === "monitor") return null;
   if (state.view === "map") {
     const domain = session ? domainUnder(x, y) : null;
     if (domain !== null) return { domain };
-    if (assignOnly || document.elementFromPoint(x, y) !== $("map")) return null;
+    if (assignOnly || under(x, y) !== $("map")) return null;
     return { rect: { left: freeLeft(), top: 0, right: freeRight(), bottom: innerHeight } };
   }
   const box = $("shell").getBoundingClientRect();
@@ -1695,11 +1697,16 @@ document.addEventListener("pointermove", (event) => {
     const { pane, session } = carry.what;
     $("ghost").textContent = pane ? paneName(pane) : session!.title;
     $("ghost").hidden = false;
-    document.body.classList.add("carrying");
+    $("cover").hidden = false;
+    // A carry selects nothing, not even the text it passes over.
+    getSelection()?.removeAllRanges();
   }
-  $("ghost").style.left = `${event.clientX + 12}px`;
-  $("ghost").style.top = `${event.clientY + 12}px`;
+  // It moves by a transform, which lays nothing out again.
+  $("ghost").style.transform = `translate(${event.clientX + 12}px, ${event.clientY + 12}px)`;
   carry.drop = dropAt(event.clientX, event.clientY);
+// Nor does the press that may begin one start a selection where it passes.
+document.addEventListener("selectstart", (event) => carry && event.preventDefault());
+
   outline(carry.drop);
 });
 
@@ -1709,7 +1716,7 @@ document.addEventListener("pointerup", () => {
   if (!done?.moved) return;
   carried = Date.now();
   $("ghost").hidden = true;
-  document.body.classList.remove("carrying");
+  $("cover").hidden = true;
   outline(null);
   const { drop, what } = done;
   if (!drop) return;
@@ -1893,6 +1900,45 @@ function divider(node: Split, at: number) {
  * must be built again. Which tab is in front is not part of it: bringing
  * another forward only shows and hides.
  */
+/**
+ * How many terminals keep drawing on the graphics card, unless more are in
+ * sight: those in sight, then the last seen, so coming back to one is
+ * instant. Each holds a context of its own with its glyphs as pictures, tens
+ * of megabytes, so the rest give theirs back and take one again when they show.
+ */
+const DRAWERS = 4;
+let lastSeen: TermPane[] = []; // The terminals that showed, the last first.
+
+/**
+ * Draws the terminals in sight on the graphics card, which keeps a busy one
+ * smooth. Without it, or when the card takes the context back, a terminal
+ * draws as plain elements. One behind its chat or another tab, or in another
+ * view, needs neither until it shows.
+ */
+function drawers() {
+  const inSight = state.view === "shell" ? (shown as TermPane[]).filter((pane) => !pane.body.hidden) : [];
+  lastSeen = [...inSight, ...lastSeen.filter((pane) => !inSight.includes(pane) && panes.includes(pane))];
+  lastSeen.forEach((pane, at) => {
+    if (at >= Math.max(DRAWERS, inSight.length)) {
+      pane.drawer?.dispose();
+      if (pane.drawer) pane.drawer = undefined;
+      return;
+    }
+    if (pane.drawer !== undefined) return;
+    try {
+      const drawer = new WebglAddon();
+      drawer.onContextLoss(() => {
+        drawer.dispose();
+        pane.drawer = null;
+      });
+      pane.term.loadAddon(drawer);
+      pane.drawer = drawer;
+    } catch {
+      pane.drawer = null;
+    }
+  });
+}
+
 const shape = (node: Tile | null): string =>
   !node ? "" : node.tabs ? `[${node.tabs.map((pane) => pane.serial).join(" ")}]` : `${node.dir}(${node.items.map(shape).join(",")})`;
 
@@ -1944,6 +1990,7 @@ function arrange() {
       box!.gap.toggleAttribute("data-tauri-drag-region", top);
       box!.node.classList.toggle("corner", top && at.left - edge.left < 2);
       if (top && edge.right - at.right < 2 && windowTools.parentElement !== box!.end) box!.end.append(windowTools);
+    drawers();
       reveal(front.tab);
     }
     for (const pane of shown) pane.face.fit();
@@ -2169,6 +2216,7 @@ async function showChat(pane: TermPane, on: boolean) {
       pane.draft,
       pane.wanted,
     );
+  drawers();
     pane.chat = chat;
     chat.set({ live: pane.runs === "chat", held: pane.runs === "terminal" });
     if (pane.early) chat.tell(pane.early.splice(0));
@@ -2577,15 +2625,6 @@ function addPane(name: string, folder: string | null | undefined, key: string | 
   pane.term.open(body);
   pane.find = findBar(pane);
   body.append(pane.find.node);
-  // Drawing on the graphics card keeps a busy terminal smooth. Without it, or
-  // when the card takes the context back, the terminal draws as plain elements.
-  try {
-    const drawer = new WebglAddon();
-    drawer.onContextLoss(() => drawer.dispose());
-    pane.term.loadAddon(drawer);
-  } catch {
-    // Plain elements it is.
-  }
   const live = () => pane.id !== null && !pane.ended;
 
   pane.term.attachCustomKeyEventHandler((event) => !shortcut(event) && !macKey(pane, event) && !menuKey(pane, event));
