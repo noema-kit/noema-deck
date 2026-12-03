@@ -361,12 +361,37 @@ fn typed(text: &str) -> Option<(By, String)> {
         return Some((By::You, format!("{name} {args}").trim().to_owned()));
     }
     if let Some((open, close)) = PRINTED.iter().find(|(open, _)| start.starts_with(open)) {
-        let printed = between(open, close).filter(|printed| !printed.is_empty())?;
+        let printed = unhooked(between(open, close)?);
+        // A bare "Compacted" only repeats the compaction's note.
+        if printed.is_empty() || printed == "Compacted" {
+            return None;
+        }
         // It is Markdown, but a `$` in it is a shell's, as a hook's command, never the start of maths.
         return Some((By::Agent, printed.replace('$', "\\$")));
     }
     let own = start.is_empty() || OWN.iter().any(|own| start.starts_with(own));
     (!own).then(|| (By::You, text.to_owned()))
+}
+
+/// What a command printed without the reports of hooks that went well, as
+/// `PreCompact [command] completed successfully: {}`; a failed one stays.
+fn unhooked(printed: &str) -> String {
+    let report = |line: &str| {
+        if !line.contains("] completed successfully") {
+            return None;
+        }
+        line.match_indices(" [").map(|(at, _)| at).find(|&at| {
+            let event = line[..at].rsplit(' ').next().unwrap_or_default();
+            event.len() > 2
+                && event.starts_with(|c: char| c.is_ascii_uppercase())
+                && event.chars().all(|c| c.is_ascii_alphabetic())
+        })
+    };
+    let lines = printed.lines().map(|line| match report(line) {
+        Some(at) => line[..at].rsplit_once(' ').map_or("", |(kept, _)| kept).trim_end(),
+        None => line,
+    });
+    lines.filter(|line| !line.trim().is_empty()).collect::<Vec<_>>().join("\n").trim().to_owned()
 }
 
 /// The `nth` picture of what the person said in the row `row`, if `line` is
@@ -1299,14 +1324,15 @@ mod tests {
         let marked = serde_json::json!({ "type": "user", "uuid": "u1", "isCompactSummary": true, "message": { "role": "user", "content": summary } }).to_string();
         // As the agent runs, the summary may come unmarked, right after the compaction.
         let live = serde_json::json!({ "type": "user", "uuid": "u2", "message": { "role": "user", "content": [{ "type": "text", "text": summary }] } }).to_string();
-        let hook = r#"{"type":"user","uuid":"u3","message":{"role":"user","content":"<local-command-stdout>Compacted PreCompact [python3 \"$DIR/precompact.py\"] ran: [${HOME-}]</local-command-stdout>"}}"#;
+        // Hooks that went well are left out, and with them a bare "Compacted".
+        let hook = r#"{"type":"user","uuid":"u3","message":{"role":"user","content":"<local-command-stdout>Compacted PreCompact [python3 \"$DIR/a.py\"] completed successfully: {}\nPostCompact [if [ -n \"${HOME-}\" ]; then :; fi] completed successfully: {}</local-command-stdout>"}}"#;
+        let failed = r#"{"type":"user","uuid":"u5","message":{"role":"user","content":"<local-command-stdout>Compacted PreCompact [python3 \"$DIR/a.py\"] completed successfully: {}\nPostCompact [\"$DIR/b.sh\"] failed: no such file</local-command-stdout>"}}"#;
         let note = Row::Note { note: Noted::Compacted, text: summary.into() };
         for told in [marked.as_str(), live.as_str()] {
-            let rows = rows(&read([boundary, told, hook].into_iter()));
+            let rows = rows(&read([boundary, told, hook, failed].into_iter()));
             assert_eq!(rows.len(), 2, "{rows:?}");
             assert_eq!((rows[0].id.as_str(), &rows[0].row), ("s1", &note));
-            let printed =
-                r#"Compacted PreCompact [python3 "\$DIR/precompact.py"] ran: [\${HOME-}]"#;
+            let printed = "Compacted\nPostCompact [\"\\$DIR/b.sh\"] failed: no such file";
             assert_eq!(rows[1].row, Row::Said { by: By::Agent, text: printed.into(), pictures: 0 });
         }
         // What the person types after it is theirs.

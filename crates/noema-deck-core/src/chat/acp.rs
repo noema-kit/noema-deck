@@ -399,10 +399,19 @@ impl Live {
                 let update = &frame["params"]["update"];
                 let replaying = self.opened == Opened::Loading;
                 let told = self.decoder.read(update, (!replaying).then(now));
+                // A thought, or a message of blank text, as Gemini may end with, is no word.
+                let worded = match update["sessionUpdate"].as_str() {
+                    Some("agent_thought_chunk") => false,
+                    Some("agent_message_chunk") => {
+                        !word(&update["content"], "text").trim().is_empty()
+                    }
+                    _ => true,
+                };
                 if let Some((_, said)) = &mut self.since {
-                    *said |= told
-                        .iter()
-                        .any(|event| matches!(event, Event::Item(_) | Event::More { .. }));
+                    *said |= worded
+                        && told
+                            .iter()
+                            .any(|event| matches!(event, Event::Item(_) | Event::More { .. }));
                 }
                 if !(replaying && self.recorded) {
                     events.extend(told);
@@ -1028,7 +1037,12 @@ mod tests {
         let (_, back) =
             live.take(&line(&json!({ "id": 9, "method": "fs/read_text_file", "params": {} })));
         assert_eq!(frames(&back)?[0]["error"]["code"], -32601);
-        // A turn the agent ends having told nothing of it says so.
+        // A turn the agent ends having told nothing of it says so, though it thought.
+        for (kind, text) in [("agent_thought_chunk", "Hmm"), ("agent_message_chunk", "\n")] {
+            let update =
+                json!({ "sessionUpdate": kind, "content": { "type": "text", "text": text } });
+            live.take(&line(&json!({ "method": "session/update", "params": { "sessionId": "s1", "update": update } })));
+        }
         let ended = json!({ "id": then[0]["id"], "result": { "stopReason": "end_turn" } });
         let (events, _) = live.take(&line(&ended));
         let noted = rows(&events).into_iter().map(|row| row.row);

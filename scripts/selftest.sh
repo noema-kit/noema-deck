@@ -54,6 +54,8 @@ cat > "$repo/README.md" <<'EOF'
 
 See [the notes](notes.md), [[notes|the same notes]], ==marked== and $x^2$.[^1]
 
+Ran [ -f a ] and [b].
+
 > [!tip] Remember
 > A callout.
 

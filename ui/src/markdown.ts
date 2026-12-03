@@ -370,6 +370,12 @@ class Writer {
         const label = node.getChild("LinkLabel");
         const href = this.#of(node.getChild("URL")).replace(/^<|>$/g, "") || this.#defined.get((label ? this.#of(label).slice(1, -1) : this.text.slice(from, to)).toLowerCase()) || "";
         if (node.name === "Image") return into.appendChild(this.picture(href, this.text.slice(from, to)));
+        // Brackets that lead nowhere are only brackets, as a shell's `[ -f … ]` in what a command printed.
+        if (!href && !node.getChild("URL")) {
+          into.appendChild(document.createTextNode(this.text.slice(node.from, from)));
+          this.inline(node, from, to, into);
+          return into.appendChild(document.createTextNode(this.text.slice(to, node.to)));
+        }
         const made = el("a", { title: href });
         this.inline(node, from, to, made);
         this.follow(made, href);

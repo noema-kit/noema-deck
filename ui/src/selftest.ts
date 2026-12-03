@@ -810,6 +810,8 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(page()!.querySelector(".callout[data-callout=tip] .title")?.textContent === "Remember", "the callout did not show");
     expect(page()!.querySelector("mark")?.textContent === "marked" && page()!.querySelector("sup.cite a")?.textContent === "1", "the highlight or the footnote did not show");
     expect(page()!.querySelector<HTMLElement>("td:nth-child(2)")?.style.textAlign === "center", "the column was not centred");
+    const plain = [...page()!.querySelectorAll("p")].find((line) => line.textContent?.startsWith("Ran"));
+    expect(plain?.textContent === "Ran [ -f a ] and [b]." && !plain.querySelector("a"), "brackets that lead nowhere became links");
     await until("the math", () => page()?.querySelector(".math .katex"));
     await until("the diagram", () => page()?.querySelector(".diagram svg"), 15000);
     one("a.wiki", page()!).click();

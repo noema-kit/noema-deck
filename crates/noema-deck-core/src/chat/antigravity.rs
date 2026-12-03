@@ -63,6 +63,16 @@ impl Decoder {
                     self.calls.push_back(matches!(made.row, Row::Step(_)).then(|| made.clone()));
                     told.push(Event::Item(made));
                 }
+                // A response that only thought, as Gemini may end with, ends the turn without a word.
+                if told.iter().all(|event| {
+                    matches!(event, Event::Item(Item { row: Row::Thought { .. }, .. }))
+                }) {
+                    let row = Row::Note {
+                        note: Noted::Failed,
+                        text: "The agent ended its turn without a word".into(),
+                    };
+                    told.push(item(format!("{index}:note"), row));
+                }
                 told
             }
             "GENERIC" => {
@@ -268,6 +278,7 @@ mod tests {
             r#"{"step_index":2,"type":"GENERIC","status":"DONE","content":"OK"}"#,
             r#"{"step_index":3,"type":"GENERIC","status":"DONE","content":"Command exited with code 1.\n\nCommand output:\nno\r\n"}"#,
             r#"{"step_index":4,"type":"ERROR_MESSAGE","error":"API error: unexpected EOF"}"#,
+            r#"{"step_index":5,"type":"PLANNER_RESPONSE","content":"\n","thinking":"Hmm"}"#,
         ];
         let mut decoder = Decoder::default();
         let events: Vec<Event> = lines.iter().flat_map(|line| decoder.read(line)).collect();
@@ -282,6 +293,13 @@ mod tests {
         assert_eq!(
             rows[3].row,
             Row::Note { note: Noted::Failed, text: "API error: unexpected EOF".into() }
+        );
+        assert_eq!(
+            rows[5].row,
+            Row::Note {
+                note: Noted::Failed,
+                text: "The agent ended its turn without a word".into()
+            }
         );
     }
 }
