@@ -17,8 +17,8 @@
 
 <p align="center">
   <a href="https://github.com/noema-kit/noema-deck/releases/latest">Download</a> ·
-  <a href="docs/design.md">Design</a> ·
-  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="docs/design/README.md">Design</a> ·
+  <a href="docs/architecture/README.md">Architecture</a> ·
   <a href="docs/themes.md">Themes</a>
 </p>
 
@@ -127,10 +127,11 @@ cargo run -- --help         # the command-line tool
 
 | | |
 | --- | --- |
-| [Design](docs/design.md) | What Deck does, and why |
-| [Architecture](docs/architecture.md) | How it is built |
+| [Design](docs/design/README.md) | What Deck does, and why |
+| [Architecture](docs/architecture/README.md) | How it is built |
 | [Themes](docs/themes.md) | How to make a theme |
 | [Development](docs/development.md) | Building, testing and releasing |
+| [Index](docs/README.md) | Every page in one list |
 
 Deck is the first tool of [Noema Kit](https://github.com/noema-kit), a set of tools for an AI-native personal knowledge system.
 

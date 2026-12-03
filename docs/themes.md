@@ -1,6 +1,6 @@
 # Themes
 
-A theme sets Deck's colours and typefaces and decides how the map is drawn. Deck ships two: **Noema**, the default, in light and dark, and **Galaxy**, a night sky. [Design](design.md#settings) says how a person chooses one.
+A theme sets Deck's colours and typefaces and decides how the map is drawn. Deck ships two: **Noema**, the default, in light and dark, and **Galaxy**, a night sky. [Settings](design/settings.md) says how a person chooses one.
 
 ## A theme's folder
 
@@ -43,7 +43,7 @@ Tokens on `:root`, per mode under `:root[data-mode="light"]` and `:root[data-mod
 
 ## The painter
 
-`map.ts` exports a painter object by default, checked against `Painter` in `ui/src/map.ts`. That file keeps the view, motion, hit testing, the focus ring's timing, names and counts, and calls the painter for the rest.
+`map.ts` exports a painter object by default, checked against `Painter` in `ui/src/map/map.ts`. That file keeps the view, motion, hit testing, the focus ring's timing, names and counts, and calls the painter for the rest.
 
 | Member | Role |
 | --- | --- |

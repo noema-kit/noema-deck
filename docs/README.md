@@ -1,0 +1,25 @@
+# Documentation
+
+- [Design](design/README.md): what Deck does, and why. Principles, model and later.
+  - [Window](design/window.md): the list, the views, keys and the map
+  - [Sessions](design/sessions.md): starting, finding, naming, state and quitting
+  - [Terminal](design/terminal.md): tabs, groups, keys and colours
+  - [Side panel](design/side-panel.md): Changes, Files and Web
+  - [Chat](design/chat.md): a session as a chat
+  - [Hosts](design/hosts.md): machines over SSH
+  - [Monitor](design/monitor.md): the machine and the panes
+  - [Settings](design/settings.md): Settings, Profile, Usage and themes
+- [Architecture](architecture/README.md): how it is built. Crates, core modules, interface files, requests and the local server.
+  - [Agents](architecture/agents.md): the one interface, and each agent's sessions
+  - [Store](architecture/store.md): the SQLite file
+  - [Interface](architecture/interface.md): the page and the map's canvas
+  - [Panes](architecture/panes.md): tabs, keepers and environment
+  - [Terminal](architecture/terminal.md): xterm.js and what the page adds
+  - [Chat](architecture/chat.md): reading records, the page and driving agents
+  - [Hosts](architecture/hosts.md): `ssh`, passwords, sessions and readings
+  - [Files](architecture/files.md): the `files` route, Git, Web, the editor and Markdown
+  - [Usage](architecture/usage.md): tokens and plan limits
+  - [Search](architecture/search.md): what was said
+  - [Monitor](architecture/monitor.md): what the machine is doing
+- [Themes](themes.md): how to make a theme
+- [Development](development.md): building, testing and releasing
