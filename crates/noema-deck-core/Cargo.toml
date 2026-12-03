@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+aho-corasick.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 fontdb.workspace = true

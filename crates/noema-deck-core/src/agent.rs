@@ -23,7 +23,7 @@ pub(crate) mod records;
 use std::{
     fmt,
     fs::{self, File},
-    io::{Read, Seek, SeekFrom, Write},
+    io::{ErrorKind, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -305,6 +305,30 @@ fn append(file: &Path, record: &serde_json::Value) -> Result<()> {
     }
     let lead = if last[0] == b'\n' { "" } else { "\n" };
     file.write_all(format!("{lead}{record}\n").as_bytes()).with_context(unwritten)
+}
+
+/// The entries of `dir` in the order of their names, each with what it is, a
+/// link taken as what it leads to, or none when `dir` does not exist. The
+/// listing itself says what each entry is, so none is looked at alone.
+pub(crate) fn listed(dir: &Path) -> Result<Vec<(PathBuf, fs::FileType)>> {
+    let entries = match fs::read_dir(dir) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        read => read.with_context(|| format!("Read {}", dir.display()))?,
+    };
+    let mut listed = entries
+        .map(|entry| {
+            let entry = entry?;
+            let mut kind = entry.file_type()?;
+            if kind.is_symlink()
+                && let Ok(target) = fs::metadata(entry.path())
+            {
+                kind = target.file_type();
+            }
+            Ok((entry.path(), kind))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    listed.sort_unstable_by(|(a, _), (b, _)| a.file_name().cmp(&b.file_name()));
+    Ok(listed)
 }
 
 /// The entries of `dir`, or none when it does not exist.

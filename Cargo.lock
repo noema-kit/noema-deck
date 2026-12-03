@@ -2337,6 +2337,7 @@ dependencies = [
 name = "noema-deck-core"
 version = "0.1.2"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "chrono",
  "fontdb",

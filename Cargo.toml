@@ -30,6 +30,7 @@ unwrap_used = "deny"
 noema-deck-cli = { path = "crates/noema-deck-cli" }
 noema-deck-core = { path = "crates/noema-deck-core" }
 
+aho-corasick = "1.1"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }

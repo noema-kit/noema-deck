@@ -16,9 +16,10 @@ use std::{
     time::SystemTime,
 };
 
+use aho_corasick::AhoCorasick;
 use anyhow::Result;
 
-use crate::agent::{Agent, Homes, entries};
+use crate::agent::{Agent, Homes, listed};
 
 /// A file's modification time and length. A change to either means it has
 /// to be read again.
@@ -81,6 +82,7 @@ pub(crate) fn files(homes: &Homes, sub_agents: bool) -> Result<Vec<(Agent, PathB
         let records = agent.behaviour().records(home, sub_agents)?;
         files.extend(records.into_iter().map(|path| (agent, path)));
     }
+    // Each agent lists its files in order, so this mostly confirms it.
     files.sort();
     Ok(files)
 }
@@ -128,6 +130,7 @@ fn in_parallel<I: Sync, T: Send>(items: &[I], work: impl Fn(&I) -> T + Sync) -> 
 /// of `marks`. Records run to megabytes and most hold nothing wanted, so a
 /// line is searched before it is parsed.
 pub(crate) fn lines(source: impl Read, head: usize, marks: &[&str], mut each: impl FnMut(&str)) {
+    let marked = AhoCorasick::new(marks).expect("a few short marks");
     let mut reader = BufReader::with_capacity(1 << 16, source);
     let mut line = Vec::new();
     loop {
@@ -137,7 +140,7 @@ pub(crate) fn lines(source: impl Read, head: usize, marks: &[&str], mut each: im
             Ok(_) => {}
         }
         let head = &line[..line.len().min(head)];
-        if !marks.iter().any(|mark| contains(head, mark.as_bytes())) {
+        if !marked.is_match(head) {
             continue;
         }
         if let Ok(text) = std::str::from_utf8(&line) {
@@ -146,15 +149,11 @@ pub(crate) fn lines(source: impl Read, head: usize, marks: &[&str], mut each: im
     }
 }
 
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|window| window == needle)
-}
-
 /// Every file under `dir` whose name ends with `suffix`, at most `depth`
 /// folders down.
 pub(crate) fn walk(dir: &Path, suffix: &str, depth: usize, found: &mut Vec<PathBuf>) -> Result<()> {
-    for path in entries(dir)? {
-        if path.is_dir() {
+    for (path, kind) in listed(dir)? {
+        if kind.is_dir() {
             if depth > 0 {
                 walk(&path, suffix, depth - 1, found)?;
             }

@@ -18,6 +18,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use aho_corasick::AhoCorasick;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
@@ -104,10 +105,13 @@ impl Texts {
         if phrase.chars().count() < SHORTEST {
             return Ok(Vec::new());
         }
+        // Only the letters A to Z match in either case: folding the rest would
+        // move every letter after one that changes length.
+        let finder = AhoCorasick::builder().ascii_case_insensitive(true).build([&phrase])?;
         let mut hits = BTreeMap::<SessionKey, Hit>::new();
         for (agent, path) in &self.files {
             let Some(said) = self.read.get(path) else { continue };
-            let mut spots = spots(&said.text, phrase.as_bytes());
+            let mut spots = finder.find_iter(&said.text).map(|found| found.start());
             let Some(first) = spots.next() else { continue };
             let count = 1 + spots.count();
             let key = SessionKey { agent: *agent, id: said.session.clone() };
@@ -127,21 +131,6 @@ impl Texts {
         self.files = files;
         Ok(())
     }
-}
-
-/// Where `phrase`, given in lower case, occurs in `text`, one occurrence
-/// after another. Only the letters A to Z match in either case: folding the
-/// rest would move every letter after one that changes length.
-fn spots<'a>(text: &'a str, phrase: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
-    let text = text.as_bytes();
-    let mut from = 0;
-    std::iter::from_fn(move || {
-        let ahead = text.get(from..)?;
-        let at =
-            ahead.windows(phrase.len()).position(|window| window.eq_ignore_ascii_case(phrase))?;
-        from += at + phrase.len();
-        Some(from - phrase.len())
-    })
 }
 
 /// The hit for a find of `len` bytes at `at`, with the text around it.

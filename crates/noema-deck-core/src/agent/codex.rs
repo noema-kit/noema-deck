@@ -24,7 +24,7 @@ use chrono::{SecondsFormat, Utc};
 use serde::Deserialize;
 
 use super::{
-    Agent, Launch, Lister, Sessions, append, clean_title, entries, is_uuid, require_folder,
+    Agent, Launch, Lister, Sessions, append, clean_title, is_uuid, listed, require_folder,
     session_folder,
 };
 use crate::{
@@ -142,7 +142,8 @@ impl Lister for Listing {
         } else {
             listed
         };
-        Ok(found.into_iter().chain(archived(home)?.into_iter().filter(named)).collect())
+        let archived = rollouts_in(&home.join("archived_sessions"))?;
+        Ok(found.into_iter().chain(archived.into_iter().filter(named)).collect())
     }
 
     /// Names it the way Codex does, by adding its name to the index, where
@@ -201,43 +202,50 @@ fn names(index: &Path) -> Result<HashMap<String, String>> {
     Ok(names)
 }
 
-/// Every rollout under `sessions`, which holds a folder per year, month and day.
+/// Every rollout under `sessions`, which holds a folder per year, month and
+/// day, in the order of their paths.
 fn rollouts(sessions: &Path) -> Result<Vec<PathBuf>> {
+    let folders = |dir: &Path| -> Result<Vec<PathBuf>> {
+        let listed = listed(dir)?.into_iter().filter(|(_, kind)| kind.is_dir());
+        Ok(listed.map(|(path, _)| path).collect())
+    };
     let mut found = Vec::new();
-    for year in entries(sessions)?.iter().filter(|path| path.is_dir()) {
-        for month in entries(year)?.iter().filter(|path| path.is_dir()) {
-            for day in entries(month)?.iter().filter(|path| path.is_dir()) {
-                found.extend(entries(day)?.into_iter().filter(|path| is_rollout(path)));
+    for year in folders(sessions)? {
+        for month in folders(&year)? {
+            for day in folders(&month)? {
+                found.extend(rollouts_in(&day)?);
             }
         }
     }
     Ok(found)
 }
 
-/// Every rollout Codex moved to `<home>/archived_sessions`, which holds no
-/// folders.
-fn archived(home: &Path) -> Result<Vec<PathBuf>> {
-    Ok(entries(&home.join("archived_sessions"))?
-        .into_iter()
-        .filter(|path| is_rollout(path))
+/// The rollouts in the folder `dir` itself, in the order of their names.
+fn rollouts_in(dir: &Path) -> Result<Vec<PathBuf>> {
+    let listed = listed(dir)?.into_iter();
+    Ok(listed
+        .filter(|(path, kind)| kind.is_file() && is_rollout(path))
+        .map(|(path, _)| path)
         .collect())
 }
 
-/// Every rollout under the Codex folder `home`, archived ones included.
+/// Every rollout under the Codex folder `home`, archived ones in
+/// `<home>/archived_sessions` included, in the order of their paths.
 fn every_rollout(home: &Path) -> Result<Vec<PathBuf>> {
-    let mut found = rollouts(&home.join("sessions"))?;
-    found.extend(archived(home)?);
+    let mut found = rollouts_in(&home.join("archived_sessions"))?;
+    found.extend(rollouts(&home.join("sessions"))?);
     Ok(found)
 }
 
-/// Whether `path` is a rollout, `rollout-<time>-<uuid>.jsonl`, compressed or not.
+/// Whether `path` is named as a rollout, `rollout-<time>-<uuid>.jsonl`,
+/// compressed or not.
 fn is_rollout(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return false };
     let stem = name.strip_suffix(".jsonl").or_else(|| name.strip_suffix(".jsonl.zst"));
     let id = stem
         .filter(|stem| stem.starts_with("rollout-"))
         .and_then(|stem| stem.len().checked_sub(36).and_then(|start| stem.get(start..)));
-    id.is_some_and(is_uuid) && path.is_file()
+    id.is_some_and(is_uuid)
 }
 
 /// The first record of a rollout.

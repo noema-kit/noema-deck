@@ -9,7 +9,8 @@ How Deck is built. [Design](../design/README.md) says what it does.
 | [Interface](interface.md) | What the page keeps, how it draws the window, and the map's canvas |
 | [Panes](panes.md) | Tabs, keepers, and the environment a pane's program runs in |
 | [Terminal](terminal.md) | How a pane's terminal fits, scrolls, takes keys and colours what agents draw |
-| [Chat](chat.md) | A record read as a chat, the page that draws it, and driving each agent |
+| [Chat](chat.md) | A record read as a chat, and the page that draws it |
+| [Driving](driving.md) | Speaking to each agent a chat runs: Claude Code, Codex and ACP |
 | [Hosts](hosts.md) | Machines reached over SSH: connections, passwords, sessions and readings |
 | [Files](files.md) | Folders, files and Git for the side panel, served pages, the editor and Markdown |
 | [Usage](usage.md) | Tokens from the agents' records, and plan limits |
@@ -44,7 +45,7 @@ flowchart LR
 | Module | Holds |
 | --- | --- |
 | `agent`, `agent::claude`, `agent::codex`, `agent::antigravity`, `agent::acp` | The agents, each a type with one interface, as [Agents](agents.md) tells. `agent::acp` holds the agents named in Settings, each a command that speaks ACP. |
-| `agent::records` | The agents' files, each read once and again only when it changes, on every core. `usage` and `search` both read through it. |
+| `agent::records` | The agents' files, each read once and again only when it changes, on every core. `usage` and `search` both read through it. A folder is listed in the order of its names, with what each entry is, so the listing looks at no file alone and comes sorted. |
 | `model`, `model::session`, `model::domain`, `model::folder` | The things Deck works with. `model::session` and `model::domain` hold the records Deck works with, and `model::folder` folders as the interface shows them, with the home directory as `~`, and as a person types them. |
 | `store` | The SQLite file: tables and upgrades, domains, assignments, settings. |
 | `map`, `map::import` | Domains, links and assignments joined with the agents' sessions. One `Request` goes in and one `Snapshot` comes out. `map::arrange` lays the domains out by depth around one centre. `map::import` turns a folder tree into domains laid out on rings. |

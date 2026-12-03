@@ -9,7 +9,7 @@ The `search` route takes a phrase and answers with the sessions in which it was 
 | Antigravity | The content of `USER_INPUT` and `PLANNER_RESPONSE` steps |
 
 - **Kept in memory.** What was said is a small part of a record: 25 MB of 2.3 GB on the machine this was written on. It is read when a search box is first entered, in a little over a second there, and a file is read again only when it changes. Nothing is written to disk.
-- **Matching.** A phrase matches as typed, with the letters A to Z in either case, and a search over everything takes a few hundredths of a second. Two characters are the fewest looked for.
+- **Matching.** A phrase matches as typed, with the letters A to Z in either case. One Aho-Corasick automaton is built for each search and runs over all the text: on 1.9 GB of records a search took 17 to 21 ms, where trying the phrase at every byte took about 30. Two characters are the fewest looked for.
 - **Lines.** Codex writes a record's kind first, so only the head of a line is looked at to tell a message from megabytes of a tool's output.
 - **In the interface**, a title matches at once and what was said follows when typing pauses, so the list never waits for the core.
 

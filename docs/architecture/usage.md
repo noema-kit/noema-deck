@@ -10,7 +10,9 @@ The `usage` route answers with a `Report`: tokens by day, agent and model, and t
 | Codex | Rollouts in `sessions` and `archived_sessions`, compressed or not | `last_token_usage` of each `token_count` event whose running total moved, once per time and total. Its cached input is taken out of input. The latest `rate_limits` give the plan limits |
 | Antigravity | `brain/<id>/.system_generated/logs/transcript_full.jsonl` of the CLI and of the editor beside it | The tokens of each finished `PLANNER_RESPONSE` step. Its model is the step's own, else the last `Model Selection` chosen |
 
-Tokens come in four kinds: fresh input, input read from the prompt cache, input written to it, and output, reasoning included. A file is read again only when its time or length changes, on as many threads as there are cores: Codex compresses old rollouts, and in a release build the first reading of 2.3 GB of them took 1.8 seconds, against 7 on one thread. Only lines that can hold tokens are parsed.
+Tokens come in four kinds: fresh input, input read from the prompt cache, input written to it, and output, reasoning included. A file is read again only when its time or length changes, on as many threads as there are cores: Codex compresses old rollouts, and in a release build the first reading of 2.3 GB of them took 1.8 seconds, against 7 on one thread. Only lines that can hold tokens are parsed, and a line's head is searched for all its marks in one pass: on 1.9 GB, the command-line `usage` went from 0.82 to 0.53 seconds, most of the rest unpacking Codex's compressed rollouts.
+
+Replies are added up by local date, which is found once for each quarter hour they fall in: every offset from UTC in use, and every change of one, falls on a quarter hour. A reading in which none of the 2,100 files changed takes about 31 ms, against 51 when each reply's date was found and written out alone.
 
 Claude Code's and Codex's records were read from the versions [Agents](agents.md) names. Antigravity's token fields follow cc-switch's reader, as no conversation on the machine they were tested on had any.
 
@@ -28,7 +30,7 @@ Claude Code and Antigravity are asked at most every two minutes and given 45 sec
 
 So the pages open on figures at hand:
 
-- **At start**, Deck reads the agents' records and asks both agents in the background. A later reading rereads only the files that changed, in about a tenth of a second.
+- **At start**, Deck reads the agents' records and asks both agents in the background. A later reading rereads only the files that changed, in a few hundredths of a second.
 - **Antigravity's last answer** is kept in `limits.json` beside the [store](store.md), as `agy` keeps none. Claude Code keeps its own.
 - **Each card** asks its own agent, and takes the answer as it comes, showing the last one until then.
 - **The desktop window** runs every command on the runtime's threads for blocking work. On its few workers, a handful of panes waiting up to twenty seconds for output would leave every other request in line.

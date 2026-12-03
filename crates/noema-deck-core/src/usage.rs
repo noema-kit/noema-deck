@@ -24,7 +24,7 @@ use std::{
 };
 
 use anyhow::Result;
-use chrono::{DateTime, Local, TimeZone};
+use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use serde::Serialize;
 
 use crate::{
@@ -207,21 +207,30 @@ impl Ledger {
 
 /// Adds up `replies` by day.
 fn add_up<'a>(replies: impl Iterator<Item = (Agent, &'a Reply)>) -> Report {
-    let mut days = BTreeMap::<(String, Agent, &str), Tokens>::new();
-    let mut sessions = BTreeMap::<(String, Agent, &str), Tokens>::new();
+    let mut days = BTreeMap::<(Option<NaiveDate>, Agent, &str), Tokens>::new();
+    let mut sessions = BTreeMap::<(Option<NaiveDate>, Agent, &str), Tokens>::new();
+    // Every offset from UTC in use, and every change of one, falls on a
+    // quarter hour, so the moments of a quarter hour share a date, found once.
+    let mut dates = HashMap::new();
     for (agent, reply) in replies {
-        let day = day(reply.at);
-        *days.entry((day.clone(), agent, &reply.model)).or_default() += reply.tokens;
+        let day = *dates.entry(reply.at.div_euclid(QUARTER_HOUR)).or_insert_with(|| date(reply.at));
+        *days.entry((day, agent, &reply.model)).or_default() += reply.tokens;
         *sessions.entry((day, agent, &reply.session)).or_default() += reply.tokens;
     }
+    let text = |day: Option<NaiveDate>| day.map_or_else(String::new, |day| day.to_string());
     let days = days
         .into_iter()
-        .map(|((day, agent, model), tokens)| DayUse { day, agent, model: model.into(), tokens })
+        .map(|((day, agent, model), tokens)| DayUse {
+            day: text(day),
+            agent,
+            model: model.into(),
+            tokens,
+        })
         .collect();
     let sessions = sessions
         .into_iter()
         .map(|((day, agent, id), tokens)| SessionUse {
-            day,
+            day: text(day),
             key: SessionKey { agent, id: id.into() },
             tokens,
         })
@@ -229,12 +238,12 @@ fn add_up<'a>(replies: impl Iterator<Item = (Agent, &'a Reply)>) -> Report {
     Report { days, sessions }
 }
 
+/// A quarter of an hour, in seconds.
+const QUARTER_HOUR: i64 = 15 * 60;
+
 /// The local date of a moment in Unix seconds.
-fn day(at: i64) -> String {
-    Local
-        .timestamp_opt(at, 0)
-        .single()
-        .map_or_else(String::new, |at| at.format("%Y-%m-%d").to_string())
+fn date(at: i64) -> Option<NaiveDate> {
+    Local.timestamp_opt(at, 0).single().map(|at| at.date_naive())
 }
 
 /// A moment written as RFC 3339, in Unix seconds.
