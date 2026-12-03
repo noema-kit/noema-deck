@@ -1,8 +1,8 @@
 // Noema paints the map as a graph in ink, after the graph in the Noema Kit
 // mark: each domain a dot, each link a hairline, on a plain ground.
 
-import type { Painter } from "../../src/map";
-import type { DomainId } from "../../src/types";
+import type { Painter } from "../../src/map/map";
+import type { DomainId } from "../../src/shared/types";
 
 const TAU = Math.PI * 2;
 

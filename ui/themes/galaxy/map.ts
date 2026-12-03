@@ -1,7 +1,7 @@
 // Galaxy paints the map as a night sky: each domain is a star of light coloured
 // by how recently it was worked on, over glowing gas and far stars.
 
-import { type Body, clamp, fade, type Painter } from "../../src/map";
+import { type Body, clamp, fade, type Painter } from "../../src/map/map";
 
 const TAU = Math.PI * 2;
 const REACH = 9; // A star's light dies out this many core radii from its middle.
