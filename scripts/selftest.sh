@@ -174,7 +174,8 @@ cp scripts/stand-ins/security "$work/security"
 cat > "$work/codex-agent" <<EOF
 #!/bin/sh
 [ "\$1" = app-server ] && exec "$work/chat/codex"
-[ \$# -eq 0 ] && "$work/rollout" 01a20000-0000-7000-8000-00000000000a "\$(pwd -P)" Hello
+# A new session is started in Auto mode, which Codex calls Approve for me.
+[ "\$*" = --approve-for-me ] && "$work/rollout" 01a20000-0000-7000-8000-00000000000a "\$(pwd -P)" Hello
 echo "fake codex \$*"
 while read -r line; do echo "got \$line"; done
 EOF
@@ -189,7 +190,8 @@ cat > "$work/agy-agent" <<EOF
 #!/bin/sh
 [ "\$1" = --print ] && exec cat "$work/agy-usage.json"
 [ "\$1" = acp ] && exec "$work/chat/agy"
-[ \$# -eq 0 ] && "$work/conversation" 6b4c3a20-0000-4000-8000-00000000000a "\$(pwd -P)" Hello
+# A new conversation is started in Auto mode.
+[ "\$1 \$2" = "--mode auto" ] && "$work/conversation" 6b4c3a20-0000-4000-8000-00000000000a "\$(pwd -P)" Hello
 echo "fake agy \$*"
 while read -r line; do echo "got \$line"; done
 EOF

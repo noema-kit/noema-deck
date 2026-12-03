@@ -44,22 +44,32 @@ use super::{
     Offer, Picture, Point, Question, Row, Setting, State, Step, Task, Turn, clipped, effort_label,
 };
 
-/// The modes Deck offers, each a policy for asking and a sandbox: the three
-/// Codex's own interface offers.
-const MODES: [(&str, &str, &str, &str, &str); 3] = [
+/// The modes Deck offers, each a policy for asking, a sandbox and who
+/// reviews what is asked: the four Codex's own interface offers.
+const MODES: [(&str, &str, &str, &str, &str, &str); 4] = [
     (
         "read-only",
         "Read only",
         "Reads, and asks before it edits or runs anything",
         "on-request",
         "readOnly",
+        "user",
+    ),
+    (
+        "default",
+        "Default",
+        "Edits and runs in its folder, and asks to go beyond it",
+        "on-request",
+        "workspaceWrite",
+        "user",
     ),
     (
         "auto",
         "Auto",
-        "Edits and runs in its folder, and asks to go beyond it",
+        "Edits and runs in its folder, and asks only for what looks risky",
         "on-request",
         "workspaceWrite",
+        "auto_review",
     ),
     (
         "full-access",
@@ -67,8 +77,19 @@ const MODES: [(&str, &str, &str, &str, &str); 3] = [
         "Edits and runs anything without asking",
         "never",
         "dangerFullAccess",
+        "user",
     ),
 ];
+
+/// What a thread Deck starts, resumes or forks is opened with: Auto mode,
+/// as for every agent, which Codex calls Approve for me.
+fn in_auto(mut params: Value) -> Value {
+    params["approvalPolicy"] = "on-request".into();
+    params["sandbox"] = "workspace-write".into();
+    params["approvalsReviewer"] = "auto_review".into();
+    params
+}
+
 /// Codex's commands that are requests of their own, not words to the model.
 const COMMANDS: [(&str, &str); 2] = [
     ("compact", "Summarise the conversation to free up its context"),
@@ -924,7 +945,14 @@ impl Live {
                 self.model = result["model"].as_str().map(str::to_owned);
                 self.effort = result["reasoningEffort"].as_str().map(str::to_owned);
                 let (policy, sandbox) = (&result["approvalPolicy"], &result["sandbox"]["type"]);
-                let mode = MODES.iter().find(|(.., asks, kept)| policy == asks && sandbox == kept);
+                // `guardian_subagent` is the older name of `auto_review`.
+                let reviewer = match result["approvalsReviewer"].as_str() {
+                    Some("guardian_subagent") => "auto_review",
+                    reviewer => reviewer.unwrap_or("user"),
+                };
+                let mode = MODES.iter().find(|(.., asks, kept, by)| {
+                    policy == asks && sandbox == kept && reviewer == *by
+                });
                 self.mode = mode.map(|(mode, ..)| (*mode).to_owned());
                 // Codex takes them with the first turn.
                 for (name, value) in std::mem::take(&mut self.kept) {
@@ -1007,10 +1035,10 @@ impl Live {
             now,
             choices,
         };
-        let modes = MODES.iter().map(|(value, label, detail, ..)| Offer {
-            value: (*value).to_owned(),
-            label: (*label).to_owned(),
-            detail: (*detail).to_owned(),
+        let modes = MODES.iter().map(|&(value, label, detail, ..)| Offer {
+            value: value.to_owned(),
+            label: label.to_owned(),
+            detail: detail.to_owned(),
         });
         vec![
             setting(
@@ -1092,14 +1120,16 @@ impl Driver for Live {
             (Some(thread), _) => self.request(
                 "thread/resume",
                 "thread",
-                &json!({ "threadId": thread, "excludeTurns": true }),
+                &in_auto(json!({ "threadId": thread, "excludeTurns": true })),
             ),
             (None, Some((parent, Some(last)))) => self.request(
                 "thread/fork",
                 "thread",
-                &json!({ "threadId": parent, "lastTurnId": last, "excludeTurns": true }),
+                &in_auto(json!({ "threadId": parent, "lastTurnId": last, "excludeTurns": true })),
             ),
-            (None, _) => self.request("thread/start", "thread", &json!({ "cwd": self.folder })),
+            (None, _) => {
+                self.request("thread/start", "thread", &in_auto(json!({ "cwd": self.folder })))
+            }
         };
         hello + &offers(self)
     }
@@ -1175,12 +1205,13 @@ impl Driver for Live {
                 self.effort = Some(value.to_owned());
             }
             "mode" => {
-                let (.., asks, sandbox) = MODES
+                let &(.., asks, sandbox, reviewer) = MODES
                     .iter()
                     .find(|(mode, ..)| *mode == value)
                     .with_context(|| format!("Codex has no mode {value}"))?;
-                self.changed.insert("approvalPolicy".into(), (*asks).into());
+                self.changed.insert("approvalPolicy".into(), asks.into());
                 self.changed.insert("sandboxPolicy".into(), json!({ "type": sandbox }));
+                self.changed.insert("approvalsReviewer".into(), reviewer.into());
                 self.mode = Some(value.to_owned());
             }
             _ => bail!("Codex has no setting called {name}"),
@@ -1433,7 +1464,12 @@ mod tests {
             methods,
             ["initialize", "initialized", "thread/start", "model/list", "skills/list"]
         );
-        assert_eq!(hello[2]["params"], json!({ "cwd": "/work/demo" }));
+        // Deck opens every session in Auto mode, which Codex calls Approve for me.
+        assert_eq!(
+            hello[2]["params"],
+            json!({ "cwd": "/work/demo", "approvalPolicy": "on-request",
+                "sandbox": "workspace-write", "approvalsReviewer": "auto_review" })
+        );
         // What is typed before the thread is ready waits for it.
         assert_eq!(live.send("Read notes.txt", &[]).0, "");
         assert_eq!(live.started(), None);
@@ -1500,6 +1536,7 @@ mod tests {
         let thread = json!({ "id": "thread:3", "result": {
             "thread": { "id": "t1" }, "model": "gpt-a", "reasoningEffort": "low",
             "approvalPolicy": "on-request", "sandbox": { "type": "workspaceWrite" },
+            "approvalsReviewer": "guardian_subagent",
         } });
         let skills = json!({ "id": "skills:5", "result": { "data": [{ "skills": [
             { "name": "notes", "path": "/skills/notes/SKILL.md", "description": "Long",
@@ -1552,6 +1589,7 @@ mod tests {
                 &json!({ "type": "dangerFullAccess" })
             )
         );
+        assert_eq!(params["approvalsReviewer"], "user");
         // A skill named after a `/` is given as one.
         let skill = json!({ "type": "skill", "name": "notes", "path": "/skills/notes/SKILL.md" });
         let words = json!({ "type": "text", "text": "Tidy them", "text_elements": [] });
@@ -1827,6 +1865,7 @@ mod tests {
         let mut fork = Live::fork("p1", point, Path::new("/work"));
         let hello = lines(&fork.hello())?;
         assert_eq!(hello[2]["method"], "thread/fork");
+        assert_eq!(hello[2]["params"]["approvalsReviewer"], "auto_review");
         assert_eq!(
             (&hello[2]["params"]["threadId"], &hello[2]["params"]["lastTurnId"]),
             (&json!("p1"), &json!("t1"))

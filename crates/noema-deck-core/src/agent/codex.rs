@@ -126,6 +126,11 @@ pub fn rename(home: &Path, id: &str, title: &str) -> Result<String> {
     Ok(title)
 }
 
+/// The mode a session Deck opens runs in: Auto, which Codex calls Approve
+/// for me, and which asks only for what looks risky. The person changes it
+/// in the chat, or with `/permissions` in a terminal.
+const MODE: &str = "--approve-for-me";
+
 /// The command that reopens `session` in Codex's own interface.
 pub fn open(session: &Session) -> Result<Launch> {
     let id = &session.key.id;
@@ -134,7 +139,7 @@ pub fn open(session: &Session) -> Result<Launch> {
     Ok(Launch {
         folder,
         program: program(),
-        args: vec!["resume".into(), id.clone()],
+        args: vec!["resume".into(), id.clone(), MODE.into()],
         env: Vec::new(),
     })
 }
@@ -143,7 +148,8 @@ pub fn open(session: &Session) -> Result<Launch> {
 /// session's ID itself and stores it once it has begun.
 pub fn start(folder: &Path) -> Result<Launch> {
     ensure!(folder.is_dir(), "{} is not a folder", folder.display());
-    Ok(Launch { folder: folder.into(), program: program(), args: Vec::new(), env: Vec::new() })
+    let args = vec![MODE.into()];
+    Ok(Launch { folder: folder.into(), program: program(), args, env: Vec::new() })
 }
 
 /// `launch`, which opens or starts a session, as a chat: Codex's app server,
@@ -455,10 +461,11 @@ mod tests {
 
         assert_eq!(
             (launch.program.as_str(), launch.args.as_slice()),
-            ("codex", ["resume", FIRST].map(String::from).as_slice())
+            ("codex", ["resume", FIRST, "--approve-for-me"].map(String::from).as_slice())
         );
         assert_eq!(launch.folder, folder.path());
-        assert!(start(folder.path())?.args.is_empty());
+        // A session Deck opens runs in Auto mode, which Codex calls Approve for me.
+        assert_eq!(start(folder.path())?.args, ["--approve-for-me"]);
         assert!(start(&folder.path().join("gone")).is_err());
         Ok(())
     }

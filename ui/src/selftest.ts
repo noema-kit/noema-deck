@@ -2234,7 +2234,8 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const chat = await until("the new chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
     const pane = newest();
     const options = () => runsWith(chat);
-    await until("what agy runs with", () => options() === "Gemini 4 Neon,High,Default");
+    // Deck opens it in Auto mode.
+    await until("what agy runs with", () => options() === "Gemini 4 Neon,High,Auto");
     await until("the ID agy chose", () => pane.key === "antigravity/6b4c3a20-0000-4000-8000-00000000000c");
     expect(!all(".you [aria-label]", chat).length, "Antigravity offered something it cannot do");
 

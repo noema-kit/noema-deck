@@ -311,6 +311,10 @@ pub struct Live {
     asks: HashMap<String, (Value, Vec<Value>)>,
     /// What it said of trouble, the oldest first.
     said: Vec<String>,
+    /// The mode the session is to run in: Auto, which asks only before what
+    /// cannot be undone, as every session Deck opens of an agent it knows
+    /// does. An agent named in Settings keeps its own.
+    mode: Option<&'static str>,
     /// What it offers to change: its options, or else its modes and models.
     options: Vec<Value>,
     modes: Value,
@@ -340,6 +344,7 @@ impl Live {
             told: Vec::new(),
             asks: HashMap::new(),
             said: Vec::new(),
+            mode: (agent == Agent::Antigravity).then_some("auto"),
             options: Vec::new(),
             modes: Value::Null,
             models: Value::Null,
@@ -513,8 +518,19 @@ impl Live {
                 self.options = result["configOptions"].as_array().cloned().unwrap_or_default();
                 self.modes = result["modes"].clone();
                 self.models = result["models"].clone();
-                events.push(Event::Facts(Facts { settings: self.settings(), ..Facts::default() }));
+                // It goes into its mode before it is told anything.
                 let mut back = String::new();
+                if let Some(mode) = self.mode.filter(|mode| {
+                    self.settings().iter().any(|setting| {
+                        setting.name == "mode"
+                            && setting.now.as_deref() != Some(mode)
+                            && setting.choices.iter().any(|choice| choice.value == *mode)
+                    })
+                }) && let Ok((line, _)) = self.set("mode", mode)
+                {
+                    back += &line;
+                }
+                events.push(Event::Facts(Facts { settings: self.settings(), ..Facts::default() }));
                 for (method, name, params) in std::mem::take(&mut self.waiting) {
                     back += &self.of_session(&method, &name, params);
                 }
@@ -926,9 +942,14 @@ mod tests {
         let mut answer = printed[1].clone();
         answer["id"] = opened[0]["id"].clone();
         let (events, back) = live.take(&line(&answer));
-        let prompt = frames(&back)?;
-        assert_eq!(prompt[0]["method"], "session/prompt");
-        assert_eq!(prompt[0]["params"]["sessionId"], "77b408d0-f813-43b7-87f6-c069118f1859");
+        // It goes into Auto mode first, then takes the prompt.
+        let [auto, prompt] = &frames(&back)?[..] else { bail!("{back}") };
+        assert_eq!(
+            (&auto["method"], &auto["params"]["configId"], &auto["params"]["value"]),
+            (&json!("session/set_config_option"), &json!("mode"), &json!("auto"))
+        );
+        assert_eq!(prompt["method"], "session/prompt");
+        assert_eq!(prompt["params"]["sessionId"], "77b408d0-f813-43b7-87f6-c069118f1859");
         assert_eq!(live.started().as_deref(), Some("77b408d0-f813-43b7-87f6-c069118f1859"));
         let Some(Event::Facts(facts)) =
             events.iter().find(|event| matches!(event, Event::Facts(_)))
@@ -943,7 +964,7 @@ mod tests {
         for frame in &printed[2..] {
             let mut frame = frame.clone();
             if frame["result"]["stopReason"].is_string() {
-                frame["id"] = prompt[0]["id"].clone();
+                frame["id"] = prompt["id"].clone();
             }
             let (events, back) = live.take(&line(&frame));
             for event in &events {

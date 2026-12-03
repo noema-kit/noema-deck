@@ -125,6 +125,11 @@ pub fn rename(home: &Path, id: &str, title: &str) -> Result<String> {
     Ok(title)
 }
 
+/// The mode a conversation Deck opens runs in: Auto, which asks only before
+/// what cannot be undone. The person changes it in the chat, or with ⇧⇥ in a
+/// terminal.
+const MODE: [&str; 2] = ["--mode", "auto"];
+
 /// The command that reopens `session` in `agy`'s own interface.
 pub fn open(session: &Session) -> Result<Launch> {
     let id = &session.key.id;
@@ -133,7 +138,7 @@ pub fn open(session: &Session) -> Result<Launch> {
     Ok(Launch {
         folder,
         program: program(),
-        args: vec!["--conversation".into(), id.clone()],
+        args: ["--conversation", id.as_str()].into_iter().chain(MODE).map(String::from).collect(),
         env: Vec::new(),
     })
 }
@@ -142,7 +147,8 @@ pub fn open(session: &Session) -> Result<Launch> {
 /// conversation's ID itself and lists it once it has a first step.
 pub fn start(folder: &Path) -> Result<Launch> {
     ensure!(folder.is_dir(), "{} is not a folder", folder.display());
-    Ok(Launch { folder: folder.into(), program: program(), args: Vec::new(), env: Vec::new() })
+    let args = MODE.map(String::from).to_vec();
+    Ok(Launch { folder: folder.into(), program: program(), args, env: Vec::new() })
 }
 
 /// `launch`, which opens or starts a conversation, as a chat: `agy` speaking
@@ -552,9 +558,10 @@ mod tests {
 
         assert_eq!(
             (launch.program.as_str(), launch.args.as_slice()),
-            ("agy", ["--conversation", FIRST].map(String::from).as_slice())
+            ("agy", ["--conversation", FIRST, "--mode", "auto"].map(String::from).as_slice())
         );
-        assert!(start(folder.path())?.args.is_empty());
+        // A conversation Deck opens runs in Auto mode.
+        assert_eq!(start(folder.path())?.args, ["--mode", "auto"]);
         assert!(start(&folder.path().join("gone")).is_err());
         Ok(())
     }

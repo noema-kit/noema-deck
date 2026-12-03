@@ -803,7 +803,7 @@ mod tests {
             None,
         )?;
         let given = plan.key.clone();
-        assert!(plan.launch.args.is_empty() && given.id.starts_with(STAND_IN));
+        assert!(plan.launch.args == ["--approve-for-me"] && given.id.starts_with(STAND_IN));
         map.record_start(top, plan, PANE, Some("Named"))?;
         assert_eq!(snapshot(&map)?["waiting"], json!([given]));
         rollout(ELSEWHERE, Path::new("/elsewhere"))?;
