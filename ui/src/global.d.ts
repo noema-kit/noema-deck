@@ -5,7 +5,7 @@ interface Window {
   __TAURI__?: {
     core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> };
     app: { getVersion(): Promise<string> };
-    event: { listen(name: string, heard: () => void): Promise<() => void> };
+    event: { listen<T>(name: string, heard: (event: { payload: T }) => void): Promise<() => void> };
     webview: {
       getCurrentWebview(): {
         setZoom(level: number): Promise<void>;

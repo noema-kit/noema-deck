@@ -118,3 +118,14 @@ export function dragging(handle: HTMLElement, move: (event: PointerEvent) => voi
     handle.addEventListener("pointercancel", stop, { signal: held.signal });
   });
 }
+
+let composed = false; // Whether an input method's composition has just ended.
+addEventListener("compositionend", () => ((composed = true), setTimeout(() => (composed = false))), true);
+
+/**
+ * Whether a key belongs to what an input method composes. WebKit ends a
+ * composition before it hands over the key that ended it, so the Enter that
+ * picks a candidate comes with `isComposing` false; it comes right after the
+ * composition ends, or under the composing key code.
+ */
+export const composing = (event: KeyboardEvent) => event.isComposing || composed || event.keyCode === 229;

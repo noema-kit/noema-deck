@@ -47,9 +47,9 @@ body { --top: 40px; --lights: 10px; --chrome: 142px; --list: 264px; --panel: 320
 body.listed { --left: var(--list); }
 body.focused { --right: var(--panel); }
 /* The desktop window on macOS draws its three buttons at the left of the top
-   bar. They keep their size when the page is zoomed, so the room they take on
-   the page shrinks as it grows. */
-body.overlaid { --lights: calc(80px / var(--zoom, 1)); }
+   bar, except in full screen, which hides them. They keep their size when the
+   page is zoomed, so the room they take on the page shrinks as it grows. */
+body.overlaid:not(.full-screen) { --lights: calc(80px / var(--zoom, 1)); }
 
 /* The map */
 
@@ -1506,8 +1506,8 @@ body.side-wide #side-edge { display: none; }
 #starter-face button { display: grid; place-items: center; width: 30px; height: 100%; padding: 0; }
 #starter-face button:disabled { opacity: 0.35; cursor: default; }
 #starter-face svg { width: 15px; height: 15px; }
-/* The agents' own sessions join the chosen domain from here too, quieter than Start, under a line. */
-#starter #starter-existing { grid-column: 1 / -1; height: 30px; margin-top: 4px; padding: 0 8px; border: 0; border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; background: none; color: var(--muted); font-size: 13px; text-align: left; }
+/* The agents' own sessions join the chosen domain from here too: a quiet foot across the card, as tall above its words as below. */
+#starter #starter-existing { grid-column: 1 / -1; height: 38px; margin: 4px -10px -10px; padding: 0 18px; border: 0; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; background: none; color: var(--muted); font-size: 13px; text-align: left; }
 #starter #starter-existing:hover { background: var(--field); color: var(--ink); }
 
 #picker, #settings { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: var(--scrim); }

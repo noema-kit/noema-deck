@@ -28,7 +28,7 @@ use parking_lot::Mutex;
 use tauri::menu::{
     AboutMetadata, HELP_SUBMENU_ID, Menu, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID,
 };
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, webview::PageLoadEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, webview::PageLoadEvent};
 
 // Each command runs on a thread kept for work that waits: a map request may
 // read every session from disk, a usage request every record of the agents, a
@@ -164,6 +164,9 @@ fn main() -> Result<()> {
         .manage(Arc::new(deck))
         .manage(Opened::default())
         .on_page_load(move |webview, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                tell_full_screen(webview.app_handle(), webview.label());
+            }
             if let (Some(mode), PageLoadEvent::Finished) = (&selftest, payload.event()) {
                 let hold = mode == "hold";
                 // The window says a page has finished before the page's own
@@ -196,11 +199,11 @@ fn main() -> Result<()> {
             selftest_done
         ])
         .build(tauri::generate_context!())?;
-    app.run(|app, event| {
+    app.run(|app, event| match event {
         // The Finder's Open With hands the window `file://` addresses, and
         // `noema-deck open` and links elsewhere hand it Deck's own.
         #[cfg(target_os = "macos")]
-        if let RunEvent::Opened { urls } = event {
+        RunEvent::Opened { urls } => {
             let targets = urls.iter().filter_map(|url| Target::from_address(url.as_str()));
             app.state::<Opened>().0.lock().extend(targets);
             let _ = app.emit("opened", ());
@@ -209,8 +212,10 @@ fn main() -> Result<()> {
                 let _ = window.set_focus();
             }
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = (app, event);
+        RunEvent::WindowEvent { label, event: WindowEvent::Resized(_), .. } => {
+            tell_full_screen(app, &label);
+        }
+        _ => {}
     });
     Ok(())
 }
@@ -278,4 +283,12 @@ fn menu<R: tauri::Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &Submenu::with_id_and_items(app, HELP_SUBMENU_ID, "Help", true, &[])?,
         ],
     )
+}
+
+/// Tells the page whether its window fills the screen. Full screen hides the
+/// window's buttons, so the page takes back the room it keeps for them.
+fn tell_full_screen(app: &AppHandle, label: &str) {
+    if let Some(window) = app.get_webview_window(label) {
+        let _ = window.emit("fullscreen", window.is_fullscreen().unwrap_or(false));
+    }
 }

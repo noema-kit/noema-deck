@@ -1811,6 +1811,16 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(options() === "Sonnet 5.5,Medium,Ask before edits", `the chat showed "${options()}" before its agent ran`);
     await until("the agent", () => pane.runs === "chat" && pane.id !== null);
     await until("what it runs with", () => options() === "Sonnet 5.5,Medium,Ask before edits");
+    // The Enter that picks an input method's candidate only puts it in the box:
+    // WebKit hands that key over once the composition has ended, not composing.
+    const before = all(".you", chat).length;
+    type("check");
+    box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    box.dispatchEvent(new CompositionEvent("compositionend", { data: "check", bubbles: true }));
+    press("Enter");
+    await sleep(50);
+    expect(typed() === "check" && all(".you", chat).length === before, `the Enter that picked a candidate sent "${typed()}"`);
+    type("");
     // Its usage menu holds the plan's limits, as Claude's desktop app shows them.
     one(".ring", chat).click();
     await until("its plan's limits", () => document.querySelector(".usage-menu .quota")?.textContent?.includes("8%"));

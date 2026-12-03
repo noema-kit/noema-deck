@@ -7,7 +7,7 @@ import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type IBuffer, type ILink, type IMarker, Terminal } from "@xterm/xterm";
 import type { Chat } from "./chat";
-import { $, button, type Child, dragging, el, keep, kept, targetOf } from "./dom";
+import { $, button, type Child, composing, dragging, el, keep, kept, targetOf } from "./dom";
 import { drawAgents, setupAgents } from "./agents";
 import { checkHosts, closeConnect, drawHosts, listedHosts, openConnect, setupHosts } from "./hosts";
 import { MapView } from "./map";
@@ -3472,8 +3472,14 @@ window.addEventListener("pagehide", () => {
 // reach it through this. Nothing of theirs loads until one of them asks.
 window.deckTest = () => import("./selftest");
 
+// The Enter that picks an input method's candidate only picks it: no field
+// takes it as its own, to send or rename. A terminal's own text area keeps
+// it, as xterm.js composes for itself.
+document.addEventListener("keydown", (event) => event.key === "Enter" && composing(event) && !targetOf(event).closest(".xterm") && event.stopImmediatePropagation(), true);
 // The desktop window on macOS draws under its title bar, where the window's buttons sit.
 document.body.classList.toggle("overlaid", Boolean(tauri) && navigator.userAgent.includes("Mac"));
+// In full screen the window's buttons are gone, and their room with them.
+tauri?.event.listen<boolean>("fullscreen", ({ payload }) => document.body.classList.toggle("full-screen", payload));
 // A new look repaints the map and restyles every pane.
 let shownMode: typeof look.mode = null; // Light or dark, as the panes were last told.
 watch(({ painter, mode }) => {
