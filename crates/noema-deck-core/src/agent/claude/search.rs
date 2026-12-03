@@ -7,8 +7,17 @@ use std::{fs::File, path::Path};
 
 use serde::Deserialize;
 
-use super::Said;
-use crate::records::lines;
+use super::Claude;
+use crate::{
+    records::lines,
+    search::{Said, Search},
+};
+
+impl Search for Claude {
+    fn said(&self, record: &Path) -> Said {
+        read(record)
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,9 +46,9 @@ struct Block {
     text: Option<String>,
 }
 
-pub(super) fn read(path: &Path) -> Said {
+fn read(path: &Path) -> Said {
     let id = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
-    let mut said = Said { session: id.into(), ..Said::default() };
+    let mut said = Said::of(id);
     let Ok(file) = File::open(path) else { return said };
     lines(file, usize::MAX, &["\"type\":\"user\"", "\"type\":\"assistant\""], |text| {
         let Ok(Line { is_meta: false, message }) = serde_json::from_str(text) else { return };

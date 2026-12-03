@@ -4,7 +4,8 @@
 //! answered. Deck reads that text where the agent left it, remembers each
 //! file as last read, and looks through it for a phrase. It stores nothing of
 //! its own. What tools printed and what a model reasoned is left out: it is
-//! most of a record, and seldom what a session is remembered by.
+//! most of a record, and seldom what a session is remembered by. Each agent
+//! reads its records through its `Search`, in its own `search.rs`.
 //!
 //! | Agent | Reads |
 //! | --- | --- |
@@ -12,11 +13,10 @@
 //! | Codex | The text of `user` and `assistant` messages in a rollout a person can resume |
 //! | Antigravity | The content of `USER_INPUT` and `PLANNER_RESPONSE` steps in a conversation's transcript |
 
-mod antigravity;
-mod claude;
-mod codex;
-
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -52,15 +52,29 @@ pub struct Hit {
     pub after: String,
 }
 
+/// How an agent's records tell what was said in its sessions.
+pub(crate) trait Search {
+    /// What one of its records holds of a session.
+    fn said(&self, _record: &Path) -> Said {
+        Said::default()
+    }
+}
+
 /// What one file holds of a session: every message, a line or more each.
 #[derive(Default)]
-struct Said {
-    session: String,
+pub(crate) struct Said {
+    pub session: String,
     text: String,
 }
 
 impl Said {
-    fn add(&mut self, message: &str) {
+    /// Nothing yet said in the session `session`.
+    pub(crate) fn of(session: &str) -> Self {
+        Self { session: session.into(), text: String::new() }
+    }
+
+    /// Adds a message, unless it holds nothing.
+    pub(crate) fn add(&mut self, message: &str) {
         let message = message.trim();
         if !message.is_empty() {
             self.text.push_str(message);
@@ -106,13 +120,8 @@ impl Texts {
     /// Reads the files that changed since last time. Sub-agents' transcripts
     /// lie deeper in Claude Code's folders, and are not sessions.
     fn read(&mut self, homes: &Homes) -> Result<()> {
-        let files = records::files(homes, 1)?;
-        self.read.refresh(&files, |agent, path| match agent {
-            Agent::Claude => claude::read(path),
-            Agent::Codex => codex::read(path),
-            Agent::Antigravity => antigravity::read(path),
-            Agent::Acp => Said::default(),
-        })?;
+        let files = records::files(homes, false)?;
+        self.read.refresh(&files, |agent, path| agent.behaviour().said(path))?;
         self.files = files;
         Ok(())
     }

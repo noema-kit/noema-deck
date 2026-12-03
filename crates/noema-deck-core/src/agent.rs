@@ -1,4 +1,18 @@
-//! The agents whose sessions Deck arranges, and how each one is run.
+//! The agents whose sessions Deck arranges, and what Deck asks of each.
+//!
+//! Each agent is a type that implements `Behaviour`: how its sessions are
+//! listed and run (`Sessions`), shown as chats (`Chat`), counted
+//! (`Usage`) and searched (`Search`). Each part lives in the agent's own
+//! folder, as `chat.rs`, `usage.rs` and `search.rs` beside its module, and
+//! the code that uses a part knows no agent: `Agent::behaviour` is the one
+//! place an agent's name becomes its type.
+//!
+//! | Agent | Type |
+//! | --- | --- |
+//! | Claude Code | [`claude::Claude`] |
+//! | Codex | [`codex::Codex`] |
+//! | Antigravity | [`antigravity::Antigravity`] |
+//! | Agents named in Settings, over ACP | [`acp::Acp`] |
 
 pub mod acp;
 pub mod antigravity;
@@ -16,7 +30,12 @@ use std::{
 use anyhow::{Context, Error, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::session::{Session, SessionKey};
+use crate::{
+    chat::Chat,
+    search::Search,
+    session::{Session, SessionKey},
+    usage::Usage,
+};
 
 /// An agent whose sessions Deck can assign to domains.
 #[derive(
@@ -46,6 +65,16 @@ impl Agent {
             Self::Acp => "acp",
         }
     }
+
+    /// What the agent does, as its own type does it.
+    pub(crate) fn behaviour(self) -> &'static dyn Behaviour {
+        match self {
+            Self::Claude => &claude::Claude,
+            Self::Codex => &codex::Codex,
+            Self::Antigravity => &antigravity::Antigravity,
+            Self::Acp => &acp::Acp,
+        }
+    }
 }
 
 impl fmt::Display for Agent {
@@ -66,6 +95,61 @@ impl FromStr for Agent {
             other => bail!("Unknown agent `{other}`"),
         }
     }
+}
+
+/// The command that reopens `session` in its agent's own interface.
+pub fn open(session: &Session) -> Result<Launch> {
+    session.key.agent.behaviour().open(session)
+}
+
+/// Everything Deck asks of an agent. An agent has it by having each part.
+pub(crate) trait Behaviour: Sessions + Chat + Usage + Search + Sync {}
+
+impl<T: Sessions + Chat + Usage + Search + Sync> Behaviour for T {}
+
+/// How an agent's sessions are found and run.
+pub(crate) trait Sessions {
+    /// What remembers its sessions as last read, for an agent whose records
+    /// Deck reads.
+    fn listing(&self) -> Option<Box<dyn Lister>> {
+        None
+    }
+    /// Every file under `home` it keeps sessions in, with its sub-agents' own
+    /// when it keeps those apart and `sub_agents` asks for them.
+    fn records(&self, _home: &Path, _sub_agents: bool) -> Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
+    /// The command that reopens `session` in the agent's own interface.
+    fn open(&self, session: &Session) -> Result<Launch>;
+    /// The command that starts a new session in `folder`, under `id` and
+    /// `name` where the agent takes them; see [`Sessions::takes_id`].
+    fn start(&self, id: &str, folder: &Path, name: Option<&str>) -> Result<Launch>;
+    /// Whether a session it starts keeps the ID Deck chose. Another tells its
+    /// own once the session has begun.
+    fn takes_id(&self) -> bool {
+        false
+    }
+    /// `launch`, which opens or starts a session, as a chat: with no
+    /// terminal, speaking lines of JSON.
+    fn as_chat(&self, launch: Launch) -> Launch {
+        launch
+    }
+    /// Fits `launch` to a pane whose terminal is light or dark.
+    fn for_pane(&self, launch: Launch, _light: bool) -> Launch {
+        launch
+    }
+}
+
+/// An agent's sessions as last read, which lists them again by reading only
+/// what changed.
+pub(crate) trait Lister: Send {
+    /// Every session under `home`, in no order.
+    fn sessions(&mut self, home: &Path) -> Result<Vec<Session>>;
+    /// The files the listed session `id` is kept in.
+    fn records_of(&self, home: &Path, id: &str) -> Result<Vec<PathBuf>>;
+    /// Names the listed session `id` the way the agent does, so the agent
+    /// shows the same name. Answers with the name as stored.
+    fn rename(&self, home: &Path, id: &str, title: &str) -> Result<String>;
 }
 
 /// A command to run in a folder.
@@ -90,6 +174,22 @@ pub struct Homes {
 }
 
 impl Homes {
+    /// Each agent whose records Deck reads, with where it keeps them.
+    #[must_use]
+    pub fn each(&self) -> [(Agent, &Path); 3] {
+        [
+            (Agent::Claude, &self.claude),
+            (Agent::Codex, &self.codex),
+            (Agent::Antigravity, &self.antigravity),
+        ]
+    }
+
+    /// Where `agent` keeps its sessions, unless Deck keeps them.
+    #[must_use]
+    pub fn of(&self, agent: Agent) -> Option<&Path> {
+        self.each().into_iter().find(|(each, _)| *each == agent).map(|(_, home)| home)
+    }
+
     /// The folders the agents use on this machine.
     pub fn find() -> Result<Self> {
         Ok(Self {
@@ -101,12 +201,19 @@ impl Homes {
 }
 
 /// Every agent's sessions, as last read.
-#[derive(Default)]
 pub struct Listing {
-    claude: claude::Listing,
-    codex: codex::Listing,
-    /// Each agent's sessions as last read in full, in the order of `Agent::READ`.
-    kept: [Vec<Session>; 3],
+    /// Each agent whose records Deck reads, with what remembers its sessions
+    /// and those it last read in full.
+    agents: Vec<(Agent, Box<dyn Lister>, Vec<Session>)>,
+}
+
+impl Default for Listing {
+    fn default() -> Self {
+        let agents = Agent::READ
+            .into_iter()
+            .filter_map(|agent| Some((agent, agent.behaviour().listing()?, Vec::new())));
+        Self { agents: agents.collect() }
+    }
 }
 
 impl Listing {
@@ -114,101 +221,41 @@ impl Listing {
     /// cannot be read now, say mid-update, keeps the sessions last read, so
     /// the others stay listed and Deck still starts.
     pub fn sessions(&mut self, homes: &Homes) -> Vec<Session> {
-        let read = [
-            self.claude.sessions(&homes.claude),
-            self.codex.sessions(&homes.codex),
-            antigravity::sessions(&homes.antigravity),
-        ];
-        for ((agent, kept), listed) in Agent::READ.iter().zip(&mut self.kept).zip(read) {
-            match listed {
+        for (agent, lister, kept) in &mut self.agents {
+            let Some(home) = homes.of(*agent) else { continue };
+            match lister.sessions(home) {
                 Ok(listed) => *kept = listed,
                 Err(error) => eprintln!("Read {}'s sessions: {error:#}", agent.name()),
             }
         }
-        let mut sessions = self.kept.concat();
+        let mut sessions: Vec<_> =
+            self.agents.iter().flat_map(|(_, _, kept)| kept).cloned().collect();
+        // Which of two new sessions in one folder is which goes by this order.
         sessions.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.key.cmp(&b.key)));
         sessions
     }
 
-    /// The files a listed session is kept in: Claude Code's transcript with its
-    /// sub-agents', each Codex rollout of it, archived or not, or Antigravity's
-    /// transcript of the conversation.
+    /// The files a listed session is kept in, none for one Deck keeps itself.
     pub fn records(&self, homes: &Homes, key: &SessionKey) -> Result<Vec<PathBuf>> {
-        let id = key.id.as_str();
-        Ok(match key.agent {
-            Agent::Claude => {
-                let Some(transcript) = self.claude.transcript(id) else { return Ok(Vec::new()) };
-                let mut found = vec![transcript.to_owned()];
-                // Sub-agents keep theirs in a folder named after the session.
-                crate::records::walk(&transcript.with_extension(""), ".jsonl", 2, &mut found)?;
-                found
-            }
-            Agent::Codex => self.codex.rollouts_of(&homes.codex, id)?,
-            Agent::Antigravity => {
-                antigravity::transcript(&homes.antigravity, id).into_iter().collect()
-            }
-            Agent::Acp => Vec::new(),
-        })
+        match self.lister(homes, key.agent) {
+            Some((lister, home)) => lister.records_of(home, &key.id),
+            None => Ok(Vec::new()),
+        }
     }
 
     /// Names a listed session where its agent keeps names, so the agent shows
     /// the same name. Answers with the name as stored.
     pub fn rename(&self, homes: &Homes, key: &SessionKey, title: &str) -> Result<String> {
-        match key.agent {
-            Agent::Claude => {
-                let transcript =
-                    self.claude.transcript(&key.id).context("That session is no longer listed")?;
-                claude::rename(transcript, &key.id, title)
-            }
-            Agent::Codex => codex::rename(&homes.codex, &key.id, title),
-            Agent::Antigravity => antigravity::rename(&homes.antigravity, &key.id, title),
-            Agent::Acp => bail!("Deck keeps the names of these sessions itself"),
+        match self.lister(homes, key.agent) {
+            Some((lister, home)) => lister.rename(home, &key.id, title),
+            None => bail!("Deck keeps the names of these sessions itself"),
         }
     }
-}
 
-/// The command that reopens `session` in its agent's own interface.
-pub fn open(session: &Session) -> Result<Launch> {
-    match session.key.agent {
-        Agent::Claude => claude::open(session),
-        Agent::Codex => codex::open(session),
-        Agent::Antigravity => antigravity::open(session),
-        Agent::Acp => bail!("The agent named in Settings runs this session, as a chat"),
-    }
-}
-
-/// The command that starts a new session with `agent` in `folder`, for an
-/// agent that chooses the session's ID itself. Claude Code takes the ID Deck
-/// chooses, so it is started with [`claude::start`].
-pub fn start(agent: Agent, folder: &Path) -> Result<Launch> {
-    match agent {
-        Agent::Claude => bail!("Claude Code takes the ID Deck chooses"),
-        Agent::Codex => codex::start(folder),
-        Agent::Antigravity => antigravity::start(folder),
-        Agent::Acp => bail!("The agent named in Settings starts this session"),
-    }
-}
-
-/// `launch`, which opens or starts a session of `agent`, as a chat: with no
-/// terminal, speaking lines of JSON.
-#[must_use]
-pub fn as_chat(agent: Agent, launch: Launch) -> Launch {
-    match agent {
-        Agent::Claude => claude::as_chat(launch),
-        Agent::Codex => codex::as_chat(launch),
-        Agent::Antigravity => antigravity::as_chat(launch),
-        Agent::Acp => launch,
-    }
-}
-
-/// Fits `agent`'s `launch` to a pane whose terminal is light or dark. Codex
-/// asks the terminal for its colours itself.
-#[must_use]
-pub fn for_pane(agent: Agent, launch: Launch, light: bool) -> Launch {
-    match agent {
-        Agent::Claude => claude::for_pane(launch, light),
-        Agent::Codex | Agent::Acp => launch,
-        Agent::Antigravity => antigravity::for_pane(launch, light),
+    /// What lists `agent`'s sessions, and where it keeps them.
+    fn lister<'a>(&'a self, homes: &'a Homes, agent: Agent) -> Option<(&'a dyn Lister, &'a Path)> {
+        let (_, lister, _) = self.agents.iter().find(|(each, _, _)| *each == agent)?;
+        Some((lister.as_ref(), homes.of(agent)?))
     }
 }
 

@@ -1,8 +1,14 @@
-//! Claude Code adapter.
+//! Claude Code.
 //!
 //! Claude Code keeps one transcript per session at
-//! `<config>/projects/<project>/<session-id>.jsonl`. The format is undocumented,
-//! so only the few fields in [`Record`] are read.
+//! `<config>/projects/<project>/<session-id>.jsonl`, and each sub-agent's in a
+//! folder beside it. The format is undocumented, so only the few fields in
+//! `Record` are read. What a transcript tells as a chat is in `chat`, the
+//! tokens it counts in `usage`, and what was said in `search`.
+
+mod chat;
+mod search;
+mod usage;
 
 use std::{
     collections::HashMap,
@@ -12,15 +18,71 @@ use std::{
     time::SystemTime,
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use super::{Agent, Launch, append, clean_title, entries, is_uuid, require_folder, session_folder};
+use super::{
+    Agent, Launch, Lister, Sessions, append, clean_title, entries, is_uuid, require_folder,
+    session_folder,
+};
 use crate::{
     folder,
-    records::Stamp,
+    records::{Stamp, walk},
     session::{Session, SessionKey, unix_seconds},
 };
+
+/// Claude Code, as Deck runs and reads it.
+pub struct Claude;
+
+impl Sessions for Claude {
+    fn listing(&self) -> Option<Box<dyn Lister>> {
+        Some(Box::<Listing>::default())
+    }
+
+    /// Every transcript, and the sub-agents' a few folders down.
+    fn records(&self, projects: &Path, sub_agents: bool) -> Result<Vec<PathBuf>> {
+        let mut found = Vec::new();
+        walk(projects, ".jsonl", if sub_agents { 4 } else { 1 }, &mut found)?;
+        Ok(found)
+    }
+
+    fn open(&self, session: &Session) -> Result<Launch> {
+        let folder = session_folder(session)?;
+        let args = resume_args(&session.key.id);
+        Ok(Launch { folder, program: program(), args, env: Vec::new() })
+    }
+
+    /// Starts the session under the ID Deck chose, so Deck knows it before
+    /// Claude Code has stored it, and under `name` when one is given.
+    fn start(&self, id: &str, folder: &Path, name: Option<&str>) -> Result<Launch> {
+        require_folder(folder)?;
+        let args = start_args(id, name);
+        Ok(Launch { folder: folder.into(), program: program(), args, env: Vec::new() })
+    }
+
+    fn takes_id(&self) -> bool {
+        true
+    }
+
+    /// With no terminal, keeping the files it edits as they were before each
+    /// message, as its own interface does, so that they can be put back.
+    fn as_chat(&self, mut launch: Launch) -> Launch {
+        launch.args.splice(0..0, CHAT.map(String::from));
+        launch.env.push(("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING".into(), "true".into()));
+        launch
+    }
+
+    /// A person whose Claude Code theme is of the other kind gets its
+    /// counterpart, for this run only. Their own settings are left alone.
+    fn for_pane(&self, mut launch: Launch, light: bool) -> Launch {
+        let files = config_dir().ok().zip(state_file().ok());
+        if let Some(theme) = files.and_then(|(config, state)| counterpart(&config, &state, light)) {
+            let settings = serde_json::json!({ "theme": theme });
+            launch.args.extend(["--settings".into(), settings.to_string()]);
+        }
+        launch
+    }
+}
 
 /// Claude Code's own folder: `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
 fn config_dir() -> Result<PathBuf> {
@@ -41,14 +103,14 @@ pub fn state_file() -> Result<PathBuf> {
 /// Remembers each transcript as last read. Transcripts run to megabytes and
 /// most sit idle, so listing again reads only the ones that changed.
 #[derive(Default)]
-pub struct Listing {
+struct Listing {
     read: HashMap<PathBuf, (Stamp, Session)>,
 }
 
-impl Listing {
-    /// Every session under `projects`, in no order. A machine where Claude
-    /// Code has never run has no such folder and no sessions.
-    pub fn sessions(&mut self, projects: &Path) -> Result<Vec<Session>> {
+impl Lister for Listing {
+    /// A machine where Claude Code has never run has no such folder and no
+    /// sessions.
+    fn sessions(&mut self, projects: &Path) -> Result<Vec<Session>> {
         let mut found = HashMap::new();
         let projects = entries(projects)?;
         // Sub-agent transcripts sit in sub-folders, so one level is enough.
@@ -70,40 +132,37 @@ impl Listing {
         Ok(self.read.values().map(|(_, session)| session.clone()).collect())
     }
 
-    /// The transcript of session `id`, as found by the last listing.
-    #[must_use]
-    pub fn transcript(&self, id: &str) -> Option<&Path> {
-        let found = self.read.iter().find(|(_, (_, session))| session.key.id == id);
-        found.map(|(path, _)| path.as_path())
+    /// Its transcript, with its sub-agents' in a folder named after it.
+    fn records_of(&self, _: &Path, id: &str) -> Result<Vec<PathBuf>> {
+        let Some(transcript) = self.transcript(id) else { return Ok(Vec::new()) };
+        let mut found = vec![transcript.to_owned()];
+        walk(&transcript.with_extension(""), ".jsonl", 2, &mut found)?;
+        Ok(found)
+    }
+
+    /// Names it the way Claude Code's own `/rename` does: by appending a
+    /// `custom-title` record to its transcript. Naming is not activity, so
+    /// the transcript keeps its modification time.
+    fn rename(&self, _: &Path, id: &str, title: &str) -> Result<String> {
+        let transcript = self.transcript(id).context("That session is no longer listed")?;
+        let title = super::title(title)?;
+        let record =
+            serde_json::json!({ "type": "custom-title", "customTitle": title, "sessionId": id });
+        let modified = fs::metadata(transcript)
+            .and_then(|metadata| metadata.modified())
+            .with_context(|| format!("Read {}", transcript.display()))?;
+        append(transcript, &record)?;
+        File::options().write(true).open(transcript)?.set_modified(modified)?;
+        Ok(title)
     }
 }
 
-/// Names a session the way Claude Code's own `/rename` does: by appending a
-/// `custom-title` record to its transcript. Naming is not activity, so the
-/// transcript keeps its modification time. Answers with the name as stored.
-pub fn rename(transcript: &Path, id: &str, title: &str) -> Result<String> {
-    let title = super::title(title)?;
-    let record =
-        serde_json::json!({ "type": "custom-title", "customTitle": title, "sessionId": id });
-    let modified = fs::metadata(transcript)
-        .and_then(|metadata| metadata.modified())
-        .with_context(|| format!("Read {}", transcript.display()))?;
-    append(transcript, &record)?;
-    File::options().write(true).open(transcript)?.set_modified(modified)?;
-    Ok(title)
-}
-
-/// The command that reopens `session` in Claude Code's own interface.
-pub fn open(session: &Session) -> Result<Launch> {
-    let folder = session_folder(session)?;
-    Ok(Launch { folder, program: program(), args: resume_args(&session.key.id), env: Vec::new() })
-}
-
-/// The record a sub-agent of the session whose record is `record` keeps, by
-/// the sub-agent's ID.
-pub fn agent_record(record: &Path, id: &str) -> Result<PathBuf> {
-    ensure!(id.chars().all(|letter| letter.is_ascii_alphanumeric()), "No sub-agent is called {id}");
-    Ok(record.with_extension("").join("subagents").join(format!("agent-{id}.jsonl")))
+impl Listing {
+    /// The transcript of session `id`, as found by the last listing.
+    fn transcript(&self, id: &str) -> Option<&Path> {
+        let found = self.read.iter().find(|(_, (_, session))| session.key.id == id);
+        found.map(|(path, _)| path.as_path())
+    }
 }
 
 /// The mode a session Deck opens runs in: Auto, which asks only for what
@@ -132,16 +191,6 @@ const CHAT: [&str; 10] = [
     "stdio",
 ];
 
-/// `launch`, which opens or starts a session, as a chat: with no terminal,
-/// keeping the files it edits as they were before each message, as its own
-/// interface does, so that they can be put back.
-#[must_use]
-pub fn as_chat(mut launch: Launch) -> Launch {
-    launch.args.splice(0..0, CHAT.map(String::from));
-    launch.env.push(("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING".into(), "true".into()));
-    launch
-}
-
 /// The command that runs Claude Code with `args` in a pane on a host.
 #[must_use]
 pub fn on_host(args: Vec<String>) -> Vec<String> {
@@ -152,8 +201,12 @@ pub fn on_host(args: Vec<String>) -> Vec<String> {
 /// structured mode, after what its environment is to hold, as `env` takes it.
 #[must_use]
 pub fn chat_on_host(args: Vec<String>) -> Vec<String> {
-    let launch =
-        as_chat(Launch { folder: PathBuf::new(), program: program(), args, env: Vec::new() });
+    let launch = Claude.as_chat(Launch {
+        folder: PathBuf::new(),
+        program: program(),
+        args,
+        env: Vec::new(),
+    });
     let mut command = vec!["env".to_owned()];
     command.extend(launch.env.into_iter().map(|(name, value)| format!("{name}={value}")));
     command.push(launch.program);
@@ -179,32 +232,6 @@ pub(crate) fn start_args(id: &str, name: Option<&str>) -> Vec<String> {
         args.extend(["--name".into(), name]);
     }
     args
-}
-
-/// The command that starts a new session in `folder` under an ID the caller
-/// chose, so the caller knows the session before Claude Code has stored it,
-/// and under `name` when one is given.
-pub fn start(id: &str, folder: &Path, name: Option<&str>) -> Result<Launch> {
-    require_folder(folder)?;
-    Ok(Launch {
-        folder: folder.into(),
-        program: program(),
-        args: start_args(id, name),
-        env: Vec::new(),
-    })
-}
-
-/// Fits `launch` to a pane, whose terminal is light or dark. A person whose
-/// Claude Code theme is of the other kind gets its counterpart, for this run
-/// only. Their own settings are left alone.
-#[must_use]
-pub fn for_pane(mut launch: Launch, light: bool) -> Launch {
-    let files = config_dir().ok().zip(state_file().ok());
-    if let Some(theme) = files.and_then(|(config, state)| counterpart(&config, &state, light)) {
-        let settings = serde_json::json!({ "theme": theme });
-        launch.args.extend(["--settings".into(), settings.to_string()]);
-    }
-    launch
 }
 
 /// The theme matching the one chosen in the Claude Code folder `config`, or
@@ -450,7 +477,7 @@ mod tests {
         listing.sessions(root.path())?;
         let path = listing.transcript(FIRST).context("transcript")?.to_owned();
 
-        let stored = rename(&path, FIRST, "  Deck\n  rename ")?;
+        let stored = listing.rename(root.path(), FIRST, "  Deck\n  rename ")?;
 
         assert_eq!(stored, "Deck rename");
         let sessions = listing.sessions(root.path())?;
@@ -459,7 +486,7 @@ mod tests {
         let last: serde_json::Value = serde_json::from_str(text.lines().last().context("line")?)?;
         assert_eq!(last["sessionId"], FIRST);
         assert!(text.ends_with('\n') && text.lines().count() == 2);
-        assert!(rename(&path, FIRST, " \n ").is_err());
+        assert!(listing.rename(root.path(), FIRST, " \n ").is_err());
         assert!(listing.transcript(SECOND).is_none());
         Ok(())
     }
@@ -527,18 +554,18 @@ mod tests {
     fn starting_passes_the_chosen_id_and_needs_a_folder() -> Result<()> {
         let folder = tempfile::tempdir()?;
 
-        let launch = start(FIRST, folder.path(), None)?;
+        let launch = Claude.start(FIRST, folder.path(), None)?;
 
         // A session Deck opens runs in Auto mode.
         assert_eq!(launch.args, ["--session-id", FIRST, "--permission-mode", "auto"]);
         assert_eq!(launch.folder, folder.path());
-        assert!(start(FIRST, &folder.path().join("gone"), None).is_err());
-        let named = start(FIRST, folder.path(), Some(" Fix  the build "))?;
+        assert!(Claude.start(FIRST, &folder.path().join("gone"), None).is_err());
+        let named = Claude.start(FIRST, folder.path(), Some(" Fix  the build "))?;
         assert_eq!(
             named.args,
             ["--session-id", FIRST, "--permission-mode", "auto", "--name", "Fix the build"]
         );
-        assert_eq!(start(FIRST, folder.path(), Some("  "))?.args.len(), 4);
+        assert_eq!(Claude.start(FIRST, folder.path(), Some("  "))?.args.len(), 4);
         Ok(())
     }
 
@@ -573,16 +600,16 @@ mod tests {
             acp: None,
         };
 
-        let launch = open(&session)?;
+        let launch = Claude.open(&session)?;
 
         assert_eq!(launch.program, "claude");
         assert_eq!(launch.args, ["--resume", FIRST, "--permission-mode", "auto"]);
         assert_eq!(launch.folder, folder.path());
 
         session.folder = Some(folder.path().join("gone"));
-        assert!(open(&session).is_err());
+        assert!(Claude.open(&session).is_err());
         session.folder = None;
-        assert!(open(&session).is_err());
+        assert!(Claude.open(&session).is_err());
         Ok(())
     }
 }

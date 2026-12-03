@@ -31,19 +31,73 @@
 //! and `apply_flag_settings` were only seen to work, and an agent that
 //! refuses one leaves that setting as it was.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Local, TimeDelta};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{
-    About, Answer, Ask, By, Command, Does, Driver, Event, Facts, Fill, Hunk, Item, Job, Noted,
-    Offer, Picture, Point, Row, Said, Setting, State, Step, Task, Turn, clipped, effort_label,
-    line, millis, question, word,
+use super::{Claude, fork_args};
+use crate::{
+    agent::Launch,
+    chat::{
+        About, Answer, Ask, By, Chat, Command, Decode, Does, Driver, Event, Facts, Fill, Hunk,
+        Item, Job, Noted, Offer, Picture, Point, Row, Said, Setting, State, Step, Task, Turn,
+        clipped, effort_label, line, lines, millis, question, word,
+    },
+    files::written,
 };
-use crate::files::written::{CLAUDE_KEYS, CLAUDE_TOOLS};
+
+impl Chat for Claude {
+    fn decoder(&self) -> Box<dyn Decode> {
+        Box::<Decoder>::default()
+    }
+
+    fn driver(&self, _: Option<&str>, _: &Path) -> Box<dyn Driver> {
+        Box::<Live>::default()
+    }
+
+    fn picture(&self, line: &str, row: &str, nth: usize) -> Option<Picture> {
+        picture(line, row, nth)
+    }
+
+    fn fork_point(&self, record: &[u8], row: &str) -> Result<Option<Point>> {
+        Ok(fork_point(lines(record), row))
+    }
+
+    /// Claude Code resumes the parent and forks it from there itself.
+    fn fork(&self, parent: &str, point: Point, launch: &mut Launch) -> Result<Box<dyn Driver>> {
+        launch.args.extend(fork_args(parent, point.last.as_deref()));
+        Ok(self.driver(None, &launch.folder))
+    }
+
+    /// Each sub-agent keeps its record in a folder named after the session's.
+    fn sub_agent(&self, record: &Path, id: &str) -> Result<PathBuf> {
+        ensure!(
+            id.chars().all(|letter| letter.is_ascii_alphanumeric()),
+            "No sub-agent is called {id}"
+        );
+        Ok(record.with_extension("").join("subagents").join(format!("agent-{id}.jsonl")))
+    }
+
+    /// The `tool_use` blocks of the tools that write a file.
+    fn written(&self, record: &Path) -> Vec<PathBuf> {
+        written::read(record, &written::quoted(&EDITS), |record, found| {
+            let blocks = record.pointer("/message/content").and_then(Value::as_array);
+            for block in blocks.into_iter().flatten().filter(|block| block["type"] == "tool_use") {
+                written::calls(block, &EDITS, "input", &PATHS, found);
+            }
+        })
+    }
+}
+
+/// The tools that write a file, by name, and the keys their input names it by.
+const EDITS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
+const PATHS: [&str; 2] = ["file_path", "notebook_path"];
 
 /// The kinds of line that tell something.
 const KINDS: [&str; 7] = [
@@ -79,7 +133,7 @@ const STOPPED: &str = "[Request interrupted by user";
 
 /// Reads a session's lines in order, remembering what a later line completes.
 #[derive(Default)]
-pub struct Decoder {
+struct Decoder {
     /// The steps still running, by the ID their result names.
     running: HashMap<String, Item>,
     /// The block now streaming: its message, and its place in that message.
@@ -93,9 +147,15 @@ pub struct Decoder {
     compacted: Option<Box<Item>>,
 }
 
+impl Decode for Decoder {
+    fn read(&mut self, line: &str) -> Vec<Event> {
+        Self::read(self, line)
+    }
+}
+
 impl Decoder {
     /// What one line tells: a line of a record, or a frame.
-    pub fn read(&mut self, line: &str) -> Vec<Event> {
+    fn read(&mut self, line: &str) -> Vec<Event> {
         // A record holds much that is no message, some of it megabytes to a
         // line, so a line's kind is read first and the rest only if it tells.
         #[derive(Deserialize)]
@@ -382,7 +442,7 @@ fn unhooked(printed: &str) -> String {
 
 /// The `nth` picture of what the person said in the row `row`, if `line` is
 /// that row's line.
-pub(super) fn picture(line: &str, row: &str, nth: usize) -> Option<Picture> {
+fn picture(line: &str, row: &str, nth: usize) -> Option<Picture> {
     // Only a line that names the row is read whole, for a picture makes a long one.
     let line: Value = line.contains(row).then(|| serde_json::from_str(line).ok())??;
     let content = &line["message"]["content"];
@@ -407,11 +467,11 @@ fn images(content: &Value) -> impl Iterator<Item = &Value> {
 /// A tool call as a step: what kind of work it is, and what names it.
 fn step(tool: &str, input: &Value) -> Step {
     let given = |key: &str| input[key].as_str().map(str::to_owned);
-    let path = CLAUDE_KEYS.iter().find_map(|key| given(key));
+    let path = PATHS.iter().find_map(|key| given(key));
     let (does, title) = match tool {
         "Bash" => (Does::Run, given("description").or_else(|| given("command"))),
         "Read" => (Does::Read, path.clone()),
-        _ if CLAUDE_TOOLS.contains(&tool) => (Does::Edit, path.clone()),
+        _ if EDITS.contains(&tool) => (Does::Edit, path.clone()),
         "Grep" | "Glob" => (Does::Search, given("pattern")),
         "WebSearch" | "ToolSearch" => (Does::Search, given("query")),
         "WebFetch" => (Does::Fetch, given("url")),
@@ -438,7 +498,7 @@ fn step(tool: &str, input: &Value) -> Step {
 /// no row, its last message of all, for a fork of the whole session. The
 /// fork goes on with the session's own model. Nothing where `lines` hold no
 /// such message.
-pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) -> Option<Point> {
+fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) -> Option<Point> {
     #[derive(Deserialize)]
     struct Head<'a> {
         #[serde(rename = "type")]
@@ -528,7 +588,7 @@ struct Model {
 /// line, what it waits to be answered, what it says of itself, and its word
 /// on why it could not go on.
 #[derive(Default)]
-pub struct Live {
+struct Live {
     decoder: Decoder,
     /// The start of a line whose end is still to come.
     rest: String,
@@ -566,7 +626,7 @@ impl Driver for Live {
 
     fn take(&mut self, printed: &str) -> (Vec<Event>, String) {
         let (mut events, mut back) = (Vec::new(), String::new());
-        for line in super::whole_lines(&mut self.rest, printed) {
+        for line in crate::chat::whole_lines(&mut self.rest, printed) {
             let told = self.decoder.read(&line);
             match serde_json::from_str::<Value>(&line) {
                 // An ask is kept whole, for its answer gives back what it held.
@@ -581,7 +641,7 @@ impl Driver for Live {
                     let error = serde_json::json!({ "subtype": "error", "request_id": id, "error": "Deck does not answer this" });
                     let refusal =
                         serde_json::json!({ "type": "control_response", "response": error });
-                    back += &super::line(&refusal);
+                    back += &crate::chat::line(&refusal);
                 }
                 // A turn that ends leaves nothing asked.
                 Ok(frame) if frame["type"] == "result" => self.asks.clear(),
@@ -885,8 +945,8 @@ mod tests {
 
     /// One short real turn, kept twice: what the agent printed in its
     /// structured mode, and what it wrote to its record.
-    const FRAMES: &str = include_str!("../../../../scripts/stand-ins/chat/claude.jsonl");
-    const RECORD: &str = include_str!("../../../../scripts/stand-ins/chat/claude-record.jsonl");
+    const FRAMES: &str = include_str!("../../../../../scripts/stand-ins/chat/claude.jsonl");
+    const RECORD: &str = include_str!("../../../../../scripts/stand-ins/chat/claude-record.jsonl");
 
     /// What `lines` tell, read in order.
     fn read<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Event> {

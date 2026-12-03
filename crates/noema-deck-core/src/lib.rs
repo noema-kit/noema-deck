@@ -6,12 +6,12 @@
 //!
 //! | Module | Holds |
 //! | --- | --- |
-//! | [`agent`] | The agents and how each lists and runs its sessions |
+//! | [`agent`] | The agents, each a type that does what Deck asks of it, by one interface |
 //! | [`session`], [`domain`] | The things on the map |
 //! | [`store`] | Deck's own records, in one `SQLite` file |
 //! | [`map`] | The map as a whole, and the requests that change it |
 //! | [`pane`] | Shell panes on pseudoterminals |
-//! | [`chat`] | A session as a chat: the events each agent's records and frames are read into |
+//! | [`chat`] | A session as a chat: the events an agent's records and frames are read into |
 //! | [`usage`] | The tokens the agents used |
 //! | [`search`] | Sessions found by what was said in them |
 //! | [`files`] | Folders, files and Git changes, for the side panel |

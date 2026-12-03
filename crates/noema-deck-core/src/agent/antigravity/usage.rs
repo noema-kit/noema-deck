@@ -6,13 +6,69 @@
 //! the editor, which keeps its folder beside the CLI's, are both read.
 //!
 //! Antigravity counts input apart from cached input.
+//!
+//! `agy --print /usage --output-format json` answers how much of the plan is
+//! used without a model; Deck keeps the answer, which `agy` does not.
 
 use std::{fs::File, path::Path};
 
 use serde::Deserialize;
+use serde_json::Value;
 
-use super::{Records, Reply, Tokens, seconds};
-use crate::records::lines;
+use super::{Antigravity, program};
+use crate::{
+    records::lines,
+    usage::{Limit, Records, Reply, Tokens, Usage, limits::run, seconds},
+};
+
+impl Usage for Antigravity {
+    fn usage(&self, transcript: &Path) -> Records {
+        read(transcript)
+    }
+
+    /// It answers its `/usage` in about five seconds. A machine where `agy`
+    /// never ran has nothing to ask.
+    fn ask_limits(&self, home: &Path) -> Option<Vec<Limit>> {
+        if !home.exists() {
+            return None;
+        }
+        let answer = run(&program(), &["--print", "/usage", "--output-format", "json"], &[])?;
+        limits(&answer)
+    }
+}
+
+/// The limits in `agy`'s answer to `/usage`: for each group of models, the
+/// five-hour window, then the weekly one.
+fn limits(answer: &[u8]) -> Option<Vec<Limit>> {
+    let answer: Value = serde_json::from_slice(answer).ok()?;
+    if answer["status"].as_str() != Some("SUCCESS") {
+        return None;
+    }
+    let mut limits = Vec::new();
+    for group in answer["command"]["data"]["groups"].as_array()? {
+        let name = group["name"].as_str().unwrap_or("Models");
+        let name = name.trim_end_matches(" Models").trim_end_matches(" models");
+        let mut buckets: Vec<_> = group["buckets"].as_array().into_iter().flatten().collect();
+        buckets.sort_by_key(|bucket| bucket["window"].as_str() != Some("5h"));
+        for bucket in buckets {
+            let Some(left) = bucket["remaining_fraction"].as_f64() else { continue };
+            let window = match bucket["window"].as_str() {
+                Some("5h") => "5-hour",
+                Some("weekly") => "Weekly",
+                Some(other) => other,
+                None => continue,
+            };
+            // A window that has not started gives the first moment there is.
+            let resets = bucket["reset_time"].as_str().and_then(seconds).filter(|at| *at > 0);
+            limits.push(Limit {
+                name: format!("{window} · {name}"),
+                used: (1.0 - left).clamp(0.0, 1.0) * 100.0,
+                resets,
+            });
+        }
+    }
+    Some(limits)
+}
 
 #[derive(Deserialize)]
 #[expect(clippy::struct_field_names, reason = "The names Antigravity writes")]
@@ -34,7 +90,7 @@ struct Step {
     output_tokens: u64,
 }
 
-pub(super) fn read(path: &Path) -> Records {
+fn read(path: &Path) -> Records {
     let mut records = Records::default();
     // The conversation's folder, three up from the transcript, is its ID.
     let session = path.ancestors().nth(3).and_then(Path::file_name).and_then(|name| name.to_str());
@@ -83,6 +139,7 @@ mod tests {
     use std::fs;
 
     use anyhow::Result;
+    use serde_json::json;
 
     use super::*;
     use crate::agent::antigravity::{TRANSCRIPT, transcripts};
@@ -113,5 +170,23 @@ mod tests {
             ]
         );
         Ok(())
+    }
+
+    #[test]
+    fn each_group_has_five_hours_then_a_week() {
+        let answer = json!({ "status": "SUCCESS", "command": { "data": { "groups": [{
+            "name": "Gemini Models",
+            "buckets": [
+                { "window": "weekly", "remaining_fraction": 0.75, "reset_time": "2026-12-04T13:43:11Z" },
+                { "window": "5h", "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z" },
+            ],
+        }] } } });
+        let limits = limits(answer.to_string().as_bytes()).expect("limits");
+        let limits: Vec<_> = limits
+            .iter()
+            .map(|limit| (limit.name.as_str(), limit.used, limit.resets.is_some()))
+            .collect();
+        assert_eq!(limits, [("5-hour · Gemini", 0.0, false), ("Weekly · Gemini", 25.0, true)]);
+        assert!(super::limits(br#"{"status":"ERROR"}"#).is_none());
     }
 }

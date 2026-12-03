@@ -4,7 +4,8 @@
 //! Every agent writes down how many tokens each reply of a model took. Deck
 //! reads those records where the agent left them, remembers each file as last
 //! read, and adds the replies up by day, model and session. It stores nothing
-//! of its own. [`limits`] says how much of each agent's plan is used.
+//! of its own. [`limits`] says how much of each agent's plan is used. Each
+//! agent reads its records through its `Usage`, in its own `usage.rs`.
 //!
 //! | Agent | Reads |
 //! | --- | --- |
@@ -12,9 +13,6 @@
 //! | Codex | `token_count` events in the rollouts, archived ones included |
 //! | Antigravity | Token counts of each `PLANNER_RESPONSE` in `brain/<id>/…/transcript_full.jsonl` |
 
-mod antigravity;
-mod claude;
-mod codex;
 pub mod limits;
 
 pub use self::limits::{Asker, Limit, LimitsRequest, Plan};
@@ -22,7 +20,7 @@ pub use self::limits::{Asker, Limit, LimitsRequest, Plan};
 use std::{
     collections::{BTreeMap, HashMap},
     ops::AddAssign,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use anyhow::Result;
@@ -54,7 +52,7 @@ impl Tokens {
         self.input + self.cached + self.written + self.output
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.total() == 0
     }
 }
@@ -97,39 +95,63 @@ pub struct SessionUse {
     pub tokens: Tokens,
 }
 
-/// One window of Codex's allowance, as a record gave it.
+/// How an agent's records count its tokens, and how much of its plan it
+/// has used.
+pub(crate) trait Usage {
+    /// The replies and windows one of its records tells of.
+    fn usage(&self, _record: &Path) -> Records {
+        Records::default()
+    }
+    /// Whether its records also tell how much of its plan is used, in
+    /// windows, rather than the agent being asked.
+    fn limits_recorded(&self) -> bool {
+        false
+    }
+    /// Asks the agent how much of its plan is used, which it answers itself
+    /// in some seconds: the limits, unless it keeps them itself or gave none.
+    fn ask_limits(&self, _home: &Path) -> Option<Vec<Limit>> {
+        None
+    }
+    /// The limits the agent kept from when it was last asked, by Deck or by
+    /// the person.
+    fn kept_limits(&self) -> Option<Plan> {
+        None
+    }
+}
+
+/// One window of an agent's allowance, as a record gave it.
 #[derive(Debug)]
-struct Window {
+pub(crate) struct Window {
     /// The window's length.
-    minutes: u64,
+    pub minutes: u64,
     /// The share used, in percent.
-    used: f64,
+    pub used: f64,
     /// When the window starts again, in Unix seconds.
-    resets: i64,
-    /// When Codex recorded this, in Unix seconds.
-    seen: i64,
+    pub resets: i64,
+    /// When the agent recorded this, in Unix seconds.
+    pub seen: i64,
 }
 
 /// One reply of a model as an agent recorded it.
 #[derive(Debug)]
-struct Reply {
+pub(crate) struct Reply {
     /// Names the reply wherever the agent recorded it, so it counts once.
-    key: String,
+    pub key: String,
     /// Of two records of one reply, the one ranked higher counts, or the
     /// first read when they rank the same.
-    rank: u64,
-    session: String,
-    model: String,
+    pub rank: u64,
+    pub session: String,
+    pub model: String,
     /// Unix seconds.
-    at: i64,
-    tokens: Tokens,
+    pub at: i64,
+    pub tokens: Tokens,
 }
 
 /// What one file says.
 #[derive(Default)]
-struct Records {
-    replies: Vec<Reply>,
-    windows: Vec<Window>,
+pub(crate) struct Records {
+    pub replies: Vec<Reply>,
+    pub windows: Vec<Window>,
 }
 
 /// Every agent's records, as last read.
@@ -159,11 +181,11 @@ impl Ledger {
         Ok(add_up(kept.into_iter().map(|((agent, _), reply)| (agent, reply))))
     }
 
-    /// Codex's plan limits, as its rollouts last recorded them.
-    pub fn codex_plan(&mut self, homes: &Homes) -> Result<Plan> {
+    /// `agent`'s plan limits, as its records last told them.
+    pub fn plan(&mut self, homes: &Homes, agent: Agent) -> Result<Plan> {
         self.read(homes)?;
-        let windows = self.records().filter(|(agent, _)| *agent == Agent::Codex);
-        Ok(limits::codex_plan(windows.flat_map(|(_, records)| &records.windows)))
+        let windows = self.records().filter(|(each, _)| *each == agent);
+        Ok(limits::recorded(agent, windows.flat_map(|(_, records)| &records.windows)))
     }
 
     /// Each file's records, in the order read.
@@ -174,13 +196,8 @@ impl Ledger {
     /// Reads the files that changed since last time. Sub-agents' transcripts
     /// lie deeper in Claude Code's folders, and their replies count too.
     fn read(&mut self, homes: &Homes) -> Result<()> {
-        let files = records::files(homes, 4)?;
-        self.read.refresh(&files, |agent, path| match agent {
-            Agent::Claude => claude::read(path),
-            Agent::Codex => codex::read(path),
-            Agent::Antigravity => antigravity::read(path),
-            Agent::Acp => Records::default(),
-        })?;
+        let files = records::files(homes, true)?;
+        self.read.refresh(&files, |agent, path| agent.behaviour().usage(path))?;
         self.files = files;
         Ok(())
     }
@@ -219,7 +236,7 @@ fn day(at: i64) -> String {
 }
 
 /// A moment written as RFC 3339, in Unix seconds.
-fn seconds(at: &str) -> Option<i64> {
+pub(crate) fn seconds(at: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(at).ok().map(|at| at.timestamp())
 }
 

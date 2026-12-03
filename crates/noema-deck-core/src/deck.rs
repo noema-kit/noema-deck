@@ -75,7 +75,8 @@ impl Deck {
             (deck.map.lock().homes().clone(), Arc::clone(&deck.usage), Arc::clone(&deck.asker));
         thread::spawn(move || {
             let _ = usage.lock().report(&homes);
-            asker.plans(&homes, true);
+            let _ =
+                asker.plans(&homes, &Agent::READ, true, |agent| usage.lock().plan(&homes, agent));
         });
         Ok(deck)
     }
@@ -93,21 +94,16 @@ impl Deck {
     }
 
     /// Each agent's plan limits, in the agents' order, or one agent's. With
-    /// `ask`, Claude Code and Antigravity are asked first, unless they were
+    /// `ask`, the agents that are asked are asked first, unless they were
     /// lately, which takes each a few seconds.
     pub fn limits(&self, request: LimitsRequest) -> Result<Vec<Plan>> {
         let homes = self.map.lock().homes().clone();
-        let codex = || self.usage.lock().codex_plan(&homes);
-        Ok(match request.agent {
-            Some(Agent::Claude) => vec![self.asker.claude(request.ask)],
-            Some(Agent::Codex) => vec![codex()?],
-            Some(Agent::Antigravity) => vec![self.asker.antigravity(&homes, request.ask)],
-            Some(Agent::Acp) => Vec::new(),
-            None => {
-                let [claude, antigravity] = self.asker.plans(&homes, request.ask);
-                vec![claude, codex()?, antigravity]
-            }
-        })
+        let agents: Vec<_> = Agent::READ
+            .into_iter()
+            .filter(|agent| request.agent.is_none_or(|one| one == *agent))
+            .collect();
+        let recorded = |agent| self.usage.lock().plan(&homes, agent);
+        self.asker.plans(&homes, &agents, request.ask, recorded)
     }
 
     /// The sessions in which the query's text was said, of every session the
@@ -147,7 +143,7 @@ impl Deck {
                 chat::read(agent, &record, from, before, seen)
             }
             chat::Request::Agent { agent: id, .. } => {
-                let own = agent::claude::agent_record(&record.path, &id)?;
+                let own = agent.behaviour().sub_agent(&record.path, &id)?;
                 chat::read(agent, &own.as_path().into(), Some(0), None, 0)
             }
             chat::Request::Picture { row, nth, from, .. } => {
@@ -157,24 +153,21 @@ impl Deck {
         }
     }
 
-    /// Where a session's record is, after those of the threads a Codex fork
-    /// continues; none for a session not yet stored.
+    /// Where a session's record is, after those of the threads it continues,
+    /// as a Codex fork does; none for a session not yet stored.
     fn source(&self, session: &SessionKey) -> Result<Option<chat::Source>> {
         let map = self.map.lock();
         let Some(path) = map.records(session)?.0.into_iter().next() else { return Ok(None) };
         let mut source = chat::Source::from(path.as_path());
-        if session.agent == Agent::Codex {
-            let mut at = path;
-            // A fork of a fork continues both; a chain no longer listed ends there.
-            while source.bases.len() < 8
-                && let Some((parent, end)) = chat::codex::base(&at)?
-                && let Some(found) =
-                    (map.records(&SessionKey { agent: Agent::Codex, id: parent }).ok())
-                        .and_then(|(records, _)| records.into_iter().next())
-            {
-                source.bases.insert(0, (found.clone(), end));
-                at = found;
-            }
+        let (agent, mut at) = (session.agent, path);
+        // A fork of a fork continues both; a chain no longer listed ends there.
+        while source.bases.len() < 8
+            && let Some((parent, end)) = agent.behaviour().base(&at)?
+            && let Some(found) = (map.records(&SessionKey { agent, id: parent }).ok())
+                .and_then(|(records, _)| records.into_iter().next())
+        {
+            source.bases.insert(0, (found.clone(), end));
+            at = found;
         }
         Ok(Some(source))
     }
@@ -339,14 +332,12 @@ impl Deck {
             let (launch, host) = {
                 let map = self.map.lock();
                 let session = map.session(&session).context("That session is no longer listed")?;
-                match &session.host {
-                    Some(name) => {
-                        let host = map.host(name)?;
-                        (resume_on(&host, session)?, Some(host))
-                    }
-                    None => {
-                        (agent::for_pane(session.key.agent, agent::open(session)?, light), None)
-                    }
+                if let Some(name) = &session.host {
+                    let host = map.host(name)?;
+                    (resume_on(&host, session)?, Some(host))
+                } else {
+                    let behaviour = session.key.agent.behaviour();
+                    (behaviour.for_pane(behaviour.open(session)?, light), None)
                 }
             };
             reply.note = host.as_ref().and_then(host::sign_in);
@@ -426,10 +417,13 @@ impl Deck {
                     (host::chatting(&map.host(name)?, folder, &command)?, true)
                 }
                 (None, Some(name)) => (map.named(name)?.launch(folder)?, true),
-                (None, None) => (agent::as_chat(session.key.agent, agent::open(session)?), false),
+                (None, None) => {
+                    let behaviour = session.key.agent.behaviour();
+                    (behaviour.as_chat(behaviour.open(session)?), false)
+                }
             }
         };
-        let mut driver = chat::driver(session.agent, Some(&session.id), &launch.folder)?;
+        let mut driver = session.agent.behaviour().driver(Some(&session.id), &launch.folder);
         let kept = keeper.is_some();
         if self.found(keeper, size.0, size.1, reply)? {
             // What the agent replied to before is told again, and answers to it are not.
@@ -484,19 +478,19 @@ impl Deck {
                         claude::chat_on_host(claude::start_args(&plan.key.id, name.as_deref()));
                     host::chatting(host, plan.host_folder().unwrap_or("~"), &command)?
                 }
-                None => agent::as_chat(agent, plan.launch),
+                None => agent.behaviour().as_chat(plan.launch),
             };
             Some(match fork {
                 Some(fork) => self.fork(&fork, &mut plan.launch)?,
                 // An agent that chooses the session's ID tells it once the session has begun.
-                None => chat::driver(agent, None, &plan.launch.folder)?,
+                None => agent.behaviour().driver(None, &plan.launch.folder),
             })
         } else {
             None
         };
         if !chat && host.is_none() {
             // A person's own theme is read from this machine's settings, which a host does not share.
-            plan.launch = agent::for_pane(agent, plan.launch, light);
+            plan.launch = agent.behaviour().for_pane(plan.launch, light);
         }
         reply.note = host.as_ref().and_then(host::sign_in);
         let (pane, keeper) =
@@ -524,13 +518,7 @@ impl Deck {
         let parent = &fork.session;
         let record = self.source(parent)?.context("That session has no record to fork yet")?;
         let point = chat::fork_point(parent.agent, &record, &fork.row)?;
-        Ok(match parent.agent {
-            Agent::Codex => Box::new(chat::codex::Live::fork(&parent.id, point, &launch.folder)),
-            agent => {
-                launch.args.extend(agent::claude::fork_args(&parent.id, point.last.as_deref()));
-                chat::driver(agent, None, &launch.folder)?
-            }
-        })
+        parent.agent.behaviour().fork(&parent.id, point, launch)
     }
 
     /// Waits for what a pane's program prints. A terminal's comes as it is,

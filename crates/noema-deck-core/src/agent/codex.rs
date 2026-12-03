@@ -1,10 +1,16 @@
-//! Codex adapter.
+//! Codex.
 //!
 //! Codex keeps one rollout per session at
 //! `<home>/sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl`, which it
 //! compresses with zstd once the session is idle, and the names sessions are
 //! given in `<home>/session_index.jsonl`. Neither format is documented, so
-//! only the few fields read here are relied on.
+//! only the few fields read here are relied on. What a rollout tells as a
+//! chat is in `chat`, the tokens it counts in `usage`, and what was said
+//! in `search`.
+
+mod chat;
+mod search;
+mod usage;
 
 use std::{
     collections::HashMap,
@@ -17,7 +23,10 @@ use anyhow::{Context, Result};
 use chrono::{SecondsFormat, Utc};
 use serde::Deserialize;
 
-use super::{Agent, Launch, append, clean_title, entries, is_uuid, require_folder, session_folder};
+use super::{
+    Agent, Launch, Lister, Sessions, append, clean_title, entries, is_uuid, require_folder,
+    session_folder,
+};
 use crate::{
     folder,
     records::{self, Kept},
@@ -32,6 +41,42 @@ const INDEX: &str = "session_index.jsonl";
 /// out, as Codex's own `resume` does.
 pub(crate) const INTERACTIVE: [&str; 2] = ["cli", "vscode"];
 
+/// Codex, as Deck runs and reads it.
+pub struct Codex;
+
+impl Sessions for Codex {
+    fn listing(&self) -> Option<Box<dyn Lister>> {
+        Some(Box::<Listing>::default())
+    }
+
+    /// Every rollout, archived or not.
+    fn records(&self, home: &Path, _: bool) -> Result<Vec<PathBuf>> {
+        every_rollout(home)
+    }
+
+    fn open(&self, session: &Session) -> Result<Launch> {
+        Ok(Launch {
+            folder: session_folder(session)?,
+            program: program(),
+            args: vec!["resume".into(), session.key.id.clone(), MODE.into()],
+            env: Vec::new(),
+        })
+    }
+
+    /// Codex chooses the session's ID itself and stores it once it has begun.
+    fn start(&self, _: &str, folder: &Path, _: Option<&str>) -> Result<Launch> {
+        require_folder(folder)?;
+        let args = vec![MODE.into()];
+        Ok(Launch { folder: folder.into(), program: program(), args, env: Vec::new() })
+    }
+
+    /// Codex's app server, which is told which session to resume or start
+    /// once it runs.
+    fn as_chat(&self, launch: Launch) -> Launch {
+        Launch { args: vec!["app-server".into()], ..launch }
+    }
+}
+
 /// Codex's own folder: `$CODEX_HOME`, else `~/.codex`.
 pub fn home() -> Result<PathBuf> {
     folder::from_env("CODEX_HOME", ".codex")
@@ -39,7 +84,7 @@ pub fn home() -> Result<PathBuf> {
 
 /// Remembers each rollout as last read, as Claude Code's listing does.
 #[derive(Default)]
-pub struct Listing {
+struct Listing {
     /// Each rollout, or `None` for one that is not a session a person can resume.
     read: Kept<Option<Rollout>>,
 }
@@ -53,10 +98,10 @@ struct Rollout {
     prompt: Option<String>,
 }
 
-impl Listing {
-    /// Every session a person can resume under the Codex folder `home`, in no
-    /// order. A machine where Codex has never run has none.
-    pub fn sessions(&mut self, home: &Path) -> Result<Vec<Session>> {
+impl Lister for Listing {
+    /// Every session a person can resume. A machine where Codex has never run
+    /// has none.
+    fn sessions(&mut self, home: &Path) -> Result<Vec<Session>> {
         let names = names(&home.join(INDEX))?;
         let rollouts = rollouts(&home.join("sessions"))?;
         // Codex replaces a rollout with its compressed copy, so one listed a
@@ -81,10 +126,10 @@ impl Listing {
         Ok(latest(sessions))
     }
 
-    /// The rollouts of the session `id`: those listed last, and any Codex
+    /// Each rollout of it, archived or not: those listed last, and any Codex
     /// archived, whose names hold the ID. One begun since the sessions were
     /// last read, such as a new thread's or a fork's, is found by its name.
-    pub(crate) fn rollouts_of(&self, home: &Path, id: &str) -> Result<Vec<PathBuf>> {
+    fn records_of(&self, home: &Path, id: &str) -> Result<Vec<PathBuf>> {
         let named = |path: &PathBuf| {
             path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.contains(id))
         };
@@ -100,47 +145,22 @@ impl Listing {
         };
         Ok(found.into_iter().chain(archived(home)?.into_iter().filter(named)).collect())
     }
-}
 
-/// Names a session the way Codex does, by adding its name to the index, where
-/// `codex resume` also finds sessions by name. Answers with the name as stored.
-pub fn rename(home: &Path, id: &str, title: &str) -> Result<String> {
-    let title = super::title(title)?;
-    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
-    let record = serde_json::json!({ "id": id, "thread_name": title, "updated_at": now });
-    append(&home.join(INDEX), &record)?;
-    Ok(title)
+    /// Names it the way Codex does, by adding its name to the index, where
+    /// `codex resume` also finds sessions by name.
+    fn rename(&self, home: &Path, id: &str, title: &str) -> Result<String> {
+        let title = super::title(title)?;
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+        let record = serde_json::json!({ "id": id, "thread_name": title, "updated_at": now });
+        append(&home.join(INDEX), &record)?;
+        Ok(title)
+    }
 }
 
 /// The mode a session Deck opens runs in: Auto, which Codex calls Approve
 /// for me, and which asks only for what looks risky. The person changes it
 /// in the chat, or with `/permissions` in a terminal.
 const MODE: &str = "--approve-for-me";
-
-/// The command that reopens `session` in Codex's own interface.
-pub fn open(session: &Session) -> Result<Launch> {
-    Ok(Launch {
-        folder: session_folder(session)?,
-        program: program(),
-        args: vec!["resume".into(), session.key.id.clone(), MODE.into()],
-        env: Vec::new(),
-    })
-}
-
-/// The command that starts a new session in `folder`. Codex chooses the
-/// session's ID itself and stores it once it has begun.
-pub fn start(folder: &Path) -> Result<Launch> {
-    require_folder(folder)?;
-    let args = vec![MODE.into()];
-    Ok(Launch { folder: folder.into(), program: program(), args, env: Vec::new() })
-}
-
-/// `launch`, which opens or starts a session, as a chat: Codex's app server,
-/// which is told which session to resume or start once it runs.
-#[must_use]
-pub fn as_chat(launch: Launch) -> Launch {
-    Launch { args: vec!["app-server".into()], ..launch }
-}
 
 /// The Codex executable: `$NOEMA_DECK_CODEX` when set, else `codex` wherever
 /// the `PATH` finds it.
@@ -205,7 +225,7 @@ fn archived(home: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// Every rollout under the Codex folder `home`, archived ones included.
-pub(crate) fn every_rollout(home: &Path) -> Result<Vec<PathBuf>> {
+fn every_rollout(home: &Path) -> Result<Vec<PathBuf>> {
     let mut found = rollouts(&home.join("sessions"))?;
     found.extend(archived(home)?);
     Ok(found)
@@ -408,7 +428,7 @@ mod tests {
         let mut listing = Listing::default();
         assert_eq!(listing.sessions(home.path())?[0].title, "Named");
 
-        assert_eq!(rename(home.path(), FIRST, "  Deck\n rename ")?, "Deck rename");
+        assert_eq!(listing.rename(home.path(), FIRST, "  Deck\n rename ")?, "Deck rename");
 
         let sessions = listing.sessions(home.path())?;
         assert_eq!((sessions[0].title.as_str(), sessions[0].updated), ("Deck rename", 100));
@@ -416,7 +436,7 @@ mod tests {
         assert!(text.ends_with('\n') && text.lines().count() == 2);
         let last: Value = serde_json::from_str(text.lines().last().context("line")?)?;
         assert!(last["updated_at"].as_str().is_some_and(|time| time.ends_with('Z')));
-        assert!(rename(home.path(), FIRST, " ").is_err());
+        assert!(listing.rename(home.path(), FIRST, " ").is_err());
         Ok(())
     }
 
@@ -433,7 +453,7 @@ mod tests {
             acp: None,
         };
 
-        let launch = open(&session)?;
+        let launch = Codex.open(&session)?;
 
         assert_eq!(
             (launch.program.as_str(), launch.args.as_slice()),
@@ -441,8 +461,8 @@ mod tests {
         );
         assert_eq!(launch.folder, folder.path());
         // A session Deck opens runs in Auto mode, which Codex calls Approve for me.
-        assert_eq!(start(folder.path())?.args, ["--approve-for-me"]);
-        assert!(start(&folder.path().join("gone")).is_err());
+        assert_eq!(Codex.start("", folder.path(), None)?.args, ["--approve-for-me"]);
+        assert!(Codex.start("", &folder.path().join("gone"), None).is_err());
         Ok(())
     }
 }

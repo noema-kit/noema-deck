@@ -1,14 +1,50 @@
 //! Agents a person names in Settings, each run by a command that speaks the
 //! Agent Client Protocol, such as `opencode acp` or `gemini --acp`. Deck
 //! cannot read their records, so it keeps their sessions itself, and they
-//! run only as chats.
+//! run only as chats. `chat` speaks the protocol, for them and for
+//! Antigravity.
+
+mod chat;
+
+pub(crate) use self::chat::Live;
 
 use std::path::Path;
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
-use super::Launch;
+use super::{Agent, Launch, Sessions};
+use crate::{
+    chat::{Chat, Driver},
+    search::Search,
+    session::Session,
+    usage::Usage,
+};
+
+/// An agent named in Settings. Which one a session runs is the session's to
+/// say, and the store's to know.
+pub struct Acp;
+
+impl Sessions for Acp {
+    fn open(&self, _: &Session) -> Result<Launch> {
+        bail!("The agent named in Settings runs this session, as a chat")
+    }
+
+    fn start(&self, _: &str, _: &Path, _: Option<&str>) -> Result<Launch> {
+        bail!("The agent named in Settings starts this session")
+    }
+}
+
+impl Chat for Acp {
+    fn driver(&self, id: Option<&str>, folder: &Path) -> Box<dyn Driver> {
+        Box::new(Live::new(Agent::Acp, id, folder))
+    }
+}
+
+/// It keeps no record Deck reads.
+impl Usage for Acp {}
+
+impl Search for Acp {}
 
 /// An agent as named in Settings: what Deck calls it, and the command that
 /// runs it, as a shell reads it.

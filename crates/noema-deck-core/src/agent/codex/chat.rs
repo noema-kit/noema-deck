@@ -39,11 +39,63 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{
-    About, Answer, Ask, By, Command, Does, Driver, Event, Facts, Fill, Hunk, Item, Noted, Offer,
-    Picture, Point, Row, Said, Setting, State, Step, Task, Turn, clipped, compressed, effort_label,
-    line, question, request_id, word,
+use super::Codex;
+use crate::{
+    agent::Launch,
+    chat::{
+        About, Answer, Ask, By, Chat, Command, Decode, Does, Driver, Event, Facts, Fill, Hunk,
+        Item, Noted, Offer, Picture, Point, Row, Said, Setting, State, Step, Task, Turn, clipped,
+        compressed, effort_label, line, lines, question, request_id, word,
+    },
+    files::written,
 };
+
+impl Chat for Codex {
+    fn decoder(&self) -> Box<dyn Decode> {
+        Box::<Decoder>::default()
+    }
+
+    fn driver(&self, id: Option<&str>, folder: &Path) -> Box<dyn Driver> {
+        Box::new(Live::new(id, folder))
+    }
+
+    fn picture(&self, line: &str, row: &str, nth: usize) -> Option<Picture> {
+        picture(line, row, nth)
+    }
+
+    fn fork_point(&self, record: &[u8], row: &str) -> Result<Option<Point>> {
+        Ok(fork_point(lines(record), row))
+    }
+
+    /// The app server forks the thread itself, as the chat begins.
+    fn fork(&self, parent: &str, point: Point, launch: &mut Launch) -> Result<Box<dyn Driver>> {
+        Ok(Box::new(Live::fork(parent, point, &launch.folder)))
+    }
+
+    fn base(&self, rollout: &Path) -> Result<Option<(String, u64)>> {
+        base(rollout)
+    }
+
+    /// The paths of a `FileChange` item, or the headers of a patch applied
+    /// through a tool.
+    fn written(&self, record: &Path) -> Vec<PathBuf> {
+        let marks = ["FileChange".into(), "apply_patch".into()];
+        written::read(record, &marks, |record, found| {
+            let payload = &record["payload"];
+            if payload["item"]["type"] == "FileChange" {
+                if let Some(changes) = payload["item"]["changes"].as_object() {
+                    found.extend(changes.keys().map(PathBuf::from));
+                }
+                return;
+            }
+            for field in ["input", "arguments"] {
+                if let Some(text) = payload[field].as_str() {
+                    found.extend(written::patched(text));
+                }
+            }
+        })
+    }
+}
 
 /// The modes Deck offers, each a policy for asking, a sandbox and who
 /// reviews what is asked: the four Codex's own interface offers.
@@ -99,7 +151,7 @@ const COMMANDS: [(&str, &str); 2] = [
 
 /// Reads a session's lines in order: a rollout's, or the server's messages.
 #[derive(Default)]
-pub struct Decoder {
+struct Decoder {
     /// What the files an edit begun and not yet ended changes are called, by
     /// its ID, for the ask about it.
     editing: HashMap<String, String>,
@@ -110,9 +162,15 @@ pub struct Decoder {
     running: HashMap<String, Item>,
 }
 
+impl Decode for Decoder {
+    fn read(&mut self, line: &str) -> Vec<Event> {
+        Self::read(self, line)
+    }
+}
+
 impl Decoder {
     /// What one line tells.
-    pub fn read(&mut self, line: &str) -> Vec<Event> {
+    fn read(&mut self, line: &str) -> Vec<Event> {
         // A rollout holds much that is no item, some of it megabytes to a
         // line, so a line's kind is read first and the rest only if it tells.
         #[derive(Deserialize)]
@@ -641,7 +699,7 @@ fn always(params: &Value) -> Option<(String, Value)> {
 
 /// The `nth` picture of what the person said in the row `row`, if `line` is
 /// that row's line: one written into the rollout, or a file it names.
-pub(super) fn picture(line: &str, row: &str, nth: usize) -> Option<Picture> {
+fn picture(line: &str, row: &str, nth: usize) -> Option<Picture> {
     let line: Value = line.contains(row).then(|| serde_json::from_str(line).ok())??;
     let item = &line["payload"]["item"];
     let content = item["content"].as_array().filter(|_| item["id"] == row)?;
@@ -662,7 +720,7 @@ pub(super) fn picture(line: &str, row: &str, nth: usize) -> Option<Picture> {
 /// all, for a fork of the whole thread; and the model and effort the
 /// thread last ran with, which a fork does not take by itself. Nothing where
 /// `lines` hold no such turn.
-pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) -> Option<Point> {
+fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) -> Option<Point> {
     #[derive(Deserialize)]
     struct Head<'a> {
         #[serde(rename = "type")]
@@ -709,7 +767,7 @@ pub(super) fn fork_point<'a>(lines: impl Iterator<Item = &'a str>, row: &str) ->
 
 /// The thread a rollout was forked from, and how far into that thread's
 /// rollout its history runs, in bytes, where the fork keeps it there.
-pub fn base(rollout: &Path) -> Result<Option<(String, u64)>> {
+fn base(rollout: &Path) -> Result<Option<(String, u64)>> {
     let file = File::open(rollout).with_context(|| format!("Read {}", rollout.display()))?;
     let reader: Box<dyn Read> =
         if compressed(rollout) { Box::new(zstd::Decoder::new(file)?) } else { Box::new(file) };
@@ -732,7 +790,7 @@ struct Model {
 
 /// Codex as its chat runs it, through its app server: the thread it works
 /// in, the turn it takes, what it asks, and what it runs with.
-pub struct Live {
+struct Live {
     decoder: Decoder,
     /// The start of a line whose end is still to come.
     rest: String,
@@ -773,7 +831,7 @@ pub struct Live {
 impl Live {
     /// The chat of the session `id`, or of a new one in `folder`.
     #[must_use]
-    pub fn new(id: Option<&str>, folder: &Path) -> Self {
+    fn new(id: Option<&str>, folder: &Path) -> Self {
         Self {
             decoder: Decoder::default(),
             rest: String::new(),
@@ -801,7 +859,7 @@ impl Live {
     /// The chat of a new thread in `folder` that forks the thread `parent`
     /// where [`fork_point`] found, running with what that thread ran with.
     #[must_use]
-    pub fn fork(parent: &str, point: Point, folder: &Path) -> Self {
+    fn fork(parent: &str, point: Point, folder: &Path) -> Self {
         let fork = Some((parent.to_owned(), point.last));
         Self { fork, kept: point.ran, ..Self::new(None, folder) }
     }
@@ -1054,7 +1112,7 @@ impl Driver for Live {
 
     fn take(&mut self, printed: &str) -> (Vec<Event>, String) {
         let (mut events, mut back) = (Vec::new(), String::new());
-        for line in super::whole_lines(&mut self.rest, printed) {
+        for line in crate::chat::whole_lines(&mut self.rest, printed) {
             let mut told = self.decoder.read(&line);
             match serde_json::from_str::<Value>(&line) {
                 Ok(frame) => back += &self.heard(&frame, &mut told),
@@ -1197,8 +1255,8 @@ mod tests {
 
     /// One short real turn, kept twice: what the app server said and was
     /// told, and what Codex wrote to its rollout.
-    const FRAMES: &str = include_str!("../../../../scripts/stand-ins/chat/codex.jsonl");
-    const RECORD: &str = include_str!("../../../../scripts/stand-ins/chat/codex-record.jsonl");
+    const FRAMES: &str = include_str!("../../../../../scripts/stand-ins/chat/codex.jsonl");
+    const RECORD: &str = include_str!("../../../../../scripts/stand-ins/chat/codex-record.jsonl");
 
     fn read<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Event> {
         let mut decoder = Decoder::default();

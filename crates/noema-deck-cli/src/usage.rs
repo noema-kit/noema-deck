@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use chrono::{DateTime, Days, Local, NaiveDate};
 use noema_deck_core::{
+    agent::Agent,
     agent::Homes,
     usage::{Asker, Ledger, Tokens},
 };
@@ -39,9 +40,9 @@ pub fn print(days: u64) -> Result<()> {
 /// Asks each agent how much of its plan is used, and prints each window.
 pub fn limits() -> Result<()> {
     let homes = Homes::find()?;
-    let codex = Ledger::default().codex_plan(&homes)?;
-    let [claude, antigravity] = Asker::default().plans(&homes, true);
-    for plan in [claude, codex, antigravity] {
+    let ledger = std::sync::Mutex::new(Ledger::default());
+    let recorded = |agent| ledger.lock().expect("ledger").plan(&homes, agent);
+    for plan in Asker::default().plans(&homes, &Agent::READ, true, recorded)? {
         if plan.limits.is_empty() {
             println!("{:11}  No limits reported", plan.agent.name());
         }

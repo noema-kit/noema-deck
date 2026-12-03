@@ -21,7 +21,8 @@
 //!
 //! Read from protocol version 1 and `agy` 1.5.21, which also names each
 //! call's tool and gives its arguments as its transcript keeps them, so
-//! [`super::antigravity`] reads its task list and its tools' output.
+//! Antigravity's own reading of its transcript reads its task list and its
+//! tools' output.
 
 use std::{
     collections::HashMap,
@@ -32,15 +33,14 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use super::{
+use crate::agent::{Agent, antigravity::chat as antigravity};
+use crate::chat::{
     About, Answer, Ask, By, Command, Does, Driver, Event, Facts, Fill, Item, Noted, Offer, Picture,
-    Row, Said, Setting, State, Step, Task, Turn, antigravity, clipped, diff, line, request_id,
-    word,
+    Row, Said, Setting, State, Step, Task, Turn, clipped, diff, line, request_id, word,
 };
-use crate::agent::Agent;
 
 /// Reads what an agent tells of a session, an update at a time.
-pub struct Decoder {
+struct Decoder {
     agent: Agent,
     /// The row being written, a message or a thought, by the update that
     /// writes it and its ID.
@@ -54,7 +54,7 @@ pub struct Decoder {
 
 impl Decoder {
     #[must_use]
-    pub fn new(agent: Agent) -> Self {
+    fn new(agent: Agent) -> Self {
         Self { agent, open: None, rows: 0, prompts: 0, calls: HashMap::new() }
     }
 
@@ -682,7 +682,7 @@ impl Driver for Live {
 
     fn take(&mut self, printed: &str) -> (Vec<Event>, String) {
         let (mut events, mut back) = (std::mem::take(&mut self.told), String::new());
-        for line in super::whole_lines(&mut self.rest, printed) {
+        for line in crate::chat::whole_lines(&mut self.rest, printed) {
             match serde_json::from_str::<Value>(&line) {
                 Ok(frame) => back += &self.heard(&frame, &mut events),
                 Err(_) if line.trim().is_empty() => {}
@@ -809,7 +809,7 @@ mod tests {
     use super::*;
     use crate::chat::rows;
 
-    const FRAMES: &str = include_str!("../../../../scripts/stand-ins/chat/agy.jsonl");
+    const FRAMES: &str = include_str!("../../../../../scripts/stand-ins/chat/agy.jsonl");
 
     /// The lines the fixture's agent printed, or was given, in order.
     fn kept(way: &str) -> Result<Vec<Value>> {

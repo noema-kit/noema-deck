@@ -7,11 +7,17 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::Said;
+use super::{Codex, INTERACTIVE, is_typed};
 use crate::{
-    agent::codex,
     records::{self, lines},
+    search::{Said, Search},
 };
+
+impl Search for Codex {
+    fn said(&self, record: &Path) -> Said {
+        read(record)
+    }
+}
 
 /// How far into a line its kind is looked for. Codex writes a record's kind
 /// first and a message's own next, before anything long. A rollout is mostly
@@ -42,7 +48,7 @@ struct Content {
     text: Option<String>,
 }
 
-pub(super) fn read(path: &Path) -> Said {
+fn read(path: &Path) -> Said {
     let mut said = Said::default();
     let Some(source) = records::open(path) else { return said };
     let mut resumable = false;
@@ -51,7 +57,7 @@ pub(super) fn read(path: &Path) -> Said {
         let Ok(Line { kind, payload }) = serde_json::from_str(text) else { return };
         if kind == "session_meta" && said.session.is_empty() {
             let source = payload.source.as_ref().and_then(|source| source.as_str());
-            resumable = source.is_some_and(|source| codex::INTERACTIVE.contains(&source));
+            resumable = source.is_some_and(|source| INTERACTIVE.contains(&source));
             said.session = payload.id.unwrap_or_default();
         }
         let role = payload.role.as_deref().unwrap_or_default();
@@ -60,9 +66,7 @@ pub(super) fn read(path: &Path) -> Said {
             return;
         }
         let texts = payload.content.into_iter().filter_map(|content| content.text);
-        texts
-            .filter(|text| role != "user" || codex::is_typed(text))
-            .for_each(|text| said.add(&text));
+        texts.filter(|text| role != "user" || is_typed(text)).for_each(|text| said.add(&text));
     });
     said
 }

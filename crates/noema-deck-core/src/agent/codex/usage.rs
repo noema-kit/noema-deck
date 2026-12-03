@@ -11,8 +11,22 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::{Records, Reply, Tokens, Window, seconds};
-use crate::records::{self, lines};
+use super::Codex;
+use crate::{
+    records::{self, lines},
+    usage::{Records, Reply, Tokens, Usage, Window, seconds},
+};
+
+impl Usage for Codex {
+    fn usage(&self, rollout: &Path) -> Records {
+        read(rollout)
+    }
+
+    /// Every `token_count` event in a rollout carries `rate_limits`.
+    fn limits_recorded(&self) -> bool {
+        true
+    }
+}
 
 #[derive(Deserialize)]
 struct Line {
@@ -39,13 +53,13 @@ struct Payload {
 
 #[derive(Deserialize)]
 struct Info {
-    total_token_usage: Usage,
-    last_token_usage: Usage,
+    total_token_usage: Counted,
+    last_token_usage: Counted,
 }
 
 #[derive(Deserialize, PartialEq)]
 #[expect(clippy::struct_field_names, reason = "The names Codex writes")]
-struct Usage {
+struct Counted {
     #[serde(default)]
     input_tokens: u64,
     #[serde(default)]
@@ -71,7 +85,7 @@ struct Allowance {
     resets_at: Option<i64>,
 }
 
-pub(super) fn read(path: &Path) -> Records {
+fn read(path: &Path) -> Records {
     let mut records = Records::default();
     let Some(source) = records::open(path) else { return records };
     let (mut session, mut model, mut total) = (None, String::new(), None);

@@ -1,22 +1,17 @@
 //! A session as a chat: the same few events whichever agent speaks.
 //!
-//! Each agent tells its work its own way, and a decoder per agent turns that
-//! into [`Event`]s, so whatever draws a chat knows no agent. Deck keeps none
-//! of it: the events are read from the agent's own record, and from what its
-//! process says next.
+//! Each agent tells its work its own way, and each turns that into
+//! [`Event`]s through its `Chat`, in its own `chat.rs`, so whatever draws a
+//! chat knows no agent. Deck keeps none of it: the events are read from the
+//! agent's own record, and from what its process says next.
 //!
 //! | Agent | Read from |
 //! | --- | --- |
-//! | Claude Code | The lines of its record and the frames of its structured mode, by [`claude`] |
-//! | Codex | The events of its rollout and the messages of its app server, by [`codex`] |
-//! | Antigravity | The steps of its transcript, by [`antigravity`], and what it says over ACP, by [`acp`] |
+//! | Claude Code | The lines of its record and the frames of its structured mode |
+//! | Codex | The events of its rollout and the messages of its app server |
+//! | Antigravity | The steps of its transcript, and what it says over ACP |
 //!
 //! An agent a chat runs is spoken to through its [`Driver`].
-
-pub mod acp;
-pub mod antigravity;
-pub mod claude;
-pub mod codex;
 
 use std::{
     fs::File,
@@ -29,10 +24,13 @@ use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{agent::Agent, session::SessionKey};
+use crate::{
+    agent::{Agent, Launch},
+    session::SessionKey,
+};
 
 /// The most of a step's output that is passed on, in characters.
-const OUTPUT: usize = 4000;
+pub(crate) const OUTPUT: usize = 4000;
 /// How far back a first reading looks for a turn's start, in bytes, and the
 /// furthest it looks when none is nearer.
 const NEAR: u64 = 1 << 20;
@@ -164,14 +162,54 @@ pub trait Driver: Send {
     }
 }
 
-/// The driver for a chat of `agent` on the session `id`, or on a new one in
-/// `folder`, where the agent chooses the ID.
-pub fn driver(agent: Agent, id: Option<&str>, folder: &Path) -> Result<Box<dyn Driver>> {
-    Ok(match agent {
-        Agent::Claude => Box::<claude::Live>::default(),
-        Agent::Codex => Box::new(codex::Live::new(id, folder)),
-        Agent::Antigravity | Agent::Acp => Box::new(acp::Live::new(agent, id, folder)),
-    })
+/// How an agent's sessions show as chats: read from its record, and spoken
+/// to as it runs.
+pub(crate) trait Chat {
+    /// What reads its record, a line at a time and in order.
+    fn decoder(&self) -> Box<dyn Decode> {
+        Box::new(|_: &str| Vec::new())
+    }
+    /// The driver for a chat on the session `id`, or on a new one in
+    /// `folder`, where the agent chooses the ID.
+    fn driver(&self, id: Option<&str>, folder: &Path) -> Box<dyn Driver>;
+    /// The `nth` picture of the row `row`, if `line` of its record holds it.
+    fn picture(&self, _line: &str, _row: &str, _nth: usize) -> Option<Picture> {
+        None
+    }
+    /// Where a fork from the row `row` holds, as [`fork_point`] finds it in
+    /// the lines of `record`; none when the record no longer holds the row.
+    fn fork_point(&self, _record: &[u8], _row: &str) -> Result<Option<Point>> {
+        bail!("This agent cannot fork a conversation")
+    }
+    /// The driver of a new chat forking the session `parent` at `point`,
+    /// with what `launch` is given to resume `parent` that far.
+    fn fork(&self, _parent: &str, _point: Point, _launch: &mut Launch) -> Result<Box<dyn Driver>> {
+        bail!("This agent cannot fork a conversation")
+    }
+    /// The thread the record `record` continues, and where in that thread's
+    /// record it does, for a record that holds only what came after.
+    fn base(&self, _record: &Path) -> Result<Option<(String, u64)>> {
+        Ok(None)
+    }
+    /// The record a sub-agent `id` of the session recorded in `record` keeps.
+    fn sub_agent(&self, _record: &Path, id: &str) -> Result<PathBuf> {
+        bail!("No sub-agent is called {id}")
+    }
+    /// The files `record` says the agent wrote, as it names them.
+    fn written(&self, _record: &Path) -> Vec<PathBuf> {
+        Vec::new()
+    }
+}
+
+/// Reads one agent's lines in order, remembering what a later line completes.
+pub(crate) trait Decode {
+    fn read(&mut self, line: &str) -> Vec<Event>;
+}
+
+impl<F: FnMut(&str) -> Vec<Event>> Decode for F {
+    fn read(&mut self, line: &str) -> Vec<Event> {
+        self(line)
+    }
 }
 
 /// Reads a stretch of `agent`'s record, as [`Request::Read`] asks.
@@ -244,15 +282,11 @@ fn reply(lines: Vec<Line>, from: u64, to: u64) -> Reply {
 /// chat's events only count a message's pictures, each of which may be
 /// megabytes, and one is read when it is to be shown.
 pub fn picture(agent: Agent, record: &Source, row: &str, nth: usize, from: u64) -> Result<Picture> {
-    const GONE: &str = "The record no longer holds that picture";
-    let find = match agent {
-        Agent::Claude => claude::picture,
-        Agent::Codex => codex::picture,
-        Agent::Antigravity | Agent::Acp => bail!(GONE),
-    };
+    let chat = agent.behaviour();
     let mut file = Record::open(record)?;
     let bytes = file.bytes(from, file.end())?;
-    lines(&bytes).find_map(|line| find(line, row, nth)).context(GONE)
+    let found = lines(&bytes).find_map(|line| chat.picture(line, row, nth));
+    found.context("The record no longer holds that picture")
 }
 
 /// Where a fork of the session `record` holds, from the row `row` the person
@@ -262,12 +296,7 @@ pub fn picture(agent: Agent, record: &Source, row: &str, nth: usize, from: u64) 
 pub fn fork_point(agent: Agent, record: &Source, row: &str) -> Result<Point> {
     let mut file = Record::open(record)?;
     let bytes = file.bytes(0, file.end())?;
-    let point = match agent {
-        Agent::Claude => claude::fork_point(lines(&bytes), row),
-        Agent::Codex => codex::fork_point(lines(&bytes), row),
-        Agent::Antigravity | Agent::Acp => bail!("This agent cannot fork a conversation"),
-    };
-    let Some(point) = point else {
+    let Some(point) = agent.behaviour().fork_point(&bytes, row)? else {
         bail!(if row.is_empty() {
             "The session has nothing to fork yet"
         } else {
@@ -288,7 +317,7 @@ pub struct Point {
 /// The whole lines `rest` holds once `printed` joins it, each with its end,
 /// leaving a line not yet finished in `rest`. The rest moves once, however
 /// many lines there are, as an agent's replay can hold thousands.
-fn whole_lines(rest: &mut String, printed: &str) -> Vec<String> {
+pub(crate) fn whole_lines(rest: &mut String, printed: &str) -> Vec<String> {
     rest.push_str(printed);
     let Some(end) = rest.rfind('\n') else { return Vec::new() };
     let lines = rest[..=end].split_inclusive('\n').map(str::to_owned).collect();
@@ -297,33 +326,33 @@ fn whole_lines(rest: &mut String, printed: &str) -> Vec<String> {
 }
 
 /// The lines of `bytes` that are text.
-fn lines(bytes: &[u8]) -> impl Iterator<Item = &str> {
+pub(crate) fn lines(bytes: &[u8]) -> impl Iterator<Item = &str> {
     bytes.split(|byte| *byte == b'\n').filter_map(|line| std::str::from_utf8(line).ok())
 }
 
 /// The text `value` holds under `key`, or none.
-fn word(value: &Value, key: &str) -> String {
+pub(crate) fn word(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_owned()
 }
 
 /// A time written as RFC 3339, in milliseconds since 1970.
-fn millis(at: &Value) -> Option<u64> {
+pub(crate) fn millis(at: &Value) -> Option<u64> {
     let at = DateTime::parse_from_rfc3339(at.as_str()?).ok()?;
     u64::try_from(at.timestamp_millis()).ok()
 }
 
 /// `value` as a line to an agent.
-fn line(value: &Value) -> String {
+pub(crate) fn line(value: &Value) -> String {
     format!("{value}\n")
 }
 
 /// A request's ID as an ask names it: JSON-RPC allows a number or a string.
-fn request_id(id: &Value) -> String {
+pub(crate) fn request_id(id: &Value) -> String {
     id.as_str().map_or_else(|| id.to_string(), str::to_owned)
 }
 
 /// Whether Codex compressed the record at `path`.
-fn compressed(path: &Path) -> bool {
+pub(crate) fn compressed(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "zst")
 }
 
@@ -389,36 +418,10 @@ impl Stretches for Record {
     }
 }
 
-/// Reads one agent's lines in order, remembering what a later line completes.
-enum Decoder {
-    Claude(claude::Decoder),
-    Codex(codex::Decoder),
-    Antigravity(antigravity::Decoder),
-}
-
-impl Decoder {
-    fn of(agent: Agent) -> Self {
-        match agent {
-            Agent::Claude => Self::Claude(claude::Decoder::default()),
-            Agent::Codex => Self::Codex(codex::Decoder::default()),
-            // An agent named in Settings keeps no record Deck reads.
-            Agent::Antigravity | Agent::Acp => Self::Antigravity(antigravity::Decoder::default()),
-        }
-    }
-
-    fn read(&mut self, line: &str) -> Vec<Event> {
-        match self {
-            Self::Claude(decoder) => decoder.read(line),
-            Self::Codex(decoder) => decoder.read(line),
-            Self::Antigravity(decoder) => decoder.read(line),
-        }
-    }
-}
-
 /// What the lines of `file` between `from` and `to` tell, read in order.
 fn stretch(agent: Agent, file: &mut dyn Stretches, from: u64, to: u64) -> Result<Vec<Line>> {
     let bytes = file.bytes(from, to)?;
-    let mut decoder = Decoder::of(agent);
+    let mut decoder = agent.behaviour().decoder();
     let mut at = from;
     let mut lines = Vec::new();
     for line in bytes.split_inclusive(|byte| *byte == b'\n') {
@@ -495,7 +498,7 @@ pub enum Row {
 
 impl Step {
     /// A step of `tool` that runs, not yet told anything more of.
-    fn running(tool: &str) -> Self {
+    pub(crate) fn running(tool: &str) -> Self {
         Self {
             tool: tool.to_owned(),
             does: Does::Other,
@@ -726,7 +729,7 @@ pub struct Setting {
 }
 
 impl Setting {
-    fn new(name: &str, label: &str, now: Option<String>, choices: Vec<Offer>) -> Self {
+    pub(crate) fn new(name: &str, label: &str, now: Option<String>, choices: Vec<Offer>) -> Self {
         Self { name: name.to_owned(), label: label.to_owned(), now, choices }
     }
 }
@@ -740,7 +743,7 @@ pub struct Offer {
 }
 
 impl Offer {
-    fn new(value: &str, label: &str, detail: &str) -> Self {
+    pub(crate) fn new(value: &str, label: &str, detail: &str) -> Self {
         Self { value: value.to_owned(), label: label.to_owned(), detail: detail.to_owned() }
     }
 }
@@ -760,7 +763,7 @@ fn none(count: &usize) -> bool {
 }
 
 /// One of the agent's questions, with its choices, of which `many` may be taken.
-fn question(asked: &Value, many: bool) -> Question {
+pub(crate) fn question(asked: &Value, many: bool) -> Question {
     let options = asked["options"].as_array().into_iter().flatten();
     Question {
         text: word(asked, "question"),
@@ -776,10 +779,10 @@ fn question(asked: &Value, many: bool) -> Question {
 
 /// What an agent said of trouble: the last few lines of it, the oldest first.
 #[derive(Default)]
-struct Said(Vec<String>);
+pub(crate) struct Said(Vec<String>);
 
 impl Said {
-    fn keep(&mut self, said: &str) {
+    pub(crate) fn keep(&mut self, said: &str) {
         if said.trim().is_empty() {
             return;
         }
@@ -788,13 +791,13 @@ impl Said {
         self.0.drain(..over);
     }
 
-    fn told(&self) -> Option<String> {
+    pub(crate) fn told(&self) -> Option<String> {
         (!self.0.is_empty()).then(|| self.0.join("\n"))
     }
 }
 
 /// An effort level as a person reads it.
-fn effort_label(level: &str) -> String {
+pub(crate) fn effort_label(level: &str) -> String {
     let mut letters = level.chars();
     match (level, letters.next()) {
         ("xhigh", _) => "Extra high".into(),
@@ -805,7 +808,7 @@ fn effort_label(level: &str) -> String {
 
 /// What an edit told as the text before and after it changed, as one hunk
 /// from the first line that differs to the last, with a few lines around.
-fn diff(old: &str, new: &str) -> Vec<Hunk> {
+pub(crate) fn diff(old: &str, new: &str) -> Vec<Hunk> {
     const AROUND: usize = 3;
     let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
     let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
@@ -828,7 +831,7 @@ fn diff(old: &str, new: &str) -> Vec<Hunk> {
 }
 
 /// `text` cut at the most a step's output passes on, and whether it was cut.
-fn clipped(text: &str) -> (String, bool) {
+pub(crate) fn clipped(text: &str) -> (String, bool) {
     match text.char_indices().nth(OUTPUT) {
         Some((end, _)) => (text[..end].to_owned(), true),
         None => (text.to_owned(), false),
@@ -838,7 +841,7 @@ fn clipped(text: &str) -> (String, bool) {
 /// The rows `events` leave on screen: each as last told, where first told,
 /// with the text added to it since.
 #[cfg(test)]
-fn rows(events: &[Event]) -> Vec<Item> {
+pub(crate) fn rows(events: &[Event]) -> Vec<Item> {
     let mut rows: Vec<Item> = Vec::new();
     for event in events {
         match event {
@@ -861,7 +864,7 @@ fn rows(events: &[Event]) -> Vec<Item> {
 
 /// The lines kept in `frames` that went `way`: "in" to the agent or "out" of it.
 #[cfg(test)]
-fn kept(frames: &str, way: &str) -> Result<Vec<Value>> {
+pub(crate) fn kept(frames: &str, way: &str) -> Result<Vec<Value>> {
     let mut kept = Vec::new();
     for line in frames.lines() {
         let frame: Value = serde_json::from_str(line)?;

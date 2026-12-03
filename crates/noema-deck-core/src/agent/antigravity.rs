@@ -1,10 +1,16 @@
-//! Antigravity adapter.
+//! Antigravity.
 //!
 //! The Antigravity CLI, `agy`, keeps a summary of each conversation, with its
 //! first message as a preview, in `<home>/conversation_summaries.db`, the
 //! title a conversation was given in `<home>/annotations/<id>.pbtxt`, and the
 //! prompts typed, with the folder each was typed in, in `<home>/history.jsonl`.
-//! None of these is documented, so only the few fields read here are relied on.
+//! None of these is documented, so only the few fields read here are relied
+//! on. What a conversation's transcript tells as a chat is in `chat`, the
+//! tokens it counts in `usage`, and what was said in `search`.
+
+pub(crate) mod chat;
+mod search;
+mod usage;
 
 use std::{
     collections::HashMap,
@@ -18,22 +24,90 @@ use chrono::DateTime;
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 
-use super::{Agent, Launch, clean_title, entries, is_uuid, require_folder, session_folder};
+use super::{
+    Agent, Launch, Lister, Sessions, clean_title, entries, is_uuid, require_folder, session_folder,
+};
 use crate::{
     folder,
     pane::link::file_path,
     session::{Session, SessionKey, unix_seconds},
 };
 
+/// Antigravity, as Deck runs and reads it.
+pub struct Antigravity;
+
+impl Sessions for Antigravity {
+    /// It keeps everything it lists itself, so Deck remembers nothing.
+    fn listing(&self) -> Option<Box<dyn Lister>> {
+        Some(Box::new(Self))
+    }
+
+    /// Every transcript of the CLI and the editor.
+    fn records(&self, home: &Path, _: bool) -> Result<Vec<PathBuf>> {
+        transcripts(home)
+    }
+
+    fn open(&self, session: &Session) -> Result<Launch> {
+        let id = session.key.id.as_str();
+        Ok(Launch {
+            folder: session_folder(session)?,
+            program: program(),
+            args: ["--conversation", id].into_iter().chain(MODE).map(String::from).collect(),
+            env: Vec::new(),
+        })
+    }
+
+    /// `agy` chooses the conversation's ID itself and lists it once it has a
+    /// first step.
+    fn start(&self, _: &str, folder: &Path, _: Option<&str>) -> Result<Launch> {
+        require_folder(folder)?;
+        let args = MODE.map(String::from).to_vec();
+        Ok(Launch { folder: folder.into(), program: program(), args, env: Vec::new() })
+    }
+
+    /// `agy` speaking ACP, which is told which session to resume or start
+    /// once it runs.
+    fn as_chat(&self, launch: Launch) -> Launch {
+        Launch { args: vec!["acp".into()], ..launch }
+    }
+
+    /// Gives `launch` the colour scheme matching the one chosen in `agy`'s
+    /// settings for a light or a dark terminal, when the chosen one is of the
+    /// other kind, for this run only.
+    fn for_pane(&self, mut launch: Launch, light: bool) -> Launch {
+        let chosen = home().ok().and_then(|home| color_scheme(&home.join("settings.json")));
+        if let Some(scheme) = chosen.and_then(|chosen| counterpart(&chosen, light)) {
+            let settings = serde_json::json!({ "colorScheme": scheme });
+            launch.args.extend(["--settings".into(), settings.to_string()]);
+        }
+        launch
+    }
+}
+
+impl Lister for Antigravity {
+    fn sessions(&mut self, home: &Path) -> Result<Vec<Session>> {
+        sessions(home)
+    }
+
+    /// The transcript of the conversation, kept by the CLI or the editor.
+    fn records_of(&self, home: &Path, id: &str) -> Result<Vec<PathBuf>> {
+        Ok(transcript(home, id).into_iter().collect())
+    }
+
+    fn rename(&self, home: &Path, id: &str, title: &str) -> Result<String> {
+        rename(home, id, title)
+    }
+}
+
 /// The conversation summaries `agy` keeps.
 const SUMMARIES: &str = "conversation_summaries.db";
 /// Where a conversation's folder under `brain` keeps what was said, a step to
 /// a line.
-pub(crate) const TRANSCRIPT: &str = ".system_generated/logs/transcript_full.jsonl";
+const TRANSCRIPT: &str = ".system_generated/logs/transcript_full.jsonl";
 
 /// Every transcript of the CLI whose folder is `home`, and of the editor,
 /// which keeps its folder beside it.
-pub(crate) fn transcripts(home: &Path) -> Result<Vec<PathBuf>> {
+fn transcripts(home: &Path) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     for app in apps(home) {
         for conversation in entries(&app.join("brain"))? {
@@ -47,7 +121,7 @@ pub(crate) fn transcripts(home: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// The transcript of the conversation `id`, kept by the CLI or the editor.
-pub(crate) fn transcript(home: &Path, id: &str) -> Option<PathBuf> {
+fn transcript(home: &Path, id: &str) -> Option<PathBuf> {
     if id.is_empty() || id.starts_with('.') || id.contains(['/', '\\']) {
         return None;
     }
@@ -71,7 +145,7 @@ pub fn home() -> Result<PathBuf> {
 
 /// Every conversation under the folder `home` that `agy` offers to resume, in
 /// no order. A machine where `agy` has never run has none.
-pub fn sessions(home: &Path) -> Result<Vec<Session>> {
+fn sessions(home: &Path) -> Result<Vec<Session>> {
     let summaries = home.join(SUMMARIES);
     if !summaries.is_file() {
         return Ok(Vec::new());
@@ -103,7 +177,7 @@ pub fn sessions(home: &Path) -> Result<Vec<Session>> {
 
 /// Names a conversation the way `agy` does, in its annotations, which `agy`
 /// shows and copies into its summaries. Answers with the name as stored.
-pub fn rename(home: &Path, id: &str, title: &str) -> Result<String> {
+fn rename(home: &Path, id: &str, title: &str) -> Result<String> {
     // Text format would need control characters escaped, and no name needs them.
     let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let title = super::title(&title)?;
@@ -129,45 +203,6 @@ pub fn rename(home: &Path, id: &str, title: &str) -> Result<String> {
 /// what cannot be undone. The person changes it in the chat, or with ⇧⇥ in a
 /// terminal.
 const MODE: [&str; 2] = ["--mode", "auto"];
-
-/// The command that reopens `session` in `agy`'s own interface.
-pub fn open(session: &Session) -> Result<Launch> {
-    let id = session.key.id.as_str();
-    Ok(Launch {
-        folder: session_folder(session)?,
-        program: program(),
-        args: ["--conversation", id].into_iter().chain(MODE).map(String::from).collect(),
-        env: Vec::new(),
-    })
-}
-
-/// The command that starts a new conversation in `folder`. `agy` chooses the
-/// conversation's ID itself and lists it once it has a first step.
-pub fn start(folder: &Path) -> Result<Launch> {
-    require_folder(folder)?;
-    let args = MODE.map(String::from).to_vec();
-    Ok(Launch { folder: folder.into(), program: program(), args, env: Vec::new() })
-}
-
-/// `launch`, which opens or starts a conversation, as a chat: `agy` speaking
-/// ACP, which is told which session to resume or start once it runs.
-#[must_use]
-pub fn as_chat(launch: Launch) -> Launch {
-    Launch { args: vec!["acp".into()], ..launch }
-}
-
-/// Gives `launch` the colour scheme matching the one chosen in `agy`'s
-/// settings for a light or a dark terminal, when the chosen one is of the
-/// other kind, for this run only.
-#[must_use]
-pub fn for_pane(mut launch: Launch, light: bool) -> Launch {
-    let chosen = home().ok().and_then(|home| color_scheme(&home.join("settings.json")));
-    if let Some(scheme) = chosen.and_then(|chosen| counterpart(&chosen, light)) {
-        let settings = serde_json::json!({ "colorScheme": scheme });
-        launch.args.extend(["--settings".into(), settings.to_string()]);
-    }
-    launch
-}
 
 /// The executable: `$NOEMA_DECK_ANTIGRAVITY` when set, else `agy` wherever
 /// the `PATH` finds it.
@@ -530,15 +565,15 @@ mod tests {
             acp: None,
         };
 
-        let launch = open(&session)?;
+        let launch = Antigravity.open(&session)?;
 
         assert_eq!(
             (launch.program.as_str(), launch.args.as_slice()),
             ("agy", ["--conversation", FIRST, "--mode", "auto"].map(String::from).as_slice())
         );
         // A conversation Deck opens runs in Auto mode.
-        assert_eq!(start(folder.path())?.args, ["--mode", "auto"]);
-        assert!(start(&folder.path().join("gone")).is_err());
+        assert_eq!(Antigravity.start("", folder.path(), None)?.args, ["--mode", "auto"]);
+        assert!(Antigravity.start("", &folder.path().join("gone"), None).is_err());
         Ok(())
     }
 

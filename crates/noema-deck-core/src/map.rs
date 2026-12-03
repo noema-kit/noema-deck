@@ -302,11 +302,6 @@ impl Map {
             return Ok(Plan { key, launch, unknown: None, remote, acp: None });
         }
         let folder = folder::from_label(folder);
-        if agent == Agent::Claude {
-            let launch = claude::start(&id, &folder, name)?;
-            let key = SessionKey { agent, id };
-            return Ok(Plan { key, launch, unknown: None, remote: None, acp: None });
-        }
         if agent == Agent::Acp {
             // It tells the session's ID once it has opened the session.
             let named = self.named(acp.context("Choose an agent named in Settings")?)?;
@@ -316,7 +311,12 @@ impl Map {
             let key = SessionKey { agent, id: format!("{STAND_IN}{id}") };
             return Ok(Plan { key, launch, unknown, remote: None, acp: Some(named.name) });
         }
-        let launch = agent::start(agent, &folder)?;
+        let behaviour = agent.behaviour();
+        let launch = behaviour.start(&id, &folder, name)?;
+        if behaviour.takes_id() {
+            let key = SessionKey { agent, id };
+            return Ok(Plan { key, launch, unknown: None, remote: None, acp: None });
+        }
         let canonical = fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
         // A session is known by being the first new one in its folder, so a
         // second could take the first one's ID.

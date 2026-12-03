@@ -18,7 +18,7 @@ use std::{
 
 use anyhow::Result;
 
-use crate::agent::{Agent, Homes, antigravity, codex, entries};
+use crate::agent::{Agent, Homes, entries};
 
 /// A file's modification time and length. A change to either means it has
 /// to be read again.
@@ -72,21 +72,15 @@ impl<T: Send> Kept<T> {
     }
 }
 
-/// Every file under `homes` that the agents keep sessions in, with Claude
-/// Code's transcripts at most `claude_depth` folders down, in a set order, so
-/// the same thing recorded twice is always found first in the same file.
-pub(crate) fn files(homes: &Homes, claude_depth: usize) -> Result<Vec<(Agent, PathBuf)>> {
-    let mut claude = Vec::new();
-    walk(&homes.claude, ".jsonl", claude_depth, &mut claude)?;
-    let listed = [
-        (Agent::Claude, claude),
-        (Agent::Codex, codex::every_rollout(&homes.codex)?),
-        (Agent::Antigravity, antigravity::transcripts(&homes.antigravity)?),
-    ];
-    let mut files: Vec<_> = listed
-        .into_iter()
-        .flat_map(|(agent, paths)| paths.into_iter().map(move |path| (agent, path)))
-        .collect();
+/// Every file under `homes` that the agents keep sessions in, with their
+/// sub-agents' own when `sub_agents` asks for them, in a set order, so the
+/// same thing recorded twice is always found first in the same file.
+pub(crate) fn files(homes: &Homes, sub_agents: bool) -> Result<Vec<(Agent, PathBuf)>> {
+    let mut files = Vec::new();
+    for (agent, home) in homes.each() {
+        let records = agent.behaviour().records(home, sub_agents)?;
+        files.extend(records.into_iter().map(|path| (agent, path)));
+    }
     files.sort();
     Ok(files)
 }

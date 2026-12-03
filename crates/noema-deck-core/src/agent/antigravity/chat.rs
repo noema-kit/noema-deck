@@ -1,6 +1,6 @@
 //! Antigravity as a chat, from its transcript. `agy` keeps a conversation's
 //! steps one to a line in `brain/<id>/.system_generated/logs/transcript_full.jsonl`;
-//! as it runs, it speaks ACP, which [`super::acp`] reads.
+//! as it runs, it speaks ACP, which [`acp`](crate::agent::acp) reads.
 //!
 //! | Step | Becomes |
 //! | --- | --- |
@@ -13,25 +13,70 @@
 //! it answers, so the calls of a response are answered in order. Read from
 //! `agy` 1.5.21; the transcript is undocumented, so only these fields are read.
 
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+};
 
 use chrono::DateTime;
 use serde_json::Value;
 
-use super::{By, Does, Event, Item, Noted, Row, State, Step, Task, clipped, diff, millis, word};
-use crate::files::written::{ANTIGRAVITY_KEYS, ANTIGRAVITY_TOOLS};
+use super::Antigravity;
+use crate::{
+    agent::{Agent, acp},
+    chat::{
+        By, Chat, Decode, Does, Driver, Event, Hunk, Item, Noted, Row, State, Step, Task, clipped,
+        diff, millis, word,
+    },
+    files::written,
+};
+
+impl Chat for Antigravity {
+    fn decoder(&self) -> Box<dyn Decode> {
+        Box::<Decoder>::default()
+    }
+
+    /// It runs as a chat over ACP.
+    fn driver(&self, id: Option<&str>, folder: &Path) -> Box<dyn Driver> {
+        Box::new(acp::Live::new(Agent::Antigravity, id, folder))
+    }
+
+    /// The steps that call a tool that writes a file.
+    fn written(&self, record: &Path) -> Vec<PathBuf> {
+        written::read(record, &written::quoted(&EDITS), |record, found| {
+            written::calls(record, &EDITS, "args", &PATHS, found);
+        })
+    }
+}
+
+/// The tools that write a file, by name, and the keys their arguments name it by.
+const EDITS: [&str; 6] = [
+    "write_file",
+    "edit_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+    "create_file",
+];
+const PATHS: [&str; 5] = ["Path", "TargetFile", "AbsolutePath", "FilePath", "path"];
 
 /// Reads a transcript's steps in order, remembering the calls still to be answered.
 #[derive(Default)]
-pub struct Decoder {
+struct Decoder {
     /// Each call made and not yet answered, as the row it is, or none for a
     /// call that is no step.
     calls: VecDeque<Option<Item>>,
 }
 
+impl Decode for Decoder {
+    fn read(&mut self, line: &str) -> Vec<Event> {
+        Self::read(self, line)
+    }
+}
+
 impl Decoder {
     /// What one line of a transcript tells.
-    pub fn read(&mut self, line: &str) -> Vec<Event> {
+    fn read(&mut self, line: &str) -> Vec<Event> {
         let Ok(step) = serde_json::from_str::<Value>(line) else { return Vec::new() };
         let Some(index) = step["step_index"].as_u64() else { return Vec::new() };
         let at = millis(&step["created_at"]);
@@ -103,7 +148,7 @@ fn request(content: &str) -> String {
 }
 
 /// The task list a call of `update_steps` gives.
-pub(super) fn tasks(name: &str, args: &Value) -> Option<Row> {
+pub(crate) fn tasks(name: &str, args: &Value) -> Option<Row> {
     let steps = args["steps"].as_array().filter(|_| name == "update_steps")?;
     let task = |step: &Value| Task {
         text: word(step, "title"),
@@ -117,14 +162,14 @@ pub(super) fn tasks(name: &str, args: &Value) -> Option<Row> {
 }
 
 /// A call of `name` with `args` as a step: what kind of work it is, and what names it.
-pub(super) fn step_of(name: &str, args: &Value) -> Step {
+pub(crate) fn step_of(name: &str, args: &Value) -> Step {
     let given = |key: &str| args[key].as_str().map(str::to_owned);
-    let path = ANTIGRAVITY_KEYS.iter().find_map(|key| given(key));
+    let path = PATHS.iter().find_map(|key| given(key));
     let (does, title) = match name {
         "run_command" | "command_status" | "send_command_input" => {
             (Does::Run, given("CommandLine"))
         }
-        _ if ANTIGRAVITY_TOOLS.contains(&name) => (Does::Edit, path.clone()),
+        _ if EDITS.contains(&name) => (Does::Edit, path.clone()),
         _ if name.starts_with("read_") && name != "read_url_content" => (Does::Read, path.clone()),
         "view_file" | "list_dir" | "view_code_item" | "view_file_outline" => {
             (Does::Read, path.clone().or_else(|| given("DirectoryPath")))
@@ -150,7 +195,7 @@ pub(super) fn step_of(name: &str, args: &Value) -> Step {
 
 /// What an edit's arguments change: a target replaced, replacements in
 /// chunks, or a file written whole.
-fn edits(args: &Value) -> Vec<super::Hunk> {
+fn edits(args: &Value) -> Vec<Hunk> {
     if let Some(chunks) = args["ReplacementChunks"].as_array() {
         let chunk =
             |chunk: &Value| diff(&word(chunk, "TargetContent"), &word(chunk, "ReplacementContent"));
@@ -168,7 +213,7 @@ fn edits(args: &Value) -> Vec<super::Hunk> {
 
 /// Ends `step` with what its call answered, which `agy` heads with when it
 /// began and ended; a command that exited with another code than 0 failed.
-pub(super) fn answered(step: &mut Step, text: &str, failed: bool) {
+pub(crate) fn answered(step: &mut Step, text: &str, failed: bool) {
     let mut times = Vec::new();
     let mut rest = text;
     while let Some((head, after)) = rest.split_once('\n') {
@@ -202,7 +247,7 @@ mod tests {
     use super::*;
     use crate::chat::rows;
 
-    const RECORD: &str = include_str!("../../../../scripts/stand-ins/chat/agy-record.jsonl");
+    const RECORD: &str = include_str!("../../../../../scripts/stand-ins/chat/agy-record.jsonl");
 
     #[test]
     fn a_transcript_reads_as_what_was_said_thought_and_done() {
