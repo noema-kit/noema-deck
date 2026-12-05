@@ -405,8 +405,10 @@ class Writer {
         return;
       case "Tag":
         return into.appendChild(el("span", { className: "tag", textContent: this.#of(node) }));
-      case "InlineMath":
-        return into.appendChild(this.math(this.#of(node).slice(1, -1), false));
+      case "InlineMath": {
+        const tex = this.#of(node);
+        return into.appendChild(this.math(tex.startsWith("\\(") ? tex.slice(2, -2) : tex.slice(1, -1), false));
+      }
       case "DisplayMath":
         return into.appendChild(this.math(this.#of(node).slice(2, -2), true));
       case "FootnoteRef": {
@@ -514,10 +516,13 @@ class Writer {
       if (/^(https?:|mailto:)/i.test(href)) return this.links.web(href);
       const page = link.closest(".markdown");
       if (href.startsWith("#")) return page?.querySelector(`#${CSS.escape(`md-${decode(href.slice(1))}`)}`)?.scrollIntoView({ block: "start" });
-      if (/^[a-z][\w+.-]*:/i.test(href)) return;
+      // A file's name with a line, as agents link `cluster_task.go:1215`, reads as no scheme.
+      if (/^[a-z][\w+.-]*:/i.test(href) && !/^[^:/]+\.\w+:\d+/.test(href)) return;
       const [path, fragment] = href.split("#");
-      const line = /^L(\d+)/.exec(fragment ?? "")?.[1];
-      this.links.open(full(decode(path), this.folder), line ? Number(line) : null);
+      // The line after the path, as `src/main.rs:12` or `:12:5`, or in a fragment, as `#L12`.
+      const [, file, after] = /^(.*?)(?::(\d+)(?::\d+)?)?$/.exec(decode(path))!;
+      const line = after ?? /^L(\d+)/.exec(fragment ?? "")?.[1];
+      this.links.open(full(file, this.folder), line ? Number(line) : null);
     });
   }
 

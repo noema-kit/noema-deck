@@ -3,12 +3,14 @@
 // and TeX math and footnotes, as Obsidian and Pandoc write them. Each is a
 // node the parser adds; `markdown.ts` draws them.
 
-import type { BlockContext, DelimiterType, InlineContext, Line, MarkdownConfig } from "@lezer/markdown";
+import { type BlockContext, type DelimiterType, InlineContext, type Line, type MarkdownConfig } from "@lezer/markdown";
 
 const HighlightDelimiter: DelimiterType = { resolve: "Highlight", mark: "HighlightMark" };
 const SPACE = /\s|^$/;
 const PUNCTUATION = /[\p{P}\p{S}]/u;
 const FOOTNOTE = /^\[\^[^\]\s]+\]:/;
+/** Chinese, Japanese and Korean letters and their full-width punctuation. */
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
 
 /** Whether what follows a `$` that may close math lets it close. */
 const closes = (cx: InlineContext, at: number) => {
@@ -20,6 +22,31 @@ const closes = (cx: InlineContext, at: number) => {
 export const Vault: MarkdownConfig = {
   defineNodes: ["Highlight", "HighlightMark", "WikiLink", "WikiEmbed", "Remark", "Tag", "InlineMath", "DisplayMath", "FootnoteRef", "FootnoteDefinition"],
   parseInline: [
+    {
+      // `**卷（Volume）**是`: CommonMark closes a run of `*` or `_` after
+      // punctuation only before a space or more punctuation, so this stays
+      // plain, as on GitHub. Beside a Chinese, Japanese or Korean character
+      // punctuation no longer blocks it, as markdown-cjk-friendly reads it.
+      name: "CjkEmphasis",
+      parse(cx, next, start) {
+        if (next !== 42 && next !== 95) return -1;
+        let end = start + 1;
+        while (cx.char(end) === next) end++;
+        const before = cx.slice(start - 1, start);
+        const after = cx.slice(end, end + 1);
+        const [cjkBefore, cjkAfter] = [CJK.test(before), CJK.test(after)];
+        if (!cjkBefore && !cjkAfter) return -1;
+        const [pBefore, pAfter] = [PUNCTUATION.test(before), PUNCTUATION.test(after)];
+        const [sBefore, sAfter] = [SPACE.test(before), SPACE.test(after)];
+        const left = !sAfter && (!pAfter || sBefore || pBefore || cjkBefore);
+        const right = !sBefore && (!pBefore || sAfter || pAfter || cjkAfter);
+        const open = left && (next === 42 || !right || pBefore);
+        const close = right && (next === 42 || !left || pAfter);
+        const type = next === 42 ? InlineContext.emphasisAsterisk : InlineContext.emphasisUnderscore;
+        return cx.addDelimiter(type, start, end, open, close);
+      },
+      before: "Emphasis",
+    },
     {
       // ==marked==, as Obsidian highlights.
       name: "Highlight",
@@ -76,6 +103,20 @@ export const Vault: MarkdownConfig = {
           else if (char === 36 && at > pos + 1 && closes(cx, at)) return cx.addElement(cx.elt("InlineMath", pos, at + 1));
         }
         return -1;
+      },
+      before: "Escape",
+    },
+    {
+      // \(x^2\) in a line, and \[…\] set apart, as LaTeX writes them and
+      // agents often answer; before escapes, which would take the backslash.
+      name: "BracketMath",
+      parse(cx, next, pos) {
+        const open = cx.char(pos + 1);
+        if (next !== 92 || (open !== 40 && open !== 91)) return -1;
+        const end = open === 40 ? "\\)" : "\\]";
+        const close = cx.slice(pos + 2, cx.end).indexOf(end);
+        if (close < 0) return -1;
+        return cx.addElement(cx.elt(open === 40 ? "InlineMath" : "DisplayMath", pos, pos + 4 + close));
       },
       before: "Escape",
     },

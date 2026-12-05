@@ -860,10 +860,21 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(page()!.querySelector<HTMLElement>("td:nth-child(2)")?.style.textAlign === "center", "the column was not centred");
     const plain = [...page()!.querySelectorAll("p")].find((line) => line.textContent?.startsWith("Ran"));
     expect(plain?.textContent === "Ran [ -f a ] and [b]." && !plain.querySelector("a"), "brackets that lead nowhere became links");
-    await until("the math", () => page()?.querySelector(".math .katex"));
+    // Bold that ends on full-width punctuation before a Chinese letter, as agents write Chinese.
+    const bold = [...page()!.querySelectorAll("strong")].map((word) => word.textContent).join();
+    expect(bold.includes("卷（Volume）,分区（MP）"), `Chinese bold read as ${bold}`);
+    // Math between `\(` and `\)` or `\[` and `\]` too, as agents write it.
+    await until("the math", () => page()!.querySelectorAll(".math .katex").length === 3);
     await until("the diagram", () => page()?.querySelector(".diagram svg"), 15000);
     one("a.wiki", page()!).click();
     await until("the linked note in a tab", () => all(".tab .name", $("files-tabs")).map((tab) => tab.textContent).join() === "README.md,notes.md");
+    // The tab in front can be closed, by a button that shows.
+    expect(getComputedStyle(one("#files-tabs .tab.on .tool")).opacity === "1", "the tab in front had no close button");
+    // A link to a file's line, as `notes.md:3`, opens that file.
+    all(".tab", $("files-tabs"))[0].click();
+    await until("the preview again", () => page()?.querySelector("h1")?.textContent === "Title");
+    [...page()!.querySelectorAll("a")].find((link) => link.textContent === "its third line")!.click();
+    await until("the note, not a file named for its line", () => all(".tab .name", $("files-tabs")).map((tab) => tab.textContent).join() === "README.md,notes.md" && one("#files-tabs .tab.on .name").textContent === "notes.md");
 
     // Its source edits and saves; a change made elsewhere comes in unless typing is in the way.
     const view = (await until("the source", async () => {

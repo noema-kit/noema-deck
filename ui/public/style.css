@@ -1307,7 +1307,7 @@ body.side-wide #side-edge { display: none; }
 .file-tabs .tab.on { background: var(--raised); color: var(--ink); }
 #side .file-tabs .tab .tool { width: 20px; height: 20px; border-radius: 5px; opacity: 0; }
 #side .file-tabs .tab .tool svg { width: 12px; height: 12px; }
-.file-tabs .tab:is(:hover, .on) .tool { opacity: 1; }
+#side .file-tabs .tab:is(:hover, .on) .tool { opacity: 1; }
 .unsaved-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .file-tabs .tab:hover .unsaved-dot { display: none; }
 #files-doc-head .where { min-width: 0; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
