@@ -10,7 +10,7 @@ import { icon } from "./icons";
 import { renderList } from "./list";
 import { openShell, sideFor } from "./panes";
 import { remember, rememberSoon } from "./restore";
-import { type Pane, panes, shown, state } from "./state";
+import { type Pane, panes, shown, state, type TermPane } from "./state";
 import { drawers } from "./terminal";
 
 /** A tiling: one part, or a split of tilings side by side ("row") or one above another ("column"). */
@@ -217,6 +217,8 @@ export function arrange() {
   const now = shape(state.layout);
   if (now !== built) {
     built = now;
+    // A chat moved to another group or given another size keeps the row it showed at the top, which WebKit does not.
+    const held = (panes as TermPane[]).map((pane) => pane.chat?.hold());
     const frame = shape(state.layout, false);
     const boxes = [...$("shell").querySelectorAll(".group")];
     if (frame === framed && all.length === boxes.length && all.every((group, at) => group.box?.node === boxes[at])) all.forEach(refill);
@@ -231,6 +233,10 @@ export function arrange() {
       }
       for (const box of old) box.remove();
     }
+    const back = () => held.forEach((restore) => restore?.());
+    back();
+    // Rows the new width wraps again settle once laid out.
+    requestAnimationFrame(back);
   }
   for (const group of all) {
     group.box!.node.classList.toggle("active", group.tabs.includes(state.active!) && all.length > 1);

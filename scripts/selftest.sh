@@ -93,6 +93,14 @@ cat >> "$sessions/00000001-0000-4000-8000-000000000000.jsonl" <<EOF
 {"type":"assistant","uuid":"c9","timestamp":"2026-11-27T10:00:10Z","message":{"id":"msg_f","content":[{"type":"text","text":"The second line now says **Two, changed**."}]}}
 EOF
 
+# A long conversation in Gamma, whose middle reply draws a diagram.
+for turn in $(seq 1 24); do
+    reply="Answer $turn. $(printf 'A line that fills the width of the chat. %.0s' $(seq 1 12))"
+    [ "$turn" = 12 ] && reply="The parts:\\n\\n\`\`\`mermaid\\nflowchart LR\\n  Client --> Master\\n  Client --> DataNode\\n  DataNode --> Replica\\n\`\`\`\\n\\n$reply"
+    printf '{"type":"user","uuid":"g%su","message":{"role":"user","content":"Question %s"}}\n{"type":"assistant","uuid":"g%sa","message":{"id":"msg_g%s","content":[{"type":"text","text":"%s"}]}}\n' \
+        "$turn" "$turn" "$turn" "$turn" "$reply" >> "$sessions/00000003-0000-4000-8000-000000000000.jsonl"
+done
+
 # What was said in Beta, which a search reads.
 printf '%s\n' '{"type":"user","message":{"role":"user","content":"Why does the journal replay twice?"}}' \
     '{"type":"assistant","message":{"content":[{"type":"text","text":"It is replayed once per mount."}]}}' \

@@ -1851,6 +1851,44 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one(".close", pane.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
+  ["a chat carried beside another pane keeps its place, and its diagram keeps its size", async () => {
+    await clickDomain("Memory");
+    $("add-existing").click();
+    await until("the history", () => row("picker-list", "Gamma"));
+    row("picker-list", "Gamma")!.click();
+    one("form", $("picker")).requestSubmit();
+    await until("Gamma in Memory", () => leaves().includes("Gamma") && $("picker").hidden);
+    $("new-shell").click();
+    await until("a shell", () => panes.at(-1)?.id != null);
+    one('[aria-label="Read as a chat"]', leaf("Gamma")).click();
+    const pane = await until("Gamma's chat", () => (panes as TermPane[]).find((open) => open.title.textContent === "Gamma" && open.chat));
+    const scroll = one(".scroll", pane.chat!.node);
+    // The diagram is in earlier turns, which come as the reader scrolls up.
+    scroll.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+    const svg = await until("the diagram", () => {
+      const found = pane.chat!.node.querySelector<SVGSVGElement>(".diagram svg");
+      if (!found) scroll.scrollTop = Math.max(0, scroll.scrollTop - 600);
+      return found;
+    }, 15000);
+    svg.scrollIntoView({ block: "center" });
+    await sleep(300);
+    const [top, wide] = [scroll.scrollTop, svg.getBoundingClientRect().width];
+    expect(top > 0 && wide > 100, `the diagram was ${wide}px wide at ${top}`);
+    const box = pane.node.getBoundingClientRect();
+    await carryTo(pane.tab, [box.right - 20, box.top + box.height / 2]);
+    await until("two panes", () => onScreen() === 2);
+    await sleep(300);
+    const shown = pane.chat!.node.querySelector<SVGSVGElement>(".diagram svg")!;
+    // The narrower pane wraps the replies again, but the diagram stays in view.
+    const [at, view] = [shown.getBoundingClientRect(), scroll.getBoundingClientRect()];
+    expect(at.bottom > view.top && at.top < view.bottom, `the chat moved to ${scroll.scrollTop} from ${top}`);
+    const now = shown.getBoundingClientRect().width;
+    expect(now > Math.min(wide, pane.node.clientWidth) / 2, `the diagram came to ${now}px from ${wide}px`);
+    for (const open of [...panes]) one(".close", open.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+    one('[aria-label="Remove from this domain"]', leaf("Gamma")).click();
+    await until("Gamma gone", () => !leaves().includes("Gamma"));
+  }],
   ["an agent typed in a shell makes its tab the session's, whose chat takes over, and ⌃C there or in the terminal gives the shell back", async () => {
     leaf("Alpha").click();
     await until("the agent", () => terminal().includes("fake agent --resume"));

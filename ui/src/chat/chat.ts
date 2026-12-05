@@ -87,6 +87,8 @@ export interface Chat {
   draft(): string;
   /** Takes files dropped on it: pictures are attached, and the others mentioned. */
   drop(paths: string[]): void;
+  /** Notes the row at the top of the view, for the returned call to bring it back there once the pane moved or changed size. */
+  hold(): () => void;
   /** Sends `text` to the agent, once it is free. */
   say(text: string): void;
 }
@@ -1208,6 +1210,16 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
 
   return {
     node,
+    hold() {
+      if (node.hidden || atEnd || !scroll.clientHeight) return () => {};
+      const top = scroll.getBoundingClientRect().top;
+      const row = [...column.children].find((child) => child.getBoundingClientRect().bottom > top);
+      if (!row) return () => {};
+      const offset = row.getBoundingClientRect().top - top;
+      return () => {
+        if (row.isConnected) scroll.scrollTop += row.getBoundingClientRect().top - scroll.getBoundingClientRect().top - offset;
+      };
+    },
     show(on) {
       node.hidden = !on;
       clearInterval(timer);

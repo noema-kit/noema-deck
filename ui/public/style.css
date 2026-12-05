@@ -1405,7 +1405,8 @@ body.side-wide #side-edge { display: none; }
 .changes-list .cm-lineNumbers .cm-gutterElement { cursor: pointer; }
 .changes-list .cm-lineNumbers .cm-gutterElement:hover { color: var(--accent); }
 .markdown .diagram { margin: 0 0 1em; overflow-x: auto; text-align: center; }
-.markdown .diagram > svg { max-width: 100%; height: auto; }
+/* A block as wide as the preview, up to the width Mermaid gave it: an inline one can keep a width found while its pane was being moved. */
+.markdown .diagram > svg { display: block; width: 100%; height: auto; margin: 0 auto; }
 .markdown .diagram:has(> svg) > .code { display: none; }
 .markdown .diagram-error { color: var(--danger); font-size: 0.85em; text-align: left; }
 .markdown .math.display { display: block; margin: 0 0 1em; overflow-x: auto; overflow-y: hidden; text-align: center; }
