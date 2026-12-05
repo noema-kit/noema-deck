@@ -247,7 +247,7 @@ export function addPane(name: string, folder: string | null | undefined, key: st
   pane.status = new Status();
   pane.again = button("", icon("again"), "Run again", () => restart(pane));
   pane.body = body;
-  if (readable(agent, host)) pane.faces = el("span", { className: "faces", hidden: agent === "acp" }, button("", icon("chat"), "Chat", () => showChat(pane, true)), button("on", icon("shell"), "Terminal", () => showChat(pane, false)));
+  if (readable(agent, host)) pane.faces = facesFor(pane);
   pane.tools = el("span", { className: "tools" }, pane.faces, pane.again);
   // Its tab: the agent's sign with how it is doing in its corner, its name, and a button to close it.
   pane.mood = el("span", { className: "dot idle" });
@@ -375,6 +375,10 @@ export function addPane(name: string, folder: string | null | undefined, key: st
   return pane;
 }
 
+/** The switch between a session's chat and its terminal, on its tab's strip. */
+export const facesFor = (pane: TermPane) =>
+  el("span", { className: "faces", hidden: pane.agent === "acp" }, button("", icon("chat"), "Chat", () => showChat(pane, true)), button("on", icon("shell"), "Terminal", () => showChat(pane, false)));
+
 const closed: Pick<Pane, "key" | "shell" | "folder" | "name" | "host">[] = []; // What the panes closed by hand ran, the last closed last, so they can open again.
 
 /** Stops and closes `pane` at the person's word, and remembers what it ran. */
@@ -423,6 +427,9 @@ export function closePane(pane: Pane) {
       .catch(() => {})
       .then(() => run("snapshot"));
   }
+  // So does the shell kept beneath its chat.
+  const beneath = (pane as TermPane).beneath;
+  if (beneath) paneCall("close", { pane: beneath.id }).catch(() => {});
   pane.face.close();
   for (const part of [pane.node, pane.tab, pane.tools]) part.remove();
   panes.splice(panes.indexOf(pane), 1);
@@ -438,7 +445,10 @@ export function closePane(pane: Pane) {
 async function restart(pane: Pane) {
   const session = sessionByKey(pane.key);
   if (!panes.includes(pane) || (!session && !pane.shell)) return;
-  const fresh = Object.assign(addPane(paneName(pane), pane.folder, pane.key, pane.agent, pane.host), { shell: pane.shell, name: pane.name });
+  // A shell starts again as itself, whatever it ran.
+  const fresh = pane.shell
+    ? Object.assign(addPane(pane.name ?? pane.host ?? "Shell", pane.folder, null, undefined, pane.host), { shell: true, name: pane.name })
+    : addPane(paneName(pane), pane.folder, pane.key, pane.agent, pane.host);
   fresh.where = pane.where; // Where a shell has moved to since it started.
   // The new pane takes the old one's tab place before the old one closes.
   const group = leafOf(pane)?.leaf;
@@ -448,8 +458,8 @@ async function restart(pane: Pane) {
   }
   if (state.active === pane) state.active = fresh;
   closePane(pane);
-  const reply = session
-    ? await launch(fresh, "open", { session: refOf(session) })
-    : await launch(fresh, "shell", { folder: pane.folder, host: pane.host });
+  const reply = pane.shell
+    ? await launch(fresh, "shell", { folder: pane.folder, host: pane.host })
+    : await launch(fresh, "open", { session: refOf(session!) });
   if (reply) follow(fresh);
 }

@@ -25,7 +25,8 @@ use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 
 use super::{
-    Agent, Launch, Lister, Sessions, clean_title, entries, is_uuid, require_folder, session_folder,
+    Agent, Launch, Lister, Runs, Sessions, clean_title, entries, has_option, is_uuid,
+    light_or_dark, opens_interface, option, require_folder, session_folder, tail,
 };
 use crate::{
     model::{Session, SessionKey, folder, session::unix_seconds},
@@ -62,6 +63,42 @@ impl Sessions for Antigravity {
         require_folder(folder)?;
         let args = MODE.map(String::from).to_vec();
         Ok(Launch { folder: folder.into(), program: program(), args, env: Vec::new() })
+    }
+
+    fn program(&self) -> Option<String> {
+        Some(program())
+    }
+
+    /// The conversation `agy` last names in the log it writes as it runs,
+    /// `log/cli-<time>.log`, which it holds open.
+    fn running(&self, home: &Path, processes: &[u32]) -> Option<String> {
+        let logs = home.join("log");
+        let log = processes.iter().find_map(|process| {
+            let open = crate::system::open_files(*process).into_iter();
+            open.filter(|path| path.parent() == Some(logs.as_path())).find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("cli-"))
+            })
+        })?;
+        last_conversation(&String::from_utf8_lossy(&tail(&log, 1 << 20).ok()?))
+    }
+
+    /// By its colour scheme, whose last word says which.
+    fn draws_light(&self) -> Option<bool> {
+        let chosen = color_scheme(&home().ok()?.join("settings.json"))?;
+        light_or_dark(&chosen, |name, word| name.ends_with(word))
+    }
+
+    /// Its interface, unless printing one answer or naming itself; on the
+    /// conversation `--conversation` names.
+    fn typed(&self, args: &[String]) -> Runs {
+        if !opens_interface(args)
+            || has_option(args, &["-p", "--print", "--prompt", "-h", "--help"])
+        {
+            return Runs::Other;
+        }
+        Runs::Session(option(args, &["-r", "--resume", "--conversation"]))
     }
 
     /// `agy` speaking ACP, which is told which session to resume or start
@@ -409,6 +446,14 @@ fn color_scheme(settings: &Path) -> Option<String> {
     Some(serde_json::from_str::<Settings>(&text).ok()?.color_scheme)
 }
 
+/// The conversation a log of `agy`'s names last, as `conversation <id>`.
+fn last_conversation(log: &str) -> Option<String> {
+    let said = log
+        .match_indices("conversation ")
+        .filter_map(|(at, word)| log.get(at + word.len()..at + word.len() + 36));
+    said.filter(|id| is_uuid(id)).last().map(String::from)
+}
+
 /// The light or dark counterpart of the scheme `chosen`, named by its last
 /// word, when `chosen` is of the other kind.
 fn counterpart(chosen: &str, light: bool) -> Option<String> {
@@ -586,5 +631,14 @@ mod tests {
         assert_eq!(counterpart("colorblind-friendly dark", false), None);
         assert_eq!(counterpart("terminal", true), None);
         assert_eq!(counterpart("moonlight", false), None);
+    }
+
+    #[test]
+    fn the_conversation_agy_runs_is_the_last_its_log_names() {
+        let log = format!(
+            "server.go] Starting language server\nserver.go] GetConversationDetail: found conversation {FIRST} (active=false)\nmanager.go] Streaming conversation {SECOND}\nmanager.go] conversation saved\n"
+        );
+        assert_eq!(last_conversation(&log).as_deref(), Some(SECOND));
+        assert_eq!(last_conversation("nothing open yet"), None);
     }
 }

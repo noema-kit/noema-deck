@@ -139,6 +139,108 @@ pub(crate) trait Sessions {
     fn for_pane(&self, launch: Launch, _light: bool) -> Launch {
         launch
     }
+    /// The program its own interface runs as, by which a command typed in a
+    /// shell is known as the agent's.
+    fn program(&self) -> Option<String> {
+        None
+    }
+    /// What `args`, typed in a shell after [`Sessions::program`], run.
+    fn typed(&self, _args: &[String]) -> Runs {
+        Runs::Other
+    }
+    /// The session its interface has open, running as `processes`, its
+    /// program first, as the agent notes it under `home` while it runs. It
+    /// may change, as the agent's own resuming changes it.
+    fn running(&self, _home: &Path, _processes: &[u32]) -> Option<String> {
+        None
+    }
+    /// Whether its interface draws for a light terminal when started as a
+    /// person types it, by the theme its settings choose. None when it
+    /// follows the terminal.
+    fn draws_light(&self) -> Option<bool> {
+        None
+    }
+}
+
+/// What a command typed in a shell runs of an agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Runs {
+    /// Something else of the agent's: a subcommand, or a run without a terminal.
+    Other,
+    /// Its own interface on a session: the one named, or else one the agent
+    /// starts or finds itself, which Deck then follows.
+    Session(Option<String>),
+}
+
+/// The agent a command line runs in its own interface, with the session it
+/// names, as when a person types `claude` or `codex resume <id>` in a shell.
+/// A script's interpreter may come first, as `node` runs Codex's, or a shell
+/// an agent written as a shell script.
+#[must_use]
+pub fn typed(line: &[String]) -> Option<(Agent, Option<String>)> {
+    let name = |arg: &str| {
+        let name = Path::new(arg).file_name()?.to_str()?;
+        Some(name.strip_suffix(".js").unwrap_or(name).to_owned())
+    };
+    let interpreted = ["node", "bun", "deno", "sh", "bash", "zsh"]
+        .map(Some)
+        .contains(&name(line.first()?).as_deref());
+    let program = name(line.get(usize::from(interpreted))?)?;
+    Agent::READ.into_iter().find_map(|agent| {
+        let behaviour = agent.behaviour();
+        (name(&behaviour.program()?)? == program).then_some(())?;
+        // A name or part of one, which the agents also resume by, is no ID.
+        match behaviour.typed(&line[1 + usize::from(interpreted)..]) {
+            Runs::Session(id) => Some((agent, id.filter(|id| is_uuid(id)))),
+            Runs::Other => None,
+        }
+    })
+}
+
+/// Whether a theme named `chosen` is light or dark, as `named` finds the word
+/// in it, at its start or its end.
+pub(crate) fn light_or_dark(chosen: &str, named: fn(&str, &str) -> bool) -> Option<bool> {
+    if named(chosen, "light") {
+        Some(true)
+    } else if named(chosen, "dark") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// The last `most` bytes of `file`, or all of a shorter one.
+pub(crate) fn tail(file: &Path, most: u64) -> Result<Vec<u8>> {
+    let mut file = File::open(file)?;
+    let length = file.metadata()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(most)))?;
+    let mut read = Vec::new();
+    file.read_to_end(&mut read)?;
+    Ok(read)
+}
+
+/// Whether typed `args` open a program's own interface rather than one of
+/// its subcommands: they start with an option, or with a prompt of a few
+/// words, or there are none. A prompt of one word reads as a subcommand.
+pub(crate) fn opens_interface(args: &[String]) -> bool {
+    args.first().is_none_or(|first| first.starts_with('-') || first.contains(char::is_whitespace))
+}
+
+/// Whether typed `args` hold one of the options `names`.
+pub(crate) fn has_option(args: &[String], names: &[&str]) -> bool {
+    args.iter().any(|arg| names.contains(&arg.split('=').next().unwrap_or(arg)))
+}
+
+/// The value typed `args` give the option `names`, as `--name value` or
+/// `--name=value`. None for an option given without one.
+pub(crate) fn option(args: &[String], names: &[&str]) -> Option<String> {
+    args.iter().enumerate().find_map(|(at, arg)| match arg.split_once('=') {
+        Some((name, value)) if names.contains(&name) => Some(value.to_owned()),
+        _ if names.contains(&arg.as_str()) => {
+            args.get(at + 1).filter(|next| !next.starts_with('-')).cloned()
+        }
+        _ => None,
+    })
 }
 
 /// An agent's sessions as last read, which lists them again by reading only
@@ -349,4 +451,61 @@ fn is_uuid(id: &str) -> bool {
             8 | 13 | 18 | 23 => byte == b'-',
             _ => byte.is_ascii_hexdigit(),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed_as(line: &str) -> Option<(Agent, Option<String>)> {
+        typed(&line.split(' ').map(String::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_command_typed_in_a_shell_is_known_as_an_agents_interface_on_a_session() {
+        let id = "7a4c1f0e-0000-4000-8000-000000000001";
+        let on = |agent, id: Option<&str>| Some((agent, id.map(String::from)));
+        assert_eq!(typed_as("claude"), on(Agent::Claude, None));
+        assert_eq!(
+            typed_as(&format!("/Users/me/.local/bin/claude --resume {id}")),
+            on(Agent::Claude, Some(id))
+        );
+        assert_eq!(typed_as(&format!("claude --session-id={id}")), on(Agent::Claude, Some(id)));
+        assert_eq!(typed_as(&format!("claude -r {id} --fork-session")), on(Agent::Claude, None));
+        assert_eq!(typed_as("claude --continue"), on(Agent::Claude, None));
+        // Codex runs as a script of Node's.
+        assert_eq!(typed_as("node /opt/homebrew/bin/codex"), on(Agent::Codex, None));
+        assert_eq!(
+            typed_as(&format!("node /opt/homebrew/bin/codex resume {id}")),
+            on(Agent::Codex, Some(id))
+        );
+        assert_eq!(typed_as("codex resume --last"), on(Agent::Codex, None));
+        assert_eq!(typed_as("codex fork"), on(Agent::Codex, None));
+        assert_eq!(typed_as("codex resume my-notes"), on(Agent::Codex, None));
+        assert_eq!(
+            typed_as(&format!("agy --conversation {id} --mode auto")),
+            on(Agent::Antigravity, Some(id))
+        );
+        assert_eq!(typed_as("agy -c"), on(Agent::Antigravity, None));
+        assert_eq!(typed_as("/bin/sh /usr/local/bin/agy"), on(Agent::Antigravity, None));
+    }
+
+    #[test]
+    fn subcommands_one_shot_runs_and_other_programs_are_no_session() {
+        for line in [
+            "claude -p hello",
+            "claude mcp list",
+            "claude --version",
+            "codex exec fix",
+            "node /opt/homebrew/bin/codex login",
+            "agy acp",
+            "agy --print hello",
+            "less claude",
+            "vim codex.js",
+            "node server.js",
+            "sh build.sh",
+        ] {
+            assert_eq!(typed_as(line), None, "{line}");
+        }
+    }
 }

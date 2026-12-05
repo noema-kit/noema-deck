@@ -37,6 +37,16 @@ Each pane is kept for the next run with its keeper's name. At the next start Dec
 
 A pane ends when its keeper does: when the terminal closes, or a second after the process exits if something it started holds the terminal open. Closing a pane stops its program.
 
+## Agents typed in a shell
+
+A shell on this Mac is looked at a moment after a line, a Control-C or a Control-D is typed in it, and every two seconds while it runs an agent.
+
+- **Knowing the agent.** `typed` asks the system which process group is in front on the shell's terminal, `e_tpgid`, and reads the words its leader was started with, through sysinfo. `agent::typed` knows an agent's interface by its program's name, also after `node` or a shell that runs it as a script, and leaves out subcommands, a first word that is not an option, and runs without a terminal, such as `-p`.
+- **Finding the session.** It is the one the agent notes it has open, which its own picker or `/resume` changes: Claude Code in `sessions/<pid>.json` beside its transcripts, Codex in the latest rows of `logs_2.sqlite` under `pid:<pid>`, and `agy` in the log it holds open, `log/cli-<time>.log`. Else it is the one the words name, with `--resume`, `--session-id`, `resume <id>` or `--conversation`; and where neither says, the first new session of that agent in the folder the shell works in, or one there that changed since. Until the agents list it, their sessions are read again every three seconds.
+- **Drawing.** The tab is drawn as an agent's, in the theme's tone. An agent started as typed keeps the theme its settings choose, so where that is of the other mode, as `agy`'s `colorblind-friendly dark` on a light page, its colours are turned over, as for a pane whose mode changed.
+- **Handing over.** For the chat, `stop_typed` sends the group in front `SIGTERM` and the page waits until the shell has its terminal back; the shell's pane is then kept beneath the chat's. Going back, the shell is the pane's again: ⌃C leaves it so, and the terminal switch has the core type the agent's own command for the session there, `retype`, going to the session's folder first.
+- **Kept.** Such a tab is kept as a shell while its shell runs the agent, and as a session marked `shell` while its chat does. A shell's keeper stops it at its prompt once Deck is away, so a tab found again with no shell beneath opens a new one in the session's folder.
+
 ## Reading and writing
 
 - **Many panes.** Any number can run. The interface keeps reading those out of sight too, which is how it knows a session is active.

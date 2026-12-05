@@ -274,6 +274,39 @@ impl Deck {
             pane::Request::Waits { pane, folder } => {
                 reply.prompt = Some(self.panes.waits_in(pane, &folder::from_label(&folder))?);
             }
+            pane::Request::Typed { pane } => {
+                let front = self.panes.front(pane)?;
+                if let Some(front) = front
+                    && let Some((agent, named)) = agent::typed(&front.line)
+                {
+                    let behaviour = agent.behaviour();
+                    let home = self.map.lock().homes().of(agent).map(Path::to_path_buf);
+                    // What the agent has open now, as its own resuming changes it, else what was typed.
+                    let running = home.and_then(|home| behaviour.running(&home, &front.processes));
+                    reply.agent = Some(agent);
+                    reply.session = running.or(named).map(|id| SessionKey { agent, id });
+                    reply.light = behaviour.draws_light();
+                }
+            }
+            // What came in front after the agent ended is left to run.
+            pane::Request::StopTyped { pane } => {
+                let front = self.panes.front(pane)?;
+                if front.is_some_and(|front| agent::typed(&front.line).is_some()) {
+                    self.panes.stop_front(pane)?;
+                }
+            }
+            pane::Request::Retype { pane, session } => {
+                let launch = {
+                    let map = self.map.lock();
+                    let session =
+                        map.session(&session).context("That session is no longer listed")?;
+                    ensure!(session.host.is_none(), "That session runs on a host");
+                    session.key.agent.behaviour().open(session)?
+                };
+                let here = self.panes.folder(pane)?;
+                let line = pane::typed_line(&launch, &here);
+                self.panes.write(pane, format!("{line}\r").as_bytes())?;
+            }
         }
         Ok(reply)
     }

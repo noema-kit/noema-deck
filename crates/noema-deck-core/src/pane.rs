@@ -30,10 +30,15 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use libproc::{bsd_info::BSDInfo, proc_pid::pidinfo};
+use libproc::{
+    bsd_info::BSDInfo,
+    proc_pid::pidinfo,
+    processes::{ProcFilter, pids_by_type},
+};
 use parking_lot::Mutex;
 use portable_pty::{CommandBuilder, PtySize};
 use serde::{Deserialize, Serialize};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 pub(crate) use self::environment::{known as known_environment, login as login_environment};
 pub use self::keep::{Kind, run_if_asked as keep_if_asked};
@@ -53,6 +58,30 @@ pub(crate) fn shell(folder: &Path) -> Result<Launch> {
         .filter(|shell| !shell.is_empty())
         .unwrap_or_else(|| "/bin/sh".into());
     Ok(Launch { folder: folder.into(), program, args: vec!["-l".into()], env: Vec::new() })
+}
+
+/// `launch` as a person would type it at a shell's prompt in `here`: going
+/// to its folder first, where that is elsewhere, each word quoted as needed.
+pub(crate) fn typed_line(launch: &Launch, here: &Path) -> String {
+    let quoted = |word: &str| {
+        let plain = !word.is_empty()
+            && word
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_./=:@%+,".contains(&byte));
+        if plain { word.to_owned() } else { format!("'{}'", word.replace('\'', "'\\''")) }
+    };
+    let words =
+        std::iter::once(launch.program.as_str()).chain(launch.args.iter().map(String::as_str));
+    let command = words.map(quoted).collect::<Vec<_>>().join(" ");
+    let there = match (here.canonicalize(), launch.folder.canonicalize()) {
+        (Ok(here), Ok(folder)) => here == folder,
+        _ => here == launch.folder,
+    };
+    if there {
+        command
+    } else {
+        format!("cd {} && {command}", quoted(&launch.folder.to_string_lossy()))
+    }
 }
 
 /// A pane's identity for as long as Deck runs.
@@ -265,6 +294,32 @@ impl Panes {
             .is_some_and(|process| in_front(process) && working_folder(process).is_some_and(there)))
     }
 
+    /// What the pane's process runs in front of itself on its terminal, as
+    /// a shell runs what was typed at its prompt. None while the process
+    /// itself is in front.
+    pub fn front(&self, pane: PaneId) -> Result<Option<Front>> {
+        let process = self.with(pane, |pane| Ok(pane.process.filter(|_| !pane.output.ended())))?;
+        let front =
+            process.and_then(|process| group_in_front(process).filter(|front| *front != process));
+        Ok(front.and_then(front_of))
+    }
+
+    /// Stops what the pane's process runs in front of itself, the whole
+    /// process group, as a terminal's window closing would, and leaves the
+    /// process. Nothing while the process itself is in front.
+    pub fn stop_front(&self, pane: PaneId) -> Result<()> {
+        let process = self.with(pane, |pane| Ok(pane.process.filter(|_| !pane.output.ended())))?;
+        let Some(front) =
+            process.and_then(|process| group_in_front(process).filter(|front| *front != process))
+        else {
+            return Ok(());
+        };
+        let stopped =
+            Command::new("/bin/kill").args(["-TERM", "--", &format!("-{front}")]).status()?;
+        ensure!(stopped.success(), "Could not stop what the pane runs");
+        Ok(())
+    }
+
     fn with<T>(&self, pane: PaneId, act: impl FnOnce(&mut Pane) -> Result<T>) -> Result<T> {
         act(self.open.lock().get_mut(&pane).context("That pane is closed")?)
     }
@@ -348,8 +403,42 @@ fn on_path(program: &str, path: Option<&OsStr>) -> bool {
 /// Whether `process` leads the process group in front on its terminal, as the
 /// system tells: a shell's own while it waits at its prompt.
 fn in_front(process: u32) -> bool {
-    let Ok(pid) = i32::try_from(process) else { return false };
-    pidinfo::<BSDInfo>(pid, 0).is_ok_and(|info| info.e_tpgid == process)
+    group_in_front(process) == Some(process)
+}
+
+/// The process group in front on the terminal of `process`, by the number of
+/// the process that leads it.
+fn group_in_front(process: u32) -> Option<u32> {
+    let pid = i32::try_from(process).ok()?;
+    pidinfo::<BSDInfo>(pid, 0).ok().map(|info| info.e_tpgid).filter(|group| *group > 0)
+}
+
+/// What runs in front of a pane's process: the words its leader was started
+/// with, and the processes of its group, the leader first, as Codex's own
+/// program runs beside the `node` that started it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Front {
+    pub line: Vec<String>,
+    pub processes: Vec<u32>,
+}
+
+/// What runs as the process group led by `leader`.
+fn front_of(leader: u32) -> Option<Front> {
+    let line = command_line(leader)?;
+    let group = pids_by_type(ProcFilter::ByProgramGroup { pgrpid: leader }).unwrap_or_default();
+    let started = group.into_iter().filter(|pid| *pid != leader && *pid != 0);
+    Some(Front { line, processes: std::iter::once(leader).chain(started).collect() })
+}
+
+/// The words `process` was started with, its program first.
+fn command_line(process: u32) -> Option<Vec<String>> {
+    let pid = Pid::from_u32(process);
+    let mut system = System::new().ok()?;
+    let words = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), false, words);
+    let line: Vec<_> =
+        system.process(pid)?.cmd().iter().map(|word| word.to_string_lossy().into_owned()).collect();
+    (!line.is_empty()).then_some(line)
 }
 
 /// The folder `process` works in.
@@ -686,6 +775,50 @@ mod tests {
         assert!(soon(|| panes.waits_in(pane, root))?, "a shell that moved did not wait there");
         panes.write(pane, b"sleep 30\n")?;
         assert!(soon(|| Ok(!panes.waits_in(pane, root)?))?, "a shell running a command waited");
+        panes.close(pane);
+        Ok(())
+    }
+
+    #[test]
+    fn a_command_is_typed_with_its_words_quoted_from_its_folder() {
+        let launch = Launch {
+            folder: "/work/a b".into(),
+            program: "claude".into(),
+            args: ["--resume", "7a4c", "--settings", "{\"theme\":\"it's\"}"]
+                .map(String::from)
+                .to_vec(),
+            env: Vec::new(),
+        };
+        let command = r#"claude --resume 7a4c --settings '{"theme":"it'\''s"}'"#;
+        assert_eq!(
+            typed_line(&launch, Path::new("/elsewhere")),
+            format!("cd '/work/a b' && {command}")
+        );
+        assert_eq!(typed_line(&launch, Path::new("/work/a b")), command);
+    }
+
+    #[test]
+    fn what_a_shell_runs_in_front_is_named_and_stopped_while_the_shell_stays() -> Result<()> {
+        let (_room, panes) = panes()?;
+        let interactive = Launch {
+            folder: env::temp_dir(),
+            program: "/bin/sh".into(),
+            args: vec!["-i".into()],
+            env: Vec::new(),
+        };
+        let (pane, _) = panes.open(&interactive, None, 24, 80, Kind::Shell)?;
+        assert!(soon(|| panes.waits_in(pane, &env::temp_dir()))?, "the shell did not prompt");
+        assert_eq!(panes.front(pane)?, None, "a shell at its prompt ran something");
+        panes.write(pane, b"sleep 30\n")?;
+        let line = ["sleep", "30"].map(String::from).to_vec();
+        assert!(
+            soon(|| Ok(panes.front(pane)?.is_some_and(|front| front.line == line)))?,
+            "what the shell ran was not named"
+        );
+        panes.stop_front(pane)?;
+        assert!(soon(|| Ok(panes.front(pane)?.is_none()))?, "what the shell ran did not stop");
+        panes.write(pane, b"echo still-here\n")?;
+        read_until(&panes, pane, "still-here")?;
         panes.close(pane);
         Ok(())
     }

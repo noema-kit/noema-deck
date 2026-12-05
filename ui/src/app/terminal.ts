@@ -16,6 +16,7 @@ import { holdRedraw, placeOf, REDRAW, showRedraw, waitRedraw } from "./redraw";
 import { paneCall, tauri } from "./requests";
 import { type Pane, panes, shown, state, type TermPane, timing } from "./state";
 import { arrange } from "./tiling";
+import { watchTyped } from "./typed";
 
 /**
  * How many terminals keep drawing on the graphics card, unless more are in
@@ -68,6 +69,7 @@ export function screenText(of: Pane | number = 0) {
 export function type(pane: TermPane, data: string) {
   if (pane.replaying) return;
   pane.sent = pane.sent.then(() => paneCall("write", { pane: pane.id, data })).catch(() => {});
+  watchTyped(pane, data);
 }
 
 /**

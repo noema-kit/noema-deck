@@ -44,6 +44,8 @@ export interface ChatLent {
   take(): void;
   /** Turns the tab to the session's terminal. */
   terminal(): void;
+  /** Ends the session and gives its tab back to the shell it was typed in, for one typed there. */
+  quit?(): void;
   /** Every file's name under the session's folder, from there, where its files are this Mac's. */
   names?(): Promise<string[]>;
   /** A picture file as a `data:` address, or null. */
@@ -1124,6 +1126,15 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   );
   if (typed) composer.restore([{ text: typed, pictures: [] }]);
   drawFoot();
+  // Control-C stops the agent's turn, as in a terminal, and with none under
+  // way ends a session typed in a shell, which gives the tab back to the shell.
+  node.addEventListener("keydown", (event) => {
+    if (event.key !== "c" || !event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    if (working) stop();
+    else if (lent.quit) lent.quit();
+    else return;
+    event.preventDefault();
+  });
   // A browser hands dropped files to the page itself; the window says where its own were dropped.
   node.addEventListener("dragover", (event) => event.dataTransfer?.types.includes("Files") && event.preventDefault());
   node.addEventListener("drop", (event) => {

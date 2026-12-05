@@ -155,6 +155,9 @@ cat > "$work/agent" <<'EOF'
 #!/bin/sh
 # Asked to speak lines of JSON, it is the stand-in for a chat's agent.
 case " $* " in *" stream-json "*) exec "$(dirname "$0")/chat/claude" "$@" ;; esac
+# As Claude Code does, it notes the session it runs, here always Alpha's.
+mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
+printf '{"pid":%s,"sessionId":"00000001-0000-4000-8000-000000000000"}' $$ > "$CLAUDE_CONFIG_DIR/sessions/$$.json"
 echo "fake agent $*"
 while read -r line; do echo "got $line"; done
 EOF

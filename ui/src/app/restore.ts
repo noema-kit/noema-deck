@@ -7,6 +7,7 @@ import { addPane, launch, paneFor } from "./panes";
 import { run } from "./snapshot";
 import { keyOf, panes, refOf, sessionByKey, state, type TermPane } from "./state";
 import { follow } from "./terminal";
+import { watchTyped } from "./typed";
 import { arrange, groups, type Leaf, type Tile, type Tiling } from "./tiling";
 
 /** A group as kept for the next run: its panes by their place among the open ones. */
@@ -38,7 +39,11 @@ export function remember() {
     const session = sessionByKey(pane.key);
     const chat = pane as TermPane;
     const draft = chat.chat ? chat.chat.draft() : chat.draft;
-    const item = session ? { kind: "session", session: refOf(session), ...(chat.reads && { chat: true }), ...(chat.runs === "chat" && { driven: true }), ...(draft && { draft }) } : { kind: "shell", folder: pane.folder, name: pane.name ?? null, ...(pane.host && { host: pane.host }) };
+    // A shell that runs an agent typed there is kept as the shell, which its keeper runs.
+    const item =
+      session && !(pane.shell && chat.runs !== "chat")
+        ? { kind: "session", session: refOf(session), ...(chat.reads && { chat: true }), ...(chat.runs === "chat" && { driven: true }), ...(draft && { draft }), ...(pane.shell && { shell: true }) }
+        : { kind: "shell", folder: pane.folder, name: pane.name ?? null, ...(pane.host && { host: pane.host }) };
     return { ...item, keeper: pane.keeper };
   });
   // A group keeps the tabs that can open again, and goes when none can.
@@ -74,13 +79,14 @@ export async function reopen() {
     }
     const session = sessionByKey(keyOf(item.session));
     if (!session) return null;
-    const pane = Object.assign(paneFor(session), { draft: item.draft });
+    // One typed in a shell goes back to a shell when it ends, a new one in its folder.
+    const pane = Object.assign(paneFor(session), { draft: item.draft, shell: item.shell });
     if (item.chat) showChat(pane, true);
     // A session at work when Deck quit may still be: its keeper is found
     // again, as its terminal's program or as its chat's. One that was only
     // read has no keeper, and runs nothing now either.
     if (item.driven) converse(pane, item.keeper);
-    return { pane, command: item.driven || (item.chat && !item.keeper) ? null : "open", args: { session: refOf(session), keeper: item.keeper } };
+    return { pane, command: item.driven || item.shell || (item.chat && !item.keeper) ? null : "open", args: { session: refOf(session), keeper: item.keeper } };
   });
   // Turns the saved layout back into groups, leaving out the panes that could
   // not open. A pane alone, as Deck kept it before it had tabs, is a group of one.
@@ -93,6 +99,7 @@ export async function reopen() {
   reopened = true;
   arrange();
   for (const { pane, command, args } of opened.filter((item) => item !== null)) {
-    if (command) launch(pane, command, args).then((reply) => reply && follow(pane));
+    // A shell found again may still run an agent typed there.
+    if (command) launch(pane, command, args).then((reply) => reply && (follow(pane), watchTyped(pane, "\r")));
   }
 }

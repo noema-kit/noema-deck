@@ -24,7 +24,7 @@ export interface Pane {
   keeper: string | null; // The name of the process that holds its program, and may outlive Deck.
   agent: Agent | undefined;
   folder: string | null | undefined;
-  shell?: boolean;
+  shell?: boolean; // Whether it runs the login shell, which may run an agent typed at its prompt.
   name?: string; // What a shell was renamed to.
   host?: string; // The host it runs on, over SSH. This machine when none.
   node: HTMLElement; // Its body, which shows while its tab is in front.
@@ -97,6 +97,8 @@ export interface TermPane extends Pane {
   draft?: string; // What was typed in its chat when Deck last stopped.
   wanted?: Record<string, string>; // What a fork's agent is to run with: what the chat it came from ran with.
   begun?: object; // How its new session was started, which starts it again in the other face until the agent stores it.
+  typed?: { agent: Agent; since: number; folder: string | null; known: Set<string> }; // The agent its shell runs, as typed there: since when, in which folder, and the sessions that agent had then.
+  beneath?: { id: PaneId; keeper: string | null }; // Its shell, kept while its chat runs the session typed there.
 }
 
 /** Where a reader is in a pane's scrollback, from `placeOf`, or null at its foot. */

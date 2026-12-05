@@ -133,6 +133,23 @@ pub enum Request {
         pane: PaneId,
         folder: String,
     },
+    /// The agent the pane's shell runs in front of itself in the agent's own
+    /// interface, as typed there. Answered as `agent`, with `session` when
+    /// the agent notes which it has open or the command names one, and
+    /// `light` when its settings say how it draws.
+    Typed {
+        pane: PaneId,
+    },
+    /// Stop what the pane's shell runs in front of itself. The shell stays.
+    StopTyped {
+        pane: PaneId,
+    },
+    /// Type at the prompt of the pane's shell the command that opens
+    /// `session` in its agent's own interface, from the session's folder.
+    Retype {
+        pane: PaneId,
+        session: SessionKey,
+    },
 }
 
 /// What [`Request::Start`] starts.
@@ -182,6 +199,12 @@ pub struct Reply {
     /// The name of a new or found pane's keeper.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keeper: Option<String>,
+    /// The agent a shell runs, as typed there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Agent>,
+    /// Whether that agent draws for a light terminal, by its own settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionKey>,
     #[serde(skip_serializing_if = "Option::is_none")]

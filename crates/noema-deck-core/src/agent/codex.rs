@@ -21,11 +21,12 @@ use std::{
 
 use anyhow::{Context, Result};
 use chrono::{SecondsFormat, Utc};
+use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 
 use super::{
-    Agent, Launch, Lister, Sessions, append, clean_title, is_uuid, listed, require_folder,
-    session_folder,
+    Agent, Launch, Lister, Runs, Sessions, append, clean_title, has_option, is_uuid, listed,
+    opens_interface, require_folder, session_folder,
 };
 use crate::{
     agent::records::{self, Kept},
@@ -67,6 +68,37 @@ impl Sessions for Codex {
         require_folder(folder)?;
         let args = vec![MODE.into()];
         Ok(Launch { folder: folder.into(), program: program(), args, env: Vec::new() })
+    }
+
+    fn program(&self) -> Option<String> {
+        Some(program())
+    }
+
+    /// The thread Codex last logs for one of `processes`, in `logs_2.sqlite`,
+    /// whose rows name the process as `pid:<number>:`. Only the latest rows
+    /// are looked through, as the log grows to gigabytes.
+    fn running(&self, home: &Path, processes: &[u32]) -> Option<String> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let logs = Connection::open_with_flags(home.join("logs_2.sqlite"), flags).ok()?;
+        let latest = "SELECT thread_id FROM logs WHERE id > (SELECT max(id) FROM logs) - 200000
+             AND process_uuid LIKE ?1 AND thread_id IS NOT NULL ORDER BY id DESC LIMIT 1";
+        processes.iter().find_map(|process| {
+            logs.query_row(latest, [format!("pid:{process}:%")], |row| row.get(0)).ok()
+        })
+    }
+
+    /// Its interface, as `resume` with or without a session, `fork`, or a
+    /// prompt; not a subcommand that runs without it, as `exec`.
+    fn typed(&self, args: &[String]) -> Runs {
+        if has_option(args, &["-h", "--help", "-V", "--version"]) {
+            return Runs::Other;
+        }
+        match args.first().map(String::as_str) {
+            Some("resume") => Runs::Session(args.get(1).filter(|id| !id.starts_with('-')).cloned()),
+            Some("fork") => Runs::Session(None),
+            _ if opens_interface(args) => Runs::Session(None),
+            _ => Runs::Other,
+        }
     }
 
     /// Codex's app server, which is told which session to resume or start
@@ -470,6 +502,21 @@ mod tests {
         // A session Deck opens runs in Auto mode, which Codex calls Approve for me.
         assert_eq!(Codex.start("", folder.path(), None)?.args, ["--approve-for-me"]);
         assert!(Codex.start("", &folder.path().join("gone"), None).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_thread_codex_runs_is_the_last_its_log_names_for_its_process() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let logs = rusqlite::Connection::open(home.path().join("logs_2.sqlite"))?;
+        logs.execute_batch(
+            "CREATE TABLE logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, thread_id TEXT, process_uuid TEXT);
+             INSERT INTO logs (ts, thread_id, process_uuid) VALUES
+               (1, 'old', 'pid:77:a'), (2, NULL, 'pid:77:a'), (3, 'resumed', 'pid:77:a'), (4, 'other', 'pid:78:b');",
+        )?;
+        // Its own program runs under `node`, which logs nothing.
+        assert_eq!(Codex.running(home.path(), &[76, 77]).as_deref(), Some("resumed"));
+        assert_eq!(Codex.running(home.path(), &[76]), None);
         Ok(())
     }
 }

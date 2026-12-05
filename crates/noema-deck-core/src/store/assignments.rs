@@ -161,6 +161,7 @@ mod tests {
                 chat: false,
                 driven: false,
                 draft: String::new(),
+                shell: false,
             }],
             layout: None,
         };

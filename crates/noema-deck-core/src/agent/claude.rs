@@ -22,8 +22,8 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use super::{
-    Agent, Launch, Lister, Sessions, append, clean_title, entries, is_uuid, require_folder,
-    session_folder,
+    Agent, Launch, Lister, Runs, Sessions, append, clean_title, entries, has_option, is_uuid,
+    light_or_dark, opens_interface, option, require_folder, session_folder,
 };
 use crate::{
     agent::records::{Stamp, walk},
@@ -61,6 +61,45 @@ impl Sessions for Claude {
 
     fn takes_id(&self) -> bool {
         true
+    }
+
+    fn program(&self) -> Option<String> {
+        Some(program())
+    }
+
+    /// The session in `sessions/<pid>.json` beside its transcripts, which
+    /// Claude Code keeps for each process it runs as.
+    fn running(&self, home: &Path, processes: &[u32]) -> Option<String> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Running {
+            session_id: String,
+        }
+        let sessions = home.parent()?.join("sessions");
+        processes.iter().find_map(|process| {
+            let file = File::open(sessions.join(format!("{process}.json"))).ok()?;
+            Some(serde_json::from_reader::<_, Running>(file).ok()?.session_id)
+        })
+    }
+
+    /// By its theme, dark when it names none.
+    fn draws_light(&self) -> Option<bool> {
+        let (config, state) = (config_dir().ok()?, state_file().ok()?);
+        let chosen = [&config.join("settings.json"), &state].iter().find_map(|file| theme(file));
+        light_or_dark(&chosen.unwrap_or_else(|| "dark".into()), |name, word| name.starts_with(word))
+    }
+
+    /// Its interface, unless printing one answer or naming itself; on the
+    /// session `--resume` or `--session-id` names, or a new one for a fork.
+    fn typed(&self, args: &[String]) -> Runs {
+        let other = ["-p", "--print", "-h", "--help", "-v", "--version"];
+        if !opens_interface(args) || has_option(args, &other) {
+            return Runs::Other;
+        }
+        if has_option(args, &["--fork-session"]) {
+            return Runs::Session(None);
+        }
+        Runs::Session(option(args, &["-r", "--resume", "--session-id"]))
     }
 
     /// With no terminal, keeping the files it edits as they were before each
@@ -609,6 +648,18 @@ mod tests {
         assert!(Claude.open(&session).is_err());
         session.folder = None;
         assert!(Claude.open(&session).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_session_claude_code_runs_is_the_one_its_process_notes() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let projects = root.path().join("projects");
+        fs::create_dir_all(root.path().join("sessions"))?;
+        let note = serde_json::json!({ "pid": 4242, "sessionId": SECOND, "kind": "interactive" });
+        fs::write(root.path().join("sessions/4242.json"), note.to_string())?;
+        assert_eq!(Claude.running(&projects, &[4241, 4242]).as_deref(), Some(SECOND));
+        assert_eq!(Claude.running(&projects, &[4241]), None);
         Ok(())
     }
 }

@@ -8,7 +8,7 @@ Each agent is a type in `agent`, and `Agent::behaviour` is the one place an agen
 
 | Part | Asks |
 | --- | --- |
-| `agent::Sessions` | Where its records are, how its sessions are listed and renamed, and the commands that open or start one, as a chat or in a pane |
+| `agent::Sessions` | Where its records are, how its sessions are listed and renamed, the commands that open or start one, as a chat or in a pane, and which command typed in a shell runs its interface on a session |
 | `chat::Chat` | How its record reads as rows, the driver that speaks to it, and how it forks, finds pictures, sub-agents and the files it wrote |
 | `usage::Usage` | The tokens a record holds, and how its plan limits are found |
 | `search::Search` | What was said in a record |

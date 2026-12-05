@@ -46,7 +46,7 @@ export interface MissingSession extends SessionKey {
 }
 
 /** A pane kept for the next run: a session, or a shell in a folder, with its keeper, which may still run it. */
-export type OpenPane = ({ kind: "session"; session: SessionKey; chat?: boolean; driven?: boolean; draft?: string } | { kind: "shell"; folder: string; name: string | null; host?: string | null }) & { keeper?: string | null };
+export type OpenPane = ({ kind: "session"; session: SessionKey; chat?: boolean; driven?: boolean; draft?: string; shell?: boolean } | { kind: "shell"; folder: string; name: string | null; host?: string | null }) & { keeper?: string | null };
 export type Direction = "row" | "column";
 /**
  * How kept panes tile: a group of tabs, each a pane by its place in `open`,
@@ -137,6 +137,8 @@ export interface PaneReply {
   events?: ChatEvent[]; // What a chat pane's agent told, where a terminal's gives `data`.
   pane?: PaneId;
   keeper?: string; // The name the pane's keeper is found again by.
+  agent?: Agent; // The agent a shell runs, as typed there.
+  light?: boolean; // Whether that agent draws for a light terminal, by its own settings.
   session?: SessionKey;
   data?: string;
   exited?: boolean;

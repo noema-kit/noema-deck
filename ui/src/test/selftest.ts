@@ -1819,6 +1819,60 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one(".close", pane.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
+  ["an agent typed in a shell makes its tab the session's, whose chat takes over, and ⌃C there or in the terminal gives the shell back", async () => {
+    leaf("Alpha").click();
+    await until("the agent", () => terminal().includes("fake agent --resume"));
+    one('.strip [title^="Split down"]').click();
+    const shell = await until("a shell below", () => panes.find((pane) => pane.shell) as TermPane | undefined);
+    one(".close", panes.find((pane) => !pane.shell)!.tab).click();
+    await until("the shell alone", () => panes.length === 1 && screenText(shell).includes("$"));
+    const input = one(".xterm-helper-textarea", shell.node);
+    const sign = () => one(".kind .agent", shell.tab).getAttribute("aria-label");
+    const faces = () => shell.tools.querySelector<HTMLElement>(".faces");
+    const asShell = async (what: string) => {
+      await until(what, () => sign() === "Shell" && !shell.key && !faces() && shell.title.textContent === "Shell" && shell.runs === "terminal");
+      typeIn(input, "echo deck-$((6*7))\r");
+      await until("the shell's answer", () => screenText(shell).includes("deck-42"));
+      shell.term.clear();
+    };
+
+    // Typed at the prompt, the agent makes the tab its session's, with the
+    // switch to its chat, found as the agent notes it with nothing typed to
+    // name it, and drawn as an agent's: Claude Code's dark theme turned over.
+    typeIn(input, '"$NOEMA_DECK_CLAUDE"\r');
+    await until("the session's tab", () => sign() === "Claude Code" && shell.key === "claude/00000001-0000-4000-8000-000000000000" && shell.title.textContent === "Alpha" && faces()?.hidden === false);
+    await until("the session in the list", () => titles("open-list").join() === "Alpha");
+    expect(shell.turned === true && shell.light === false, "the agent was drawn as a shell");
+    all("button", faces()!)[0].click();
+    const chat = await until("the chat, which only reads", () => shell.node.querySelector<HTMLElement>(".chat:not([hidden])"));
+    const box = one("textarea", chat) as HTMLTextAreaElement;
+    await until("its bar", () => box.disabled && one(".handed", chat).offsetParent !== null);
+    // Taking it over stops the agent in the shell, which stays beneath the chat.
+    one(".take", chat).click();
+    await until("the chat's agent", () => shell.runs === "chat" && !box.disabled && shell.beneath !== undefined);
+    // ⌃C ends the session and gives the tab back to the shell, drawn as one.
+    box.focus();
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true }));
+    await asShell("the shell again");
+    expect(!shell.turned && titles("open-list").join() === "Shell", "the shell kept the agent's look or name");
+
+    // Its terminal runs the session in the shell again, and ⌃C there ends it.
+    typeIn(input, '"$NOEMA_DECK_CLAUDE" --resume 00000001-0000-4000-8000-000000000000\r');
+    await until("the session's tab again", () => shell.key === "claude/00000001-0000-4000-8000-000000000000" && faces()?.hidden === false);
+    all("button", faces()!)[0].click();
+    const again = await until("the chat again", () => shell.node.querySelector<HTMLElement>(".chat:not([hidden])"));
+    one(".take", again).click();
+    await until("the chat's agent again", () => shell.runs === "chat");
+    shell.term.clear();
+    all("button", faces()!)[1].click();
+    await until("the agent resumed in the shell", () => shell.runs === "terminal" && screenText(shell).includes("fake agent --resume 00000001") && shell.key === "claude/00000001-0000-4000-8000-000000000000");
+    await sleep(timing.linger);
+    typeIn(input, "\x03");
+    await asShell("the shell after ⌃C");
+    expect((await snapshot()).panes.open.some((kept) => kept.kind === "shell"), "the tab was not kept as a shell");
+    one(".close", shell.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
   ["a chat's composer finishes a command and a file's name, sends a picture, holds what is typed while the agent works, names what the agent runs with, and keeps a draft", async () => {
     one('[aria-label="Read as a chat"]', leaf("Alpha")).click();
     const chat = await until("the chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));

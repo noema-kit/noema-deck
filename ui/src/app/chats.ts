@@ -16,6 +16,7 @@ import { forkable, forkSession } from "./sessions";
 import { run } from "./snapshot";
 import { choices, keyOf, panes, refOf, sessionByKey, type TermPane } from "./state";
 import { drawers, follow } from "./terminal";
+import { backToShell, handOver, leave, stopTyped } from "./typed";
 import { complain, toast } from "./toast";
 
 /**
@@ -65,6 +66,7 @@ export async function showChat(pane: TermPane, on: boolean) {
         set: (setting, value) => pane.runs === "chat" && paneCall("set", { pane: pane.id, setting, value }).then((reply) => reply.events && pane.chat?.tell(reply.events), complain),
         take: () => release(pane).then(() => pane.face.focus()),
         terminal: () => showChat(pane, false),
+        quit: pane.shell ? () => quit(pane) : undefined,
         names: here ? async () => (await send<FilesReply>("files", { command: "names", args: { folder } })).names ?? [] : undefined,
         file: async (path) => (await send<FilesReply>("files", { command: "read", args: { path } }).catch(() => null))?.file?.picture ?? null,
         picture: async (row, nth, from) => {
@@ -104,10 +106,25 @@ export async function showChat(pane: TermPane, on: boolean) {
   fitPane(pane);
   // The face turns at once, and the session's program changes after.
   if (pane.runs === "chat" && !(await release(pane))) return;
+  // A session typed in a shell runs there again.
+  if (pane.shell) return pane.runs === "terminal" ? undefined : backToShell(pane, true);
   const session = await askListed(pane);
   if (session === null) return;
   if (!session) return void (pane.begun && (await begin(pane, false)));
   if (await launch(pane, "open", { session: refOf(session) })) follow(pane);
+}
+
+/**
+ * Ends a session typed in a shell and gives the tab back to the shell, unless
+ * its agent is at work: the agent the shell runs, or its chat's.
+ */
+async function quit(pane: TermPane) {
+  if (pane.runs === "terminal") {
+    if (!atWork(pane) && (await stopTyped(pane))) leave(pane);
+    return;
+  }
+  if (pane.runs === "chat" && !(await release(pane))) return;
+  backToShell(pane, false);
 }
 
 /** An agent's plan limits, as last known, or `fresh` from the agent where it answers `/usage`. */
@@ -132,6 +149,14 @@ async function release(pane: TermPane) {
   const id = pane.id;
   if (id === null) return true;
   if (atWork(pane)) return false;
+  // A shell that runs the session stays, beneath the chat.
+  if (pane.shell && pane.runs === "terminal") {
+    if (!(await handOver(pane))) return false;
+    letGo(pane);
+    rememberSoon();
+    tick();
+    return true;
+  }
   letGo(pane);
   pane.term.reset();
   await paneCall("close", { pane: id }).catch(() => {});

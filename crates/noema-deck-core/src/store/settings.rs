@@ -65,6 +65,10 @@ pub enum OpenPane {
         /// What was typed in its chat and not yet sent.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         draft: String,
+        /// Whether it began as an agent typed in a shell, and goes back to a
+        /// shell when its session ends.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        shell: bool,
     },
     Shell {
         folder: String,
@@ -455,6 +459,7 @@ mod tests {
                 chat: true,
                 driven: true,
                 draft: "Half a thought".into(),
+                shell: true,
             },
             OpenPane::Shell {
                 folder: "~/work".into(),
