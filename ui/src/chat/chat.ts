@@ -93,6 +93,8 @@ export interface Chat {
 
 type Step = ChatItem & { row: "step" };
 type Work = ChatItem & { row: "step" | "thought" };
+/** A page the agent served and opened in its browser: the server and tab that hold it, and its last screenshot as a step's picture. */
+type Preview = { address: string; serverId?: string; tabId?: string; open: boolean; shot?: [string, number] };
 type Kind = ChatStep["does"] | "thought";
 
 const EVERY = 1500; // Milliseconds between looks at a record that may have grown.
@@ -100,8 +102,8 @@ const EDGE = 240; // How near an end of the transcript counts as at it, in pixel
 const PINNED = 16; // How far below the top of the view what was sent stands, in pixels.
 const FILLED = 12; // How many rows at the end are filled in at once, more than a screen holds.
 const NOTES = { compacted: "Earlier turns were summarised", stopped: "Stopped", failed: "The agent could not go on", limit: "Reached a limit of your plan", restored: "Files put back" };
-/** A web address on this Mac, as a dev server prints it. */
-const LOCAL = /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/[^\s"'`<>)\]]*)?/g;
+/** A tool of the browser in Claude's desktop app, and its own name. */
+const BROWSER = /^mcp__(?:remote-devices__)?Claude_Browser__(\w+)$/;
 const SIGNS: Record<Kind, string> = { thought: "thought", read: "file", edit: "edit", run: "shell", search: "search", fetch: "outside", agent: "diff", other: "more" };
 /** What a run of steps of one kind did, for the line that folds them. */
 const DID: Record<Kind, (steps: Step[]) => string> = {
@@ -314,6 +316,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   const fetched = new Set<string>(); // The sub-agents whose own records were asked for.
   const versions = new Map<string, number>(); // How often each row was told, so a row is drawn again only once it changed.
   let byAgent = new Map<string, Work[]>(); // Each sub-agent's rows, by the step that handed it the work, found once a draw.
+  let served = new Map<string, Preview>(); // The pages the agent served in its browser, by the step that started each, found once a draw.
   // While the agent tells rows faster than they can be drawn, a draw waits for
   // `later`, then for the next `frame`, and after each the page rests a few
   // times as long as the draw took, and at least a twentieth of a second, so
@@ -581,15 +584,44 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     return el("div", { className: "activity" }, el("span", { className: "stir" }, el("i"), el("i"), el("i")), el("span", { className: "doing", textContent: now }), el("span", { className: "since", textContent: lasted(Date.now() - began) }));
   }
 
-  /** The pages on this Mac a stretch of work names, such as the one a dev server serves, each to open in Web. */
+  /**
+   * The pages the agent served and opened in the browser of Claude's desktop
+   * app, by the step that started each: its address, the last screenshot of
+   * it, and whether it is still open, until the agent stops it or closes its tab.
+   */
+  function previews() {
+    const found = new Map<string, Preview>();
+    const named = (text: string, key: string) => new RegExp(`"${key}":\\s*"?([^",}\\s]+)`).exec(text)?.[1];
+    let last: Preview | undefined;
+    for (const id of order) {
+      const step = items.get(id)!;
+      if (step.row !== "step" || step.within) continue;
+      const tool = BROWSER.exec(step.tool)?.[1];
+      if (tool === "preview_start") {
+        const port = named(step.output, "port");
+        if (!port || step.state === "failed") continue;
+        last = { address: `http://localhost:${port}/`, serverId: named(step.output, "serverId"), tabId: named(step.output, "tabId"), open: true };
+        found.set(id, last);
+      } else if (tool === "preview_stop" || tool === "tabs_close") {
+        const key = tool === "preview_stop" ? "serverId" : "tabId";
+        const gone = named(step.input, key);
+        for (const preview of found.values()) if (gone && preview[key] === gone) preview.open = false;
+      } else if (tool && step.pictures && last?.open) {
+        last.shot = [id, step.pictures - 1];
+      }
+    }
+    return found;
+  }
+
+  /** The pages a stretch of work served, each with its last screenshot, to open in Web while the agent keeps it open. */
   function pages(steps: Step[]) {
-    const found = new Set<string>();
-    for (const step of steps) for (const [address] of `${step.input}\n${step.output}`.matchAll(LOCAL)) found.add(address.replace(/[.,;:]+$/, ""));
-    return [...found].slice(0, 2).map((address) => {
-      const at = new URL(address);
-      const open = el("button", { type: "button", className: "open", textContent: "Open" });
-      open.addEventListener("click", () => lent.web(address));
-      return el("div", { className: "page" }, el("span", { className: "sign" }, lent.icon("web")), el("div", { className: "said" }, el("b", { textContent: at.host }), el("span", { textContent: at.pathname === "/" ? "Served on this Mac" : at.pathname })), open);
+    return steps.flatMap((step) => {
+      const preview = served.get(step.id);
+      if (!preview) return [];
+      const open = preview.open ? el("button", { type: "button", className: "open", textContent: "Open" }) : null;
+      open?.addEventListener("click", () => lent.web(preview.address));
+      const look = preview.shot ? el("span", { className: "look" }, pictureOf(...preview.shot)) : el("span", { className: "sign" }, lent.icon("web"));
+      return [el("div", { className: "page" }, look, el("div", { className: "said" }, el("b", { textContent: new URL(preview.address).host }), el("span", { textContent: preview.open ? "Served on this Mac" : "Closed" })), open)];
     });
   }
 
@@ -703,6 +735,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     const nodes: HTMLElement[] = [];
     const used = new Set<string>();
     byAgent = new Map();
+    served = previews();
     for (const id of order) {
       const item = items.get(id)!;
       if (!item.within || !isWork(item)) continue;
@@ -730,7 +763,9 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       // A sub-agent's work is drawn with its step, so a line told under it draws the run again.
       const under = steps.flatMap((step) => kids(step.id));
       const ids = [key, ...steps.map((step) => step.id), ...under.map((step) => step.id)];
-      const shows = `${ids.map((id) => `${id}:${version(id)}`).join()}|${ids.filter((id) => unfolded.has(id)).join()}`;
+      // A page it served shows the screenshots and the closing that come later.
+      const previewed = steps.flatMap((step) => served.get(step.id) ?? []).map((preview) => `${preview.open}:${preview.shot}`);
+      const shows = `${ids.map((id) => `${id}:${version(id)}`).join()}|${ids.filter((id) => unfolded.has(id)).join()}|${previewed}`;
       put(key, shows, () => work(key, steps));
     };
     const endTurn = (last: boolean) => {

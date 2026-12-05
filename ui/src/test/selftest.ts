@@ -1830,6 +1830,27 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one(".close", pane.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
+  ["a page the agent serves in the desktop app's browser is a card with its screenshot that opens it in Web, until the agent stops it", async () => {
+    one('[aria-label="Read as a chat"]', leaf("Alpha")).click();
+    const chat = await until("the chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    await until("the record's turn", () => chat.querySelector(".turn"));
+    const pane = newest();
+    const box = one("textarea", chat) as HTMLTextAreaElement;
+    await until("the agent", () => pane.runs === "chat" && pane.id !== null && !box.disabled);
+    tell(chat, "Serve the preview");
+    const card = await until("the page's card", () => chat.querySelector<HTMLElement>(".work .page"));
+    expect(one(".said b", card).textContent === "localhost:4999" && !!card.querySelector(".look"), `the card showed "${card.textContent}" with no screenshot`);
+    one(".open", card).click();
+    await until("its page in Web", () => ($("web-frame") as HTMLIFrameElement).src === "http://localhost:4999/");
+    one('[aria-label="Close Web"]').click();
+    // Web shows a pane's own page only while it shows none, as a later step needs.
+    $("web-frame").removeAttribute("src");
+    // Once the agent stops it, the card stays with nothing to open.
+    tell(chat, "Stop the preview");
+    await until("the card closed", () => chat.querySelector(".work .page:not(:has(.open))")?.textContent?.includes("Closed"));
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
   ["an agent typed in a shell makes its tab the session's, whose chat takes over, and ⌃C there or in the terminal gives the shell back", async () => {
     leaf("Alpha").click();
     await until("the agent", () => terminal().includes("fake agent --resume"));
