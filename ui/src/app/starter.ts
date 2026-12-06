@@ -1,15 +1,26 @@
-// Starting a session: choose an agent, a domain and a folder, and whether it
-// opens as a chat or in a terminal.
+// Starting a session: a card that chooses an agent, a domain and a folder,
+// and whether the session opens as a chat or in a terminal. It opens under
+// what asked for it, or, from ⌘N and the command center, where the command
+// center stands. A strip's + has a menu instead, which starts a tab of its
+// group at a click.
 
 import { listedHosts } from "../settings/hosts";
 import { $, button, el, targetOf } from "../shared/dom";
+import { display, keyOf } from "../shared/keys";
+import { closeMenu, menu, menuHeading, menuItem, menuRule } from "../shared/menu";
+import { shortPath, slash } from "../shared/path";
 import type { Agent, DomainId } from "../shared/types";
-import { agentChoice, type Chosen, icon } from "./icons";
+import { AGENTS, agentChoice, agentMark, agentName, type Chosen, icon } from "./icons";
 import { openShell, startSession } from "./panes";
 import { openPicker } from "./picker";
 import { readable } from "./sessions";
 import { choices, type Opening, sessionByKey, state } from "./state";
 import { toast } from "./toast";
+
+/** Where a session is asked to start, as a strip's tab in front works. */
+type Place = { folder?: string; host?: string };
+
+const NO_DOMAIN = "Add a domain first: double-click the map.";
 
 const starting = { anchor: null as HTMLElement | null, chosen: { agent: "claude" } as Chosen, folder: "~", face: "terminal" as Opening }; // What the starter opened from, the agent and face chosen in it, and the folder it offers on this machine.
 
@@ -18,17 +29,16 @@ const starting = { anchor: null as HTMLElement | null, chosen: { agent: "claude"
  * can be started, as Deck can follow only a session whose ID it chose, and
  * the folder is one there: the one kept for the host, or its home.
  */
-export function fitStarter() {
+function fitStarter() {
   const host = listedHosts().find((item) => item.name === $("starter-host").value);
   if (host) starting.chosen = { agent: "claude" };
   const named = state.snapshot.agents.map((agent) => agent.name);
   agentChoice($("starter-agent"), starting.chosen, (chosen) => ((starting.chosen = chosen), faceChoice()), undefined, host ? "claude" : undefined, named);
   faceChoice();
   $("starter-folder").value = host ? (host.folder ?? "~") : starting.folder;
-  $("starter-folder").placeholder = host ? `~/project on ${host.name}` : "~/project";
+  $("starter-folder").placeholder = host ? `Folder on ${host.name}, such as ~/project` : "Folder, such as ~/project";
   // The folders offered are this machine's.
   host ? $("starter-folder").removeAttribute("list") : $("starter-folder").setAttribute("list", "folders");
-  showChosen();
 }
 $("starter-host").addEventListener("change", fitStarter);
 
@@ -47,14 +57,15 @@ function faceChoice() {
 }
 
 /**
- * Opens the starter under `anchor`, or where the command center stands when
- * there is none or it is out of sight, as the list's button is while the
- * list is hidden. Only a strip's + offers a shell in it too.
+ * Opens the starter for a new session in `domain`, or where the active
+ * session is, at `at` when given: under `anchor`, or centred. A second ask
+ * from the same anchor closes it.
  */
-export function openStarter(anchor: HTMLElement | null, domain?: DomainId | null, shell = false) {
+function open(anchor: HTMLElement | null, under: boolean, domain?: DomainId | null, at?: Place) {
   if (!$("starter").hidden && starting.anchor === anchor) return closeStarter();
-  const { domains, sessions, last_folder: last } = state.snapshot;
-  if (!domains.length) return toast("Add a domain first: double-click the map.");
+  closeStarter();
+  const { domains, sessions, last_folder: last, last_agent } = state.snapshot;
+  if (!domains.length) return toast(NO_DOMAIN);
   starting.anchor = anchor;
   const byName = [...domains].sort((a, b) => a.name.localeCompare(b.name));
   $("starter-domain").replaceChildren(...byName.map(({ id, name }) => el("option", { value: String(id), textContent: name })));
@@ -62,70 +73,103 @@ export function openStarter(anchor: HTMLElement | null, domain?: DomainId | null
   $("starter-domain").value = String(domain ?? state.focus ?? current ?? byName[0].id);
   const folders = [...new Set(sessions.map((session) => session.folder).filter(Boolean))] as string[];
   $("folders").replaceChildren(...folders.map((value) => el("option", { value })));
-  starting.folder = last ?? folders[0] ?? "~";
+  starting.folder = at?.folder ?? last ?? folders[0] ?? "~";
   $("starter-name").value = "";
-  $("starter-shell").hidden = !shell;
   // An agent named in Settings is chosen by its name each time.
-  const used = state.snapshot.last_agent === "acp" ? "claude" : (state.snapshot.last_agent ?? "claude");
+  const used = last_agent === "acp" ? "claude" : (last_agent ?? "claude");
   starting.chosen = { agent: choices.firstAgent === "last" ? used : (choices.firstAgent as Agent) };
   starting.face = choices.opensAs;
   // Where it runs: this machine, or a host, as the active pane is on one.
   const hosts = listedHosts();
   $("starter-host").replaceChildren(el("option", { value: "", textContent: "This Mac" }), ...hosts.map(({ name }) => el("option", { value: name, textContent: `On ${name}` })));
-  $("starter-host").value = hosts.some((host) => host.name === state.active?.host) && state.view === "shell" ? state.active!.host! : "";
-  $("starter-on").hidden = !hosts.length;
+  const on = at ? at.host : state.view === "shell" ? state.active?.host : undefined;
+  $("starter-host").value = hosts.some((host) => host.name === on) ? on! : "";
+  $("starter-host").hidden = !hosts.length;
   fitStarter();
+  if (at?.host && at.folder) $("starter-folder").value = at.folder;
 
-  // Under its anchor it is a popup; with none in sight it stands as the command center does, over the dimmed window.
-  const box = anchor?.getBoundingClientRect();
-  $("starter").classList.toggle("centred", !box?.width);
-  $("starter").hidden = false;
-  const { offsetWidth: wide, offsetHeight: tall } = $("starter");
-  const [left, top] = box?.width ? [box.left, box.bottom + 6] : [(innerWidth - wide) / 2, innerHeight * 0.13];
-  $("starter").style.left = `${Math.max(8, Math.min(left, innerWidth - wide - 8))}px`;
-  $("starter").style.top = `${Math.max(8, Math.min(top, innerHeight - tall - 8))}px`;
+  const card = $("starter");
+  card.classList.toggle("centred", !under);
+  card.hidden = false;
+  if (under && anchor) {
+    const box = anchor.getBoundingClientRect();
+    card.style.left = `${Math.max(8, Math.min(box.left, innerWidth - card.offsetWidth - 8))}px`;
+    card.style.top = `${Math.max(8, Math.min(box.bottom + 6, innerHeight - card.offsetHeight - 8))}px`;
+    anchor.setAttribute("aria-expanded", "true");
+  } else card.style.left = card.style.top = "";
   $("starter-name").focus();
 }
 
-// The chips say what each holds: the domain, as found on the map, the machine and the folder.
-// A list's chip is as wide as its choice, which it shows, with the list laid unseen over it.
-for (const [chip, name] of [["starter-domain", "locate"], ["starter-host", "host"], ["starter-folder", "folder"]] as const) {
-  $(chip).previousElementSibling!.replaceChildren(icon(name));
-  if (chip !== "starter-folder") {
-    $(chip).before(el("span", { className: "chosen" }));
-    $(chip).after(el("span", { className: "down" }, icon("fold")));
-  }
+/** Opens the starter where the command center stands, over the dimmed window, the same with the list shown or hidden. */
+export function openStarter(anchor: HTMLElement | null, domain?: DomainId | null, at?: Place) {
+  open(anchor, false, domain, at);
 }
-function showChosen() {
-  for (const list of [$("starter-domain"), $("starter-host")] as HTMLSelectElement[]) list.previousElementSibling!.textContent = list.selectedOptions[0]?.textContent ?? "";
-}
-$("starter-domain").addEventListener("change", showChosen);
 
+/** Opens the starter under the row of the list that asks for it, aimed at `domain` or the one the list is on. */
+export function openHere(anchor: HTMLElement, domain?: DomainId | null) {
+  open(anchor, true, domain);
+}
+
+/** Puts the starter away; focus inside it goes back to what opened it. */
 export function closeStarter() {
+  if ($("starter").hidden) return;
+  const { anchor } = starting;
+  const within = $("starter").contains(document.activeElement);
   $("starter").hidden = true;
+  if (anchor?.getAttribute("aria-expanded") === "true") anchor.setAttribute("aria-expanded", "false");
+  if (within) anchor?.focus();
+  starting.anchor = null;
 }
 
 // A session the agents already keep joins the chosen domain from the history.
 $("starter-existing").addEventListener("click", () => {
+  const domain = Number($("starter-domain").value);
   closeStarter();
-  openPicker(Number($("starter-domain").value));
-});
-
-// A shell, as ⌘T opens one: where the active pane works.
-$("starter-shell").addEventListener("click", () => {
-  closeStarter();
-  openShell();
+  openPicker(domain);
 });
 
 $("starter").addEventListener("submit", (event) => {
   event.preventDefault();
   const folder = $("starter-folder").value.trim();
   if (!folder) return toast("Enter a folder for the session.");
+  const [domain, name, host] = [Number($("starter-domain").value), $("starter-name").value.trim() || null, $("starter-host").value || undefined];
   closeStarter();
   const { agent, acp } = starting.chosen;
-  startSession(Number($("starter-domain").value), folder, $("starter-name").value.trim() || null, agent!, { host: $("starter-host").value || undefined, acp, chat: starting.face === "chat" });
+  startSession(domain, folder, name, agent!, { host, acp, chat: starting.face === "chat" });
 });
 
+// It closes on a click outside it, though not on what opened it, whose own click closes it.
 document.addEventListener("pointerdown", (event) => {
-  if (!targetOf(event).closest("#starter") && !starting.anchor?.contains(targetOf(event))) closeStarter();
+  const on = targetOf(event);
+  if (!on.closest("#starter") && !starting.anchor?.contains(on)) closeStarter();
 });
+
+let adding: { anchor: HTMLElement; box: HTMLElement } | null = null; // The menu a strip's + opened, which a second click closes.
+
+/**
+ * The menu of a strip's +: one more tab for its group, where its tab in front
+ * works. A shell, or a new session of an agent in the domain of that tab's
+ * session, starts at a click; New session… opens the starter there for the rest.
+ */
+export function newTabMenu(anchor: HTMLElement) {
+  if (adding?.box.isConnected && adding.anchor === anchor) return closeMenu();
+  const { domains, sessions, agents, last_folder: last } = state.snapshot;
+  const front = state.active;
+  const host = front?.host ?? undefined;
+  const folder = front?.folder ?? last ?? "~";
+  const domain = sessionByKey(front?.key)?.domains[0] ?? sessions.find((session) => session.folder === folder)?.domains[0] ?? state.focus ?? domains[0]?.id;
+  // On a host Deck starts only Claude Code; an agent named in Settings runs by its name.
+  const known = (Object.keys(AGENTS) as Agent[]).filter((agent) => agent !== "acp" && (!host || agent === "claude"));
+  const chosen: Chosen[] = [...known.map((agent) => ({ agent })), ...(host ? [] : agents.map(({ name }) => ({ agent: "acp" as const, acp: name })))];
+  const start = ({ agent, acp }: Chosen) => (domain === undefined ? toast(NO_DOMAIN) : startSession(domain, folder, null, agent!, { host, acp }));
+  const box = menu(anchor, [
+    menuHeading(shortPath(slash(folder)) + (host ? ` on ${host}` : "")),
+    menuItem("Shell", () => openShell(), { mark: agentMark(undefined, host), hint: display(keyOf("new_shell")) }),
+    ...chosen.map((choice) => menuItem(agentName(choice), () => start(choice), { mark: agentMark(choice.agent!) })),
+    menuRule(),
+    // After the menu has closed and given the keys back, so they go to the starter.
+    menuItem("New session…", () => setTimeout(() => openStarter(anchor, domain, { folder, host })), { mark: icon("add"), hint: display(keyOf("new_session")) }),
+  ]);
+  box.classList.add("new-tab");
+  adding = { anchor, box };
+}

@@ -57,7 +57,7 @@
   <section id="list" aria-label="Sessions">
     <div class="list-top" data-tauri-drag-region></div>
     <div class="actions-list">
-      <button id="new-session" class="row" type="button" title="New session" data-action="new_session">
+      <button id="new-session" class="row" type="button" title="New session" aria-expanded="false">
         <svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg><span>New session</span>
       </button>
       <button id="new-shell" class="row" type="button" title="New shell" data-action="new_shell">
@@ -293,23 +293,18 @@
     </footer>
   </aside>
 
+  <datalist id="folders"></datalist>
+
+  <!-- New session: a card under what asks for it, or where the command center stands. -->
   <form id="starter" hidden>
-    <input id="starter-name" placeholder="New session" aria-label="Name for the new session" autocomplete="off" spellcheck="false">
-    <div id="starter-who">
-      <div id="starter-agent" role="group" aria-label="Agent for the new session"></div>
-      <div id="starter-face" class="segmented small" role="group" aria-label="How the new session opens"></div>
-    </div>
-    <div id="starter-where">
-      <label title="Domain"><span class="kind"></span><select id="starter-domain" aria-label="Domain for the new session"></select></label>
-      <label id="starter-on" title="Machine"><span class="kind"></span><select id="starter-host" aria-label="Machine for the new session"></select></label>
-      <label class="folder" title="Folder"><span class="kind"></span><input id="starter-folder" list="folders" placeholder="~/project" aria-label="Folder for the new session" autocomplete="off" spellcheck="false"></label>
-      <datalist id="folders"></datalist>
-    </div>
-    <div id="starter-foot">
-      <button id="starter-existing" type="button">Add existing sessions…</button>
-      <button id="starter-shell" type="button" data-action="new_shell">New shell</button>
-      <button id="starter-go" type="submit">Start</button>
-    </div>
+    <div id="starter-agent" class="segmented" role="group" aria-label="Agent for the new session"></div>
+    <select id="starter-domain" aria-label="Domain for the new session"></select>
+    <select id="starter-host" aria-label="Machine for the new session" hidden></select>
+    <input id="starter-name" placeholder="Name (optional)" aria-label="Name for the new session" autocomplete="off" spellcheck="false">
+    <input id="starter-folder" list="folders" placeholder="Folder, such as ~/project" aria-label="Folder for the new session" autocomplete="off" spellcheck="false">
+    <div id="starter-face" class="segmented" role="group" aria-label="How the new session opens"></div>
+    <button id="starter-go" type="submit">Start</button>
+    <button id="starter-existing" type="button">Add existing sessions…</button>
   </form>
 
   <div id="picker" hidden>

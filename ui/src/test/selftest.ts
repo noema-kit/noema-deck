@@ -553,26 +553,68 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     key("1", { metaKey: true });
     expect(onTop() === alpha, "⌘1 did not bring Alpha back");
   }],
-  ["a new session starts in sight with the list hidden, and a strip's + opens the starter, which offers a shell too", async () => {
-    // With the list hidden its button is out of sight, and the starter opens where the command center does.
+  ["the starter stands in the middle for ⌘N and under the list's row for the list, and a strip's + opens a menu that starts a tab of its group", async () => {
+    // From ⌘N the starter stands where the command center does, the same with the list shown or hidden; it settles into place as it opens.
+    const place = async () => {
+      await until("the starter", () => !$("starter").hidden);
+      await sleep(200);
+      const box = $("starter").getBoundingClientRect();
+      key("Escape");
+      return `${Math.round(box.left + box.width / 2 - innerWidth / 2)} ${Math.round(box.top)} ${Math.round(box.width)}`;
+    };
     showList(false);
     key("n", { metaKey: true });
-    const starter = $("starter").getBoundingClientRect();
-    expect($("starter-shell").hidden, "the new session offered a shell");
-    expect(!$("starter").hidden && Math.abs(starter.left + starter.width / 2 - innerWidth / 2) < 2 && starter.top > 40, `the starter opened at ${Math.round(starter.left)}, ${Math.round(starter.top)}`);
-    key("Escape");
+    const hidden = await place();
     showList(true);
-    // The strip's + opens the starter under it, which also opens a shell, as a tab of its group.
+    key("n", { metaKey: true });
+    const listed = await place();
+    expect(hidden === listed && hidden.startsWith("0 "), `the starter stood at ${listed} with the list, at ${hidden} without`);
+    // The list's own New session opens it under its row.
+    $("new-session").click();
+    await until("the starter under the row", () => !$("starter").hidden && document.activeElement === $("starter-name"));
+    const [form, row] = [$("starter").getBoundingClientRect(), $("new-session").getBoundingClientRect()];
+    expect(!$("starter").classList.contains("centred") && form.top >= row.bottom && Math.abs(form.left - row.left) < 2 && $("new-session").getAttribute("aria-expanded") === "true", `the starter stood ${Math.round(form.top - row.bottom)} px under the list's row and ${Math.round(form.left - row.left)} px from its left`);
+    // Escape puts it away and gives its row back the focus.
+    key("Escape");
+    expect($("starter").hidden && document.activeElement === $("new-session") && $("new-session").getAttribute("aria-expanded") === "false", "Escape left the starter open, or the focus nowhere");
+    // A domain's own New session here aims it at that domain, and Start opens the session there.
+    const listed2 = all(".node.domain")[0];
+    const named = one(".title", listed2).textContent!;
+    one('button[title="New session here"]', listed2).click();
+    await until(`the starter on ${named}`, () => !$("starter").hidden && $("starter-domain").selectedOptions[0]?.textContent === named);
+    const open = panes.length;
+    $("starter-name").value = "Here";
+    $("starter-folder").value = "~";
+    $("starter-go").click();
+    const made = await until("the session the list started", () => (panes.length === open + 1 && newest().id != null ? newest() : null));
+    expect($("starter").hidden && (made.begun as { domain?: number }).domain === domain(named)!.id, `the starter left a session outside ${named}, or stayed open`);
+    one(".close", made.tab).click();
+    await until("that session closed", () => panes.length === open);
+    // The strip's + opens a menu under it, headed by where its group works: a shell, each agent, and the starter for the rest.
     const add = one(".strip .add");
+    const front = (panes as TermPane[]).find((pane) => pane.tab === one(".tab.front", add.closest(".group")!))!;
     add.click();
-    // It settles into place as it opens.
-    await until("the starter under the +", () => !$("starter").hidden && Math.abs($("starter").getBoundingClientRect().top - add.getBoundingClientRect().bottom - 6) < 2);
+    const box = await until("the + menu", () => document.querySelector<HTMLElement>(".side-menu.new-tab"));
+    expect(Math.abs(box.getBoundingClientRect().top - add.getBoundingClientRect().bottom - 4) < 2 && offered().startsWith("Shell,Claude Code,Codex,Antigravity") && offered().endsWith("New session…"), `the + offered ${offered()}`);
+    add.click();
+    expect(!box.isConnected, "a second click left the + menu open");
+    // A shell and a session start at a click as tabs of that group, the session where its tab in front works and in its domain.
     const before = panes.length;
-    expect(!$("starter-shell").hidden, "the + offered no shell");
-    $("starter-shell").click();
-    await until("a shell", () => panes.length === before + 1 && newest().id != null);
-    one(".close", newest().tab).click();
-    await until("the shell closed", () => panes.length === before);
+    for (const choice of ["Shell", "Claude Code"]) {
+      add.click();
+      all(".side-menu .item").find((item) => one(".label", item).textContent === choice)!.click();
+      const made = await until(`the ${choice}`, () => (panes.length === before + 1 && newest().id != null ? newest() : null));
+      const domain = state.snapshot.sessions.find((session) => `${session.agent}/${session.id}` === front.key)?.domains[0];
+      const right = choice === "Shell" || (made.folder === front.folder && (made.begun as { domain?: number }).domain === domain);
+      expect(add.closest(".group")!.contains(made.tab) && right, `the ${choice} opened in another group, folder or domain`);
+      one(".close", made.tab).click();
+      await until(`the ${choice} closed`, () => panes.length === before);
+    }
+    // New session… opens the starter with that folder.
+    add.click();
+    all(".side-menu .item").find((item) => one(".label", item).textContent === "New session…")!.click();
+    await until("the starter with the group's folder", () => !$("starter").hidden && $("starter-folder").value === front.folder && document.activeElement === $("starter-name"));
+    key("Escape");
     key("1", { metaKey: true });
   }],
   ["a tab comes forward at a press, moves along its strip when carried, and says how its session is doing", async () => {
@@ -1777,7 +1819,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     $("start-here").click();
     await until("the starter", () => !$("starter").hidden);
     const places = [...$("starter-host").options].map((option) => option.value).join();
-    expect(!$("starter-on").hidden && places === ",lab", `the starter offered ${places || "no host"}`);
+    expect(!$("starter-host").hidden && places === ",lab", `the starter offered ${places || "no host"}`);
     $("starter-host").value = "lab";
     $("starter-host").dispatchEvent(new Event("change"));
     const free = all("button", $("starter-agent")).filter((node) => !(node as HTMLButtonElement).disabled);

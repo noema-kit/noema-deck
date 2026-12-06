@@ -25,7 +25,6 @@ const SHORTCUTS: Record<string, () => unknown> = {
   monitor: () => show("monitor"),
   fit: () => fit(),
   list: () => showList(!state.listed),
-  // The list's button, which a hidden list takes out of sight.
   new_session: () => openStarter($("new-session")),
   next_open: () => goToTab(1),
   previous_open: () => goToTab(-1),

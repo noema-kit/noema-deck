@@ -16,7 +16,7 @@ import { ago, clicks, rename, typingIn } from "./rows";
 import { beginSearch, hitOf, matches, phraseOf, saidLine, seek } from "./search";
 import { paneName, readable, renamer, sessionMenu, unassign } from "./sessions";
 import { run } from "./snapshot";
-import { openStarter } from "./starter";
+import { openHere } from "./starter";
 import { domainById, keyOf, map, type Pane, panes, type Part, PARTS, sessionByKey, shown, state } from "./state";
 import { focus, freeLeft, freeRight, show, showList } from "./views";
 
@@ -131,7 +131,7 @@ function domainRows(tree: ReturnType<typeof treeOf>, domain: Domain, depth: numb
       show("map");
       focus(domain.id);
     }),
-    button("", icon("add"), "New session here", () => openStarter(row, domain.id)),
+    button("", icon("add"), "New session here", () => openHere(row, domain.id)),
   );
   const row = node(`domain${open ? "" : " folded"}${count ? "" : " empty"}`, depth, mark, kind, title, meta, tools);
   Object.assign(row.dataset, { domain: domain.id, path });
@@ -391,7 +391,7 @@ $("list-search").addEventListener("input", () => {
 $("list-search").addEventListener("focus", beginSearch);
 
 $("toggle-list").addEventListener("click", () => showList(!state.listed));
-$("new-session").addEventListener("click", () => openStarter($("new-session")));
+$("new-session").addEventListener("click", () => openHere($("new-session")));
 $("new-shell").addEventListener("click", () => openShell());
 $("connect-host").addEventListener("click", () => openConnect());
 

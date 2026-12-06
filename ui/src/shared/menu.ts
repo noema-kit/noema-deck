@@ -51,12 +51,14 @@ export function menu(anchor: HTMLElement, items: (HTMLElement | null)[], point?:
   return box;
 }
 
-/** A menu item: a choice, checked when `on`. */
-export function menuItem(label: string, act: () => unknown, options: { on?: boolean; hint?: string; title?: string } = {}) {
+/** A menu item: a choice, checked when `on`, after its `mark` if it has one. */
+export function menuItem(label: string, act: () => unknown, options: { on?: boolean; hint?: string; title?: string; mark?: Element } = {}) {
   const item = el("button", { type: "button", className: "item", title: options.title ?? "" });
   item.setAttribute("role", options.on === undefined ? "menuitem" : "menuitemcheckbox");
   if (options.on !== undefined) item.setAttribute("aria-checked", String(options.on));
-  item.append(el("span", { className: "menu-check", textContent: options.on ? "✓" : "" }), el("span", { className: "label", textContent: label }));
+  item.append(el("span", { className: "menu-check", textContent: options.on ? "✓" : "" }));
+  if (options.mark) item.append(options.mark);
+  item.append(el("span", { className: "label", textContent: label }));
   if (options.hint) item.append(el("span", { className: "hint", textContent: options.hint }));
   item.addEventListener("click", () => act());
   return item;

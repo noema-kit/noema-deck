@@ -14,7 +14,7 @@ import { paneCall, send, showOutside, tauri } from "./app/requests";
 import { findStrays, reopen } from "./app/restore";
 import { paneName, readable } from "./app/sessions";
 import { run } from "./app/snapshot";
-import { fitStarter, openStarter } from "./app/starter";
+import { openStarter } from "./app/starter";
 import { choices, map, type Opening, panes, sessionByKey, state, type TermPane } from "./app/state";
 import { arrange } from "./app/tiling";
 import { toast } from "./app/toast";
@@ -147,9 +147,7 @@ setupHosts({
   },
   session: (host) => {
     closeSettings();
-    openStarter($("new-session"));
-    $("starter-host").value = host;
-    fitStarter();
+    openStarter($("new-session"), null, { host });
   },
   settings: () => openSettings("hosts"),
   inSettings: () => !$("settings").hidden,

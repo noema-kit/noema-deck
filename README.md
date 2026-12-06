@@ -51,7 +51,7 @@ Agents keep every session as a flat history, one list per agent. Deck adds one i
 | --- | --- |
 | **Map** | Nested domains with several parents · recency colours · arrange by depth · drag to assign · a menu per session · a command center that remembers |
 | **Chat** | Smooth streaming · work folded per reply, with its screenshots · task list · live activity · asks answered in place · `/` commands · `@` files · pictures · fork from any turn · put files back · plan limits · Codex's citations and thought headings |
-| **Terminal** | Tabs and tiles · drag to split · shells in the background · reopened on start · agents' colours follow light and dark · your prompt's colours kept |
+| **Terminal** | Tabs and tiles · a + for a shell or any agent where a tab works · drag to split · shells in the background · reopened on start · agents' colours follow light and dark · your prompt's colours kept |
 | **Side panel** | Changes against any base or worktree, with line notes for the agent · Files with Markdown preview and editing · Web for served pages |
 | **Hosts** | Your `ssh` config · one shared connection · Keychain passwords · Claude Code chats and the monitor on a host |
 | **Search** | Titles and everything said, across agents |
@@ -114,7 +114,7 @@ cargo run -- --help         # the command-line tool
 ## Get started
 
 1. **Add a domain.** Double-click the map. A folder path imports its tree.
-2. **Add sessions.** **New session** (⌘N) with any agent, or **Add existing**.
+2. **Add sessions.** **New session** (⌘N) with any agent, a strip's **+** where its tab works, or **Add existing**.
 3. **Work.** Click a session to open it. ⇧⌘J turns chat and terminal, ⌃⌘V splits, ⇧⌘P runs a command, ⌘P goes to a tab, ⌘/ lists every shortcut.
 
 ## How it works

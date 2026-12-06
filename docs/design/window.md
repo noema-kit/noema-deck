@@ -25,7 +25,7 @@ The [Terminal](terminal.md), [Side panel](side-panel.md) and [Monitor](monitor.m
 ## Keys
 
 - **Shortcuts.** As in Claude's and Codex's desktop apps, ⌘N starts a session, ⌘W closes the tab, ⌥⌘W runs a shell in the background and ⇧⌘T opens a closed tab again, ⇧⌘] and ⇧⌘[, or ⌃⇥ and ⌃⇧⇥, bring forward the next and previous tab, ⌘1 to ⌘8 a group's tab by its place and ⌘9 its last, ⌃⌘1 to ⌃⌘3 the map, terminal and monitor, ⌥⌘A the next session that needs you, ⌘H shows or hides the session list and ⌘F searches it. ⌘/ lists every shortcut. Hide stays in the app menu without ⌘H.
-- **Command center.** As in VS Code, ⇧⌘P runs any shortcut's command by its name, those run from it lately first, the last first and marked recently used, and ⌘P goes to an open tab by its name, the first not in front chosen; a `>` typed first asks for commands. A command that opens something from the list, as New session, opens it in the middle of the window while the list is hidden.
+- **Command center.** As in VS Code, ⇧⌘P runs any shortcut's command by its name, those run from it lately first, the last first and marked recently used, and ⌘P goes to an open tab by its name, the first not in front chosen; a `>` typed first asks for commands.
 - **Zoom.** ⌘= and ⌘− draw the whole window larger or smaller, from 67% to 200%, and ⌘0 puts it back, as in Claude's desktop app. The zoom is remembered. In a browser, the browser zooms its own page.
 
 Settings › Shortcuts moves any of them, as [Settings](settings.md) tells.
