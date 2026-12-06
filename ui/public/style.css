@@ -1035,6 +1035,8 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .work button:hover { background: var(--field); color: var(--ink); }
 .chat .work button > svg { flex: none; width: 13px; height: 13px; stroke-width: 1.6; color: var(--quiet); transform: rotate(-90deg); transition: transform 120ms; }
 .chat .work button[aria-expanded="true"] > svg { transform: none; }
+.chat .work button:disabled { background: none; color: inherit; }
+.chat .work button:disabled > svg { visibility: hidden; }
 .chat .work .did, .chat .step .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat .work .counts[title] { cursor: pointer; }
 /* What a step saw, a screenshot or a picture it read, as Claude's desktop app shows it: small at the end of the work's line, larger under the step, and whole over the chat on a click. */
@@ -1060,7 +1062,8 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .step .took { flex: none; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chat .detail { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 10px 23px; }
 .chat .detail pre, .chat .hunk, .chat .thinking { max-height: 320px; margin: 0; padding: 9px 12px; overflow: auto; border: 1px solid var(--edge); border-radius: 9px; background: var(--well); color: var(--ink); font: 12px/1.6 var(--font-mono); font-variant-ligatures: none; white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat .thinking { color: var(--muted); font: 13px/1.6 var(--font-ui); }
+.chat .thinking { display: flex; flex-direction: column; gap: 0.6em; color: var(--muted); font: 13px/1.6 var(--font-ui); }
+.chat .thinking strong { color: var(--ink); font-weight: 600; }
 .chat .console { overflow: hidden; border: 1px solid var(--edge); border-radius: 9px; background: var(--well); }
 .chat .console pre { max-height: 280px; border: 0; border-radius: 0; background: none; }
 .chat .console .given::before { color: var(--quiet); content: "$ "; }
@@ -1417,6 +1420,10 @@ body.side-wide #side-edge { display: none; }
 .markdown a.wiki.embed::before { content: "↪ "; color: var(--muted); }
 .markdown sup.cite { margin-left: 1px; font-size: 0.72em; line-height: 0; }
 .markdown sup.cite a { text-decoration: none; }
+.markdown p.directive { color: var(--muted); font-size: 0.92em; }
+.markdown .directive .what { color: var(--ink); font-weight: 600; }
+.markdown div.directive { margin: 0.8em 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 4px; }
+.markdown div.directive p { margin: 0; }
 .markdown .footnotes { margin-top: 2.4em; color: var(--muted); font-size: 0.9em; }
 .markdown .footnotes ol { padding-left: 1.4em; }
 .markdown .footnotes p { margin: 0 0 0.4em; }

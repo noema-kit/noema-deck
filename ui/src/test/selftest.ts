@@ -2086,8 +2086,20 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const pane = newest();
     const box = one("textarea", chat) as HTMLTextAreaElement;
     const told = `${all(".you", chat).map((said) => said.textContent)} | ${one(".sum .did", chat).textContent} | ${one(".reply", chat).textContent}`;
-    expect(told === "Delta | Read notes.md | Journal written to disk.", `the rollout read as "${told}"`);
+    expect(told === "Delta | Thought · read notes.md | Journal written to disk, as notes.md asked.Browser Checked the page", `the rollout read as "${told}"`);
+    const cited = one<HTMLAnchorElement>(".reply a.file", chat);
+    expect(cited.title.endsWith("/repo/notes.md") && one(".reply p.directive .what", chat).textContent === "Browser", "the citation or the browser note did not show");
     expect(box.placeholder === "Message Codex", "a Codex chat did not name Codex");
+    // Codex heads each part of a thought in bold: the heading is its title, its other parts lie under it, and a thought that is only its heading has nothing to unfold.
+    one(".sum", chat).click();
+    const thoughts = await until("its thoughts", () => (all(".step .line", chat).length === 3 ? all(".step .line", chat).slice(0, 2) : null));
+    const titles = thoughts.map((line) => one(".what", line).textContent);
+    expect(titles.join() === "ThoughtChecking the note,ThoughtPlanning the write", `the thoughts were titled ${titles}`);
+    expect((thoughts[0] as HTMLButtonElement).disabled && !(thoughts[1] as HTMLButtonElement).disabled, "which thoughts unfold was wrong");
+    thoughts[1].click();
+    const words = await until("its words", () => chat.querySelector(".thinking"));
+    expect(words.textContent === "The journal goes to disk.Writing the journal" && one("strong", words).textContent === "Writing the journal", `the thought said "${words.textContent}"`);
+    one(".sum", chat).click();
 
     // The app server starts as the chat shows, and tells what the thread runs with.
     await until("the app server", () => pane.runs === "chat" && pane.id !== null && pane.body.hidden);

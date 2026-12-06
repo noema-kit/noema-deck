@@ -1,7 +1,8 @@
 // What Markdown in a personal vault holds beyond GitHub's: Obsidian's links
 // to notes and embeds, callouts' first lines, highlights, comments and tags,
-// and TeX math and footnotes, as Obsidian and Pandoc write them. Each is a
-// node the parser adds; `markdown.ts` draws them.
+// TeX math and footnotes, as Obsidian and Pandoc write them, and the
+// directives Codex's desktop app has it write in replies. Each is a node the
+// parser adds; `markdown.ts` draws them.
 
 import { type BlockContext, type DelimiterType, InlineContext, type Line, type MarkdownConfig } from "@lezer/markdown";
 
@@ -9,6 +10,12 @@ const HighlightDelimiter: DelimiterType = { resolve: "Highlight", mark: "Highlig
 const SPACE = /\s|^$/;
 const PUNCTUATION = /[\p{P}\p{S}]/u;
 const FOOTNOTE = /^\[\^[^\]\s]+\]:/;
+/** A directive's attributes, as `name="value"` or `name=value`. */
+const ATTRIBUTES = String.raw`(?:[^"}\n]|"(?:[^"\\\n]|\\.)*")*`;
+/** Codex's own directive in a line, as `:codex-file-citation{path="…"}`. */
+const CITATION = new RegExp(String.raw`^:codex-[\w-]+\{${ATTRIBUTES}\}`);
+/** A line that is only a directive, as `::browser-complete{title="…"}`. */
+export const DIRECTIVE = new RegExp(String.raw`^::([a-z][\w-]*)\{(${ATTRIBUTES})\}\s*$`);
 /** Chinese, Japanese and Korean letters and their full-width punctuation. */
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
 
@@ -20,7 +27,7 @@ const closes = (cx: InlineContext, at: number) => {
 };
 
 export const Vault: MarkdownConfig = {
-  defineNodes: ["Highlight", "HighlightMark", "WikiLink", "WikiEmbed", "Remark", "Tag", "InlineMath", "DisplayMath", "FootnoteRef", "FootnoteDefinition"],
+  defineNodes: ["Highlight", "HighlightMark", "WikiLink", "WikiEmbed", "Remark", "Tag", "InlineMath", "DisplayMath", "FootnoteRef", "FootnoteDefinition", "Citation", "Directive"],
   parseInline: [
     {
       // `**卷（Volume）**是`: CommonMark closes a run of `*` or `_` after
@@ -140,8 +147,30 @@ export const Vault: MarkdownConfig = {
       },
       before: "Link",
     },
+    {
+      // :codex-file-citation{path="…" purpose="source"}, which Codex writes
+      // where a file's name would go.
+      name: "Citation",
+      parse(cx, next, pos) {
+        if (next !== 58 || cx.char(pos + 1) !== 99) return -1;
+        const found = CITATION.exec(cx.slice(pos, Math.min(cx.end, pos + 2000)));
+        return found ? cx.addElement(cx.elt("Citation", pos, pos + found[0].length)) : -1;
+      },
+    },
   ],
   parseBlock: [
+    {
+      // ::browser-complete{title="…"} and the like, a line to itself.
+      name: "Directive",
+      parse(cx: BlockContext, line: Line) {
+        if (!DIRECTIVE.test(line.text.slice(line.pos))) return false;
+        cx.addElement(cx.elt("Directive", cx.lineStart + line.pos, cx.lineStart + line.text.length));
+        cx.nextLine();
+        return true;
+      },
+      endLeaf: (_cx, line) => DIRECTIVE.test(line.text.slice(line.pos)),
+      before: "LinkReference",
+    },
     {
       // [^1]: the footnote, with indented lines after it.
       name: "FootnoteDefinition",

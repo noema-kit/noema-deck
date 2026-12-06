@@ -127,11 +127,15 @@ printf '%s\n' '{"type":"response_item","payload":{"type":"message","role":"assis
     >> "$day/rollout-2026-11-26T10-00-00-01a20000-0000-7000-8000-000000000001.jsonl"
 
 # The same turn as Codex keeps its items, which a chat reads: the prompt, a
-# command that read the note, and the answer.
+# thought that is only its heading and one with words and another heading, a command that read the
+# note, and the answer, which cites the note and tells of browser work as
+# Codex's desktop app has it.
 cat >> "$day/rollout-2026-11-26T10-00-00-01a20000-0000-7000-8000-000000000001.jsonl" <<EOF
 {"type":"event_msg","payload":{"type":"item_completed","started_at_ms":1795600000000,"completed_at_ms":1795600000000,"item":{"type":"UserMessage","id":"d1","content":[{"type":"text","text":"Delta"}]}}}
+{"type":"event_msg","payload":{"type":"item_completed","started_at_ms":1795600001000,"completed_at_ms":1795600001000,"item":{"type":"Reasoning","id":"r1","summary_text":["**Checking the note**"],"raw_content":[]}}}
+{"type":"event_msg","payload":{"type":"item_completed","started_at_ms":1795600001500,"completed_at_ms":1795600001500,"item":{"type":"Reasoning","id":"r2","summary_text":["**Planning the write**\\n\\nThe journal goes to disk.","**Writing the journal**"],"raw_content":[]}}}
 {"type":"event_msg","payload":{"type":"item_completed","started_at_ms":1795600002000,"completed_at_ms":1795600002040,"item":{"type":"CommandExecution","id":"d2","command":["/bin/zsh","-lc","cat notes.md"],"cwd":"file://$repo","parsed_cmd":[{"type":"read","cmd":"cat notes.md","name":"notes.md","path":"notes.md"}],"status":"completed","aggregated_output":"One\\n","exit_code":0}}}
-{"type":"event_msg","payload":{"type":"item_completed","started_at_ms":1795600005000,"completed_at_ms":1795600005000,"item":{"type":"AgentMessage","id":"d3","content":[{"type":"Text","text":"Journal written to disk."}],"phase":"final_answer"}}}
+{"type":"event_msg","payload":{"type":"item_completed","started_at_ms":1795600005000,"completed_at_ms":1795600005000,"item":{"type":"AgentMessage","id":"d3","content":[{"type":"Text","text":"Journal written to disk, as :codex-file-citation{path=\"$repo/notes.md\" purpose=\"source\"} asked.\\n\\n::browser-complete{title=\"Checked the page\"}"}],"phase":"final_answer"}}}
 {"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","duration_ms":5000}}
 EOF
 

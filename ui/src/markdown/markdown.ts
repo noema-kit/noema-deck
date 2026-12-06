@@ -15,8 +15,8 @@ import { languages } from "@codemirror/language-data";
 import { classHighlighter, highlightCode } from "@lezer/highlight";
 import { GFM, parser as commonMark } from "@lezer/markdown";
 import { el } from "../shared/dom";
-import { Vault } from "./extend";
-import { decode } from "../shared/path";
+import { DIRECTIVE, Vault } from "./extend";
+import { decode, nameOf } from "../shared/path";
 
 /** What a rendered file needs of the page. */
 export interface Links {
@@ -54,6 +54,16 @@ const ELEMENTS = new Set(["P", "DIV", "SPAN", "H1", "H2", "H3", "H4", "H5", "H6"
 const ATTRIBUTES = ["align", "width", "height", "alt", "title", "colspan", "rowspan", "open"];
 /** Elements whose content is never shown. */
 const HIDDEN = new Set(["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "TEMPLATE", "NOSCRIPT", "TITLE", "HEAD", "SVG", "MATH", "FORM", "INPUT", "BUTTON", "TEXTAREA", "SELECT"]);
+
+/** What Codex's desktop app did, by the directive that says so. */
+const DID: Record<string, string> = { "browser-complete": "Browser", "created-thread": "Started a new chat" };
+
+/** A directive's attributes, by name, as `path="/a/b.pdf" start=10`. */
+function attributes(text: string) {
+  const found: Record<string, string> = {};
+  for (const [, name, quoted, bare] of text.matchAll(/([\w-]+)=(?:"((?:[^"\\]|\\.)*)"|(\S+))/g)) found[name] = quoted?.replace(/\\(.)/g, "$1") ?? bare;
+  return found;
+}
 
 /**
  * A heading's anchor, as GitHub makes them, and the ID it takes on the page,
@@ -172,6 +182,8 @@ class Writer {
       }
       case "Blockquote":
         return into.appendChild(this.callout(node) ?? this.quote(node));
+      case "Directive":
+        return into.appendChild(this.directive(this.#of(node)));
       case "BulletList":
       case "OrderedList": {
         const made = el(node.name === "BulletList" ? "ul" : "ol");
@@ -419,6 +431,11 @@ class Writer {
         link.addEventListener("click", () => link.closest(".markdown")?.querySelector(`#${CSS.escape(`md-note-${label}`)}`)?.scrollIntoView({ block: "center" }));
         return into.appendChild(el("sup", { className: "cite", id: `md-cite-${label}` }, link));
       }
+      case "Citation": {
+        // A file Codex cites stands by its name, with the page it names.
+        const { path, page_number: at } = attributes(this.#of(node));
+        return into.appendChild(path ? this.file(path, at ? `${nameOf(path)}, p. ${at}` : nameOf(path)) : document.createTextNode(""));
+      }
       case "Escape":
         return into.appendChild(document.createTextNode(this.#of(node).slice(1)));
       case "Entity":
@@ -437,6 +454,33 @@ class Writer {
         if (MARKS.has(node.name)) return;
         return into.appendChild(document.createTextNode(this.#of(node)));
     }
+  }
+
+  /** A link that opens the file at `path`, at `line` if given. */
+  file(path: string, text: string, line: number | null = null) {
+    const made = el("a", { className: "file", textContent: text, title: path });
+    made.addEventListener("click", (event) => {
+      event.preventDefault();
+      this.links.open(full(path, this.folder), line);
+    });
+    return made;
+  }
+
+  /**
+   * A line that is only a directive of Codex's desktop app: a review's comment
+   * on a file, and otherwise a quiet note of what the app did, as browser
+   * work it finished.
+   */
+  directive(line: string) {
+    const [, name, body] = DIRECTIVE.exec(line.trim())!;
+    const said = attributes(body);
+    if (name === "code-comment") {
+      const start = Number(said.start) || null;
+      const where = said.file ? this.file(said.file, `${nameOf(said.file)}${start ? `:${start}` : ""}`, start) : null;
+      return el("div", { className: "directive comment" }, el("strong", { textContent: said.title ?? "Comment" }), where ?? "", said.body ? el("p", { textContent: said.body }) : "");
+    }
+    const what = DID[name] ?? name.replace(/-/g, " ").replace(/^./, (first) => first.toUpperCase());
+    return el("p", { className: "directive" }, el("span", { className: "what", textContent: what }), said.title ? ` ${said.title}` : "");
   }
 
   /** An Obsidian link to a note, as `[[note#heading|words]]`, or an embed, as `![[picture.png|300]]`. */

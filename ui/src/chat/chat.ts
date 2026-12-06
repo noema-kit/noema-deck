@@ -183,6 +183,16 @@ function between(old: string[], now: string[]) {
   const kept = (lines: string[]) => lines.map((line) => ` ${line}`);
   return [...kept(old.slice(0, head)), ...old.slice(head, old.length - tail).map((line) => `-${line}`), ...now.slice(head, now.length - tail).map((line) => `+${line}`), ...kept(old.slice(old.length - tail))];
 }
+/** A paragraph that is only bold text, as Codex heads each part of a thought's summary. */
+const HEADING = /^\*\*(.+)\*\*$/;
+
+/** A thought's title, its heading or else its first line, and its paragraphs under that. */
+function musing(text: string) {
+  const paragraphs = text.trim().split(/\n{2,}/);
+  const heading = HEADING.exec(paragraphs[0])?.[1];
+  return heading ? { title: heading, rest: paragraphs.slice(1) } : { title: paragraphs[0].split("\n")[0], rest: paragraphs };
+}
+
 const isWork = (item: ChatItem): item is Work => item.row === "step" || item.row === "thought";
 
 /** A reply being written, as far as it shows: its node, the block still growing, how much of its text is out, and where the blocks drawn for good end. */
@@ -442,7 +452,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
 
   /** What a step did, in a line. */
   function told(item: Work): Child[] {
-    if (item.row === "thought") return ["Thought", el("span", { className: "dim", textContent: item.text.trim().split("\n")[0] })];
+    if (item.row === "thought") return ["Thought", el("span", { className: "dim", textContent: musing(item.text).title })];
     if (item.does === "read") return ["Read ", pathLink(item)];
     if (item.does === "edit") {
       const { added, removed } = changed([item]);
@@ -484,6 +494,8 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     const kind: Kind = item.row === "thought" ? "thought" : item.does;
     const took = item.took ? el("span", { className: "took", textContent: lasted(item.took) }) : null;
     const head = opener(item.id, "line", el("span", { className: "sign" }, lent.icon(SIGNS[kind])), el("span", { className: "what" }, ...told(item)), took);
+    // A thought that is only its heading, as Codex often keeps, has nothing to unfold.
+    head.disabled = item.row === "thought" && !musing(item.text).rest.length;
     const state = item.row === "step" ? item.state : "done";
     return el("div", { className: `step ${state}` }, head, unfolded.has(item.id) ? detail(item) : null);
   }
@@ -492,7 +504,11 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   function detail(item: Work) {
     const box = el("div", { className: "detail" });
     if (item.row === "thought") {
-      box.append(el("div", { className: "thinking", textContent: item.text.trim() }));
+      const paragraphs = musing(item.text).rest.map((part) => {
+        const heading = HEADING.exec(part)?.[1];
+        return heading ? el("strong", { textContent: heading }) : el("div", { textContent: part });
+      });
+      box.append(el("div", { className: "thinking" }, ...paragraphs));
       return box;
     }
     // A sub-agent's own work shows under the step that handed it over.
@@ -829,18 +845,19 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
 
   /** Takes what a reading told: rows told before keep their place, and new ones go after them, or before for an earlier stretch. */
   function take(reply: ChatReply, earlier: boolean) {
-    const fresh: string[] = [];
-    let told = false;
+    const read: string[] = [];
     for (const event of reply.events) {
       if (event.event !== "item") continue;
       const before = items.get(event.id);
-      if (!before) fresh.push(event.id);
       // A row read again as it was keeps its node, and what is selected in it.
       if (!before || JSON.stringify(before) !== JSON.stringify(event)) touch(event.id);
       items.set(event.id, event);
-      told = true;
+      read.push(event.id);
     }
-    order = earlier ? [...fresh, ...order] : [...order, ...fresh];
+    const told = read.length > 0;
+    const shown = new Set(order);
+    if (earlier) order = [...read.filter((id) => !shown.has(id)), ...order];
+    else among(read);
     const first = !place;
     place = earlier ? { ...place!, from: reply.from } : { from: first ? reply.from : place!.from, turn: reply.turn, to: reply.to };
     // A follow that found nothing new has nothing to draw.
@@ -896,8 +913,30 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     room();
   }
 
+  /**
+   * Puts the rows `ids` names, in its order, among those shown: each one not
+   * shown yet before the next that is, and the rest at the end. An agent found
+   * running after Deck quit tells again what it printed since it started,
+   * whose earlier turns go above the last one, which the record may have
+   * shown already.
+   */
+  function among(ids: string[]) {
+    const shown = new Set(order);
+    const waiting = new Set<string>();
+    for (const id of ids) {
+      if (!shown.has(id)) waiting.add(id);
+      else if (waiting.size) {
+        order.splice(order.indexOf(id), 0, ...waiting);
+        for (const placed of waiting) shown.add(placed);
+        waiting.clear();
+      }
+    }
+    order.push(...waiting);
+  }
+
   /** Takes what the agent told as it works: rows, text added to one, something it asks, the end of its turn, and what it says of itself. */
   function tell(events: ChatEvent[]) {
+    const told: string[] = []; // The rows told, in order.
     for (const event of events) {
       if (event.event === "facts") {
         composer.offer(event);
@@ -930,8 +969,8 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       } else {
         // The agent repeats what it was told, and its row takes the place of the one shown meanwhile:
         // the one with the same words, or the oldest it has not taken, if it words it otherwise.
-        const told = event.row === "said" && event.by === "you";
-        const shown = told ? (mine.find((id) => (items.get(id) as { text?: string }).text === event.text) ?? mine.find((id) => faint.has(id))) : undefined;
+        const typed = event.row === "said" && event.by === "you";
+        const shown = typed ? (mine.find((id) => (items.get(id) as { text?: string }).text === event.text) ?? mine.find((id) => faint.has(id))) : undefined;
         if (shown) {
           // Its place goes to the agent's row, unless that row has one already.
           order.splice(order.indexOf(shown), 1, ...(items.has(event.id) ? [] : [event.id]));
@@ -939,13 +978,13 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
           items.delete(shown);
           faint.delete(shown);
           if (pics.has(shown)) pics.set(event.id, pics.get(shown)!);
-        } else if (!items.has(event.id)) {
-          order.push(event.id);
         }
+        told.push(event.id);
         items.set(event.id, event);
         touch(event.id);
       }
     }
+    among(told);
     // What waited for the turn's end goes to the agent now.
     if (!working && queue.length) return send(queue.shift()!);
     if (!atEnd) jump.classList.add("fresh");
