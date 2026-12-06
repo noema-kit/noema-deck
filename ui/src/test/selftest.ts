@@ -1225,6 +1225,8 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     // As when Deck starts again: the pane comes back from what was kept for it.
     state.snapshot.panes = { open: [{ kind: "shell", folder: first.folder!, name: null, keeper: first.keeper }], layout: 0 };
     void reopen();
+    // While it is found again, which takes a while when another Deck holds it, the pane already names its keeper, so what is kept meanwhile keeps it too.
+    expect(newest() !== first && newest().keeper === first.keeper, "the pane being found again named no keeper");
     await until("the pane again", () => panes.at(-1) !== first && newest().id != null && !panes.includes(first));
     const again = newest();
     expect(again.keeper === first.keeper, "the pane came back with another keeper");

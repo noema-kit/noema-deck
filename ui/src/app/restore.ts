@@ -73,19 +73,21 @@ export async function reopen() {
   const { open, layout: saved } = state.snapshot.panes;
   const waits: Promise<unknown>[] = []; // The panes being found again, which are asked for before strays are.
   remembered = JSON.stringify(state.snapshot.panes);
+  // Each pane keeps its keeper's name while it is found again, which may take
+  // a while when another Deck holds it, so what is kept meanwhile still names it.
   const opened = open.map((item) => {
     if (item.kind === "shell") {
       const host = item.host ?? undefined;
       // One in the background runs on, tabless, unless it has ended.
       if (item.background && !item.keeper) return null;
-      const pane = Object.assign(addPane(item.name ?? host ?? "Shell", item.folder, null, undefined, host), { shell: true, name: item.name ?? undefined, away: item.background });
+      const pane = Object.assign(addPane(item.name ?? host ?? "Shell", item.folder, null, undefined, host), { shell: true, name: item.name ?? undefined, away: item.background, keeper: item.keeper ?? null });
       if (pane.away) pane.node.remove();
       return { pane, command: "shell", args: { folder: item.folder, keeper: item.keeper, host, kept_only: item.background } };
     }
     const session = sessionByKey(keyOf(item.session));
     if (!session) return null;
     // One typed in a shell goes back to a shell when it ends, a new one in its folder.
-    const pane = Object.assign(paneFor(session), { draft: item.draft, shell: item.shell });
+    const pane = Object.assign(paneFor(session), { draft: item.draft, shell: item.shell, keeper: item.keeper ?? null });
     if (item.chat) showChat(pane, true);
     // A session at work when Deck quit may still be: its keeper is found
     // again, as its terminal's program or as its chat's. One that was only
@@ -113,10 +115,11 @@ export async function reopen() {
 /**
  * Finds again the shells whose keepers run on though no pane was kept for
  * them, as when the list of open panes lost one, and puts each in the
- * background, where it can be shown or stopped.
+ * background, where it can be shown or stopped. A keeper a pane names, open
+ * here or held by another Deck, is no stray.
  */
 export async function findStrays() {
-  const known = state.snapshot.panes.open.flatMap((item) => item.keeper ?? []);
+  const known = [...state.snapshot.panes.open, ...panes].flatMap((item) => item.keeper ?? []);
   const strays = (await paneCall("strays", { known }).catch(() => null))?.strays ?? [];
   for (const { keeper, folder } of strays) {
     const pane = Object.assign(addPane("Shell", folder, null), { shell: true, away: true });

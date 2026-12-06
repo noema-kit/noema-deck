@@ -37,7 +37,7 @@ A shell in the background is kept with no place in the layout, and is only found
 
 ### One Deck at a time
 
-A keeper answers one Deck. While one holds it, as when a second Deck runs on the same store, a newcomer is answered `busy` and let go, and opens nothing in its place; its tab shows the record until Run again or Retry finds the keeper free. A newcomer asks again for a second first, for a Deck that has just quit, and a Deck whose window loads again lets go of its own hold.
+A keeper answers one Deck. While one holds it, as when a second Deck runs on the same store, a newcomer is answered `busy` and let go, and opens nothing in its place; its tab shows the record until Run again or Retry finds the keeper free. A newcomer asks again for a second first, for a Deck that has just quit, and a Deck whose window loads again lets go of its own hold. Meanwhile each pane already names the keeper it asks for, so what the newcomer keeps for the next run, in the store both share, still names it, and no keeper the other Deck holds is taken for a stray.
 
 ### Strays
 
