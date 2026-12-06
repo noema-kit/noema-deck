@@ -31,7 +31,7 @@ Claude Code's record and the frames of its structured mode hold the same blocks 
 
 Codex's rollout keeps each item of a turn once it has ended, as an `item_completed` event spelled as Codex spells its own types, and its app server, `codex app-server`, sends the same items begun and ended under the same IDs, spelled in camel case, so `agent::codex::chat` reads both, and a test holds one real turn kept both ways to the same rows.
 
-A command that only reads a file is a reading of it and one that only searches a search, as Codex parses them; the shell that ran a command is left out of what shows. An edit of several files is a step for each. A thought Codex kept no words of has no row, and none has a length, as Codex writes a thought only once it is over. Rollouts from before Codex wrote items show what was said without the steps.
+A command that only reads a file is a reading of it and one that only searches a search, as Codex parses them; the shell that ran a command is left out of what shows. An edit of several files is a step for each. What a sub-agent of the thread does is a step of its own, named by the agent and what became of it, as is a wait by the clock. A thought Codex kept no words of has no row, and none has a length, as Codex writes a thought only once it is over. Rollouts from before Codex wrote items show what was said without the steps.
 
 ### Antigravity
 
@@ -40,10 +40,10 @@ A command that only reads a file is a reading of it and one that only searches a
 - what `<USER_REQUEST>` holds is what the person said;
 - a `PLANNER_RESPONSE` holds the agent's thought, its words and its tool calls;
 - each `GENERIC` step answers the oldest call unanswered, as none names its call, headed with when it began and ended, which give its length, and a command's exit code;
-- an `ERROR_MESSAGE` is a note;
+- an `ERROR_MESSAGE` is a note, and a `CHECKPOINT` the note of a compaction, which holds its summary;
 - `update_steps` is the task list.
 
-A test holds the transcript of the turn kept over ACP. As it runs, `agy acp` tells rows under IDs of its own, so the page reads the transcript only while the agent does not run, and a keeper found again tells the agent's state without its rows, which the transcript has.
+A call of `ask_question` is named by its first question and lists them all with their options, under which the next step holds the answers; `invoke_subagent` and `send_message` hand work to a sub-agent; and a tool of `agy`'s own or of an MCP server is named by the `toolSummary` the agent writes for the call. A test holds the transcript of the turn kept over ACP. As it runs, `agy acp` tells rows under IDs of its own, so the page reads the transcript only while the agent does not run, and a keeper found again tells the agent's state without its rows, which the transcript has.
 
 ### Forks
 

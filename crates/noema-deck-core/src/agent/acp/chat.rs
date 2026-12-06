@@ -9,7 +9,8 @@
 //! | `available_commands_update` | Its commands |
 //! | `current_mode_update`, `config_option_update` | What it runs with |
 //! | `usage_update` | How full the context is |
-//! | `session/request_permission` | An ask |
+//! | `session/request_permission` | An ask for leave |
+//! | `elicitation/create`, a form of fields to choose from | An ask of questions |
 //! | The answer to `session/prompt` | The turn's end, with a note when it was stopped or cut short |
 //!
 //! Messages and thoughts are numbered as they come: one goes on until
@@ -35,8 +36,9 @@ use serde_json::{Value, json};
 
 use crate::agent::{Agent, antigravity::chat as antigravity};
 use crate::chat::{
-    About, Answer, Ask, By, Command, Does, Driver, Event, Facts, Fill, Item, Noted, Offer, Picture,
-    Row, Said, Setting, State, Step, Task, Turn, clipped, diff, line, request_id, word,
+    About, Answer, Ask, By, Choice, Command, Does, Driver, Event, Facts, Fill, Item, Noted, Offer,
+    Picture, Question, Row, Said, Setting, State, Step, Task, Turn, clipped, diff, line,
+    request_id, word,
 };
 
 /// Reads what an agent tells of a session, an update at a time.
@@ -278,8 +280,8 @@ pub struct Live {
     /// What Deck tells of its own doing, told before what the agent says next.
     told: Vec<Event>,
     /// What it asked and nobody has answered, by the ask's ID: the request's
-    /// own ID and the options it offered.
-    asks: HashMap<String, (Value, Vec<Value>)>,
+    /// own ID and what the answer is to hold.
+    asks: HashMap<String, (Value, Asked)>,
     /// What it said of trouble.
     said: Said,
     /// The mode the session is to run in: Auto, which asks only before what
@@ -444,8 +446,11 @@ impl Live {
                     step: call["toolCallId"].as_str().map(str::to_owned),
                     about,
                 };
-                self.asks.insert(ask.id.clone(), (id.clone(), options));
+                self.asks.insert(ask.id.clone(), (id.clone(), Asked::Leave(options)));
                 events.push(Event::Ask(ask));
+            }
+            Some("elicitation/create") if !id.is_null() => {
+                return self.ask_form(id, &frame["params"], events);
             }
             // A request Deck does not answer is refused, so the agent never waits on it.
             Some(method) if !id.is_null() => {
@@ -595,6 +600,51 @@ impl Live {
         self.prompt(text, blocks)
     }
 
+    /// A form the agent asks to have filled in, as questions. One Deck
+    /// cannot fill, as a URL or a field with nothing to choose from, is
+    /// declined at once, and the agent asks in words instead.
+    fn ask_form(&mut self, id: &Value, params: &Value, events: &mut Vec<Event>) -> String {
+        let filling =
+            (params["mode"] == "form").then(|| form(&params["requestedSchema"])).flatten();
+        let Some((mut questions, fields)) = filling else {
+            let result = json!({ "action": "decline" });
+            return line(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+        };
+        // A lone field with nothing to call it is asked by the request's own words.
+        if let ([question], Some(message)) = (&mut questions[..], params["message"].as_str())
+            && question.text == fields[0].name
+        {
+            message.clone_into(&mut question.text);
+        }
+        let ask = Ask {
+            id: request_id(id),
+            step: params["toolCallId"].as_str().map(str::to_owned),
+            about: About::Question { questions },
+        };
+        self.asks.insert(ask.id.clone(), (id.clone(), Asked::Form(fields)));
+        events.push(Event::Ask(ask));
+        String::new()
+    }
+
+    /// What a form the person answered tells the agent: the fields they
+    /// chose from, else a decline, with what they typed instead sent as a
+    /// message, as a form takes only what it offered.
+    fn answer_form(&mut self, request: &Value, fields: &[Field], answer: Answer) -> String {
+        let (result, note) = match answer {
+            Answer::Choices { choices } => match filled(fields, &choices) {
+                Some(content) => (json!({ "action": "accept", "content": content }), String::new()),
+                None => (json!({ "action": "decline" }), typed(fields, &choices)),
+            },
+            Answer::Deny { note } => (json!({ "action": "decline" }), note),
+            Answer::Allow | Answer::Always => (json!({ "action": "cancel" }), String::new()),
+        };
+        let mut back = line(&json!({ "jsonrpc": "2.0", "id": request, "result": result }));
+        if !note.trim().is_empty() {
+            back += &self.send(&note, &[]).0;
+        }
+        back
+    }
+
     /// The prompt the agent answered has ended, and what it asked goes.
     fn ended(&mut self) {
         self.asks.clear();
@@ -649,6 +699,117 @@ enum Opened {
     Ready,
 }
 
+/// What an ask the agent made waits for: leave to use a tool, one of the
+/// options it offered, or a form filled in, a field to a question.
+enum Asked {
+    Leave(Vec<Value>),
+    Form(Vec<Field>),
+}
+
+/// A field of a form: the property it fills, the value each of its choices
+/// stands for, and whether it takes more than one.
+struct Field {
+    name: String,
+    picks: Vec<(String, Value)>,
+    many: bool,
+}
+
+/// The questions a form asks, and the fields they fill. A schema whose
+/// fields are not all chosen from a list is none Deck can fill, as its
+/// questions take choices alone, and the agent is left to ask in words.
+fn form(schema: &Value) -> Option<(Vec<Question>, Vec<Field>)> {
+    let properties = schema["properties"].as_object()?;
+    // Fields come in the order they are required in, as JSON holds an
+    // object's own order for nobody, and the rest after them by name.
+    let required = schema["required"].as_array().into_iter().flatten();
+    let first = required.filter_map(Value::as_str);
+    let mut names: Vec<&str> = Vec::new();
+    for name in first.chain(properties.keys().map(String::as_str)) {
+        if properties.contains_key(name) && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let (mut asked, mut fields) = (Vec::new(), Vec::new());
+    for name in names {
+        let field = &properties[name];
+        let many = field["type"] == "array";
+        let of = if many { &field["items"] } else { field };
+        // A list of values alone, a list of values with titles, or yes and no.
+        let choice = |label: String, detail: String, value: &Value| {
+            (Choice { label, detail }, value.clone())
+        };
+        let offered: Vec<(Choice, Value)> =
+            match (of["enum"].as_array(), of["oneOf"].as_array().or(of["anyOf"].as_array())) {
+                // A list may be named beside itself, as an MCP server names one.
+                (Some(values), _) => (values.iter().enumerate())
+                    .map(|(nth, value)| {
+                        let title = of["enumNames"][nth].as_str();
+                        let label = title.map_or_else(|| word_of(value), str::to_owned);
+                        choice(label, String::new(), value)
+                    })
+                    .collect(),
+                (None, Some(options)) => (options.iter())
+                    .map(|option| {
+                        let value = &option["const"];
+                        let title = option["title"].as_str();
+                        let label = title.map_or_else(|| word_of(value), str::to_owned);
+                        choice(label, word(option, "description"), value)
+                    })
+                    .collect(),
+                (None, None) if of["type"] == "boolean" => vec![
+                    choice("Yes".into(), String::new(), &Value::Bool(true)),
+                    choice("No".into(), String::new(), &Value::Bool(false)),
+                ],
+                (None, None) => return None,
+            };
+        let (choices, values): (Vec<Choice>, Vec<Value>) = offered.into_iter().unzip();
+        let picks = choices.iter().map(|choice| choice.label.clone()).zip(values).collect();
+        let text = field["title"].as_str().or(field["description"].as_str()).unwrap_or(name);
+        asked.push(Question { text: text.to_owned(), choices, many });
+        fields.push(Field { name: name.to_owned(), picks, many });
+    }
+    (!fields.is_empty()).then_some((asked, fields))
+}
+
+/// A value as the person reads it, which for a string is the string itself.
+fn word_of(value: &Value) -> String {
+    value.as_str().map_or_else(|| value.to_string(), str::to_owned)
+}
+
+/// What a filled-in form answers: each field under its name, with what the
+/// choices taken for it stand for. Nothing where something was typed
+/// instead, which a form does not hold.
+fn filled(fields: &[Field], choices: &[Vec<String>]) -> Option<Value> {
+    if fields.len() != choices.len() {
+        return None;
+    }
+    let mut content = serde_json::Map::new();
+    for (field, taken) in fields.iter().zip(choices) {
+        let pick =
+            |label: &String| Some(field.picks.iter().find(|(pick, _)| pick == label)?.1.clone());
+        let values = taken.iter().map(pick).collect::<Option<Vec<Value>>>()?;
+        let value =
+            if field.many { Value::Array(values) } else { values.into_iter().next_back()? };
+        content.insert(field.name.clone(), value);
+    }
+    Some(Value::Object(content))
+}
+
+/// What the person typed in answer to a form, which they type once for all
+/// its questions.
+fn typed(fields: &[Field], choices: &[Vec<String>]) -> String {
+    let mut said: Vec<&str> = Vec::new();
+    for (field, taken) in fields.iter().zip(choices) {
+        for label in taken {
+            let chosen = field.picks.iter().any(|(pick, _)| pick == label);
+            if !chosen && !said.contains(&label.as_str()) {
+                said.push(label);
+            }
+        }
+    }
+    said.join("\n")
+}
+
 /// What an ask for leave names: the kind of work, and the file's name or
 /// the call's own title.
 fn asked_of(step: &Step) -> (String, String) {
@@ -673,8 +834,13 @@ impl Driver for Live {
             return String::new();
         }
         let client = json!({ "name": "noema-deck", "title": "Noema Deck", "version": env!("CARGO_PKG_VERSION") });
-        let can =
-            json!({ "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false });
+        // Forms are answered in the chat; a URL is not opened, so that mode
+        // is left out and the agent asks in words instead.
+        let can = json!({
+            "fs": { "readTextFile": false, "writeTextFile": false },
+            "terminal": false,
+            "elicitation": { "form": {} },
+        });
         let params =
             json!({ "protocolVersion": 1, "clientCapabilities": can, "clientInfo": client });
         self.request("initialize", "hello", &params)
@@ -750,8 +916,11 @@ impl Driver for Live {
             return String::new();
         };
         let mut back = String::new();
-        for (_, (request, _)) in self.asks.drain() {
-            let result = json!({ "outcome": { "outcome": "cancelled" } });
+        for (_, (request, asked)) in self.asks.drain() {
+            let result = match asked {
+                Asked::Leave(_) => json!({ "outcome": { "outcome": "cancelled" } }),
+                Asked::Form(_) => json!({ "action": "cancel" }),
+            };
             back += &line(&json!({ "jsonrpc": "2.0", "id": request, "result": result }));
         }
         let cancel = json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } });
@@ -759,7 +928,11 @@ impl Driver for Live {
     }
 
     fn answer(&mut self, id: &str, answer: Answer) -> Result<String> {
-        let (request, options) = self.asks.remove(id).context("That is no longer asked")?;
+        let (request, asked) = self.asks.remove(id).context("That is no longer asked")?;
+        let options = match asked {
+            Asked::Leave(options) => options,
+            Asked::Form(fields) => return Ok(self.answer_form(&request, &fields, answer)),
+        };
         let pick = |kinds: &[&str]| {
             let found =
                 kinds.iter().find_map(|kind| options.iter().find(|option| option["kind"] == *kind));
@@ -970,6 +1143,76 @@ mod tests {
         let (events, _) = live.take(&line(&ended));
         let noted = rows(&events).into_iter().map(|row| row.row);
         assert!(noted.into_iter().any(|row| matches!(row, Row::Note { note: Noted::Failed, text } if text.ends_with("without a word"))));
+        Ok(())
+    }
+
+    #[test]
+    fn a_form_the_agent_asks_to_fill_is_answered_by_its_questions() -> Result<()> {
+        let mut live = Live::new(Agent::Antigravity, Some("s1"), Path::new("/work"));
+        assert_eq!(
+            frames(&live.hello())?[0]["params"]["clientCapabilities"]["elicitation"],
+            json!({ "form": {} })
+        );
+        live.found("");
+        let prompt = frames(&live.send("Go", &[]).0)?;
+        let schema = json!({
+            "type": "object",
+            "required": ["format", "topics"],
+            "properties": {
+                "topics": { "type": "array", "title": "Which parts?", "items": { "anyOf": [
+                    { "const": "write", "title": "The write path", "description": "Leases and appends" },
+                    { "const": "master", "title": "The master" },
+                ] } },
+                "format": { "type": "string", "title": "How?", "oneOf": [
+                    { "const": "chat", "title": "In chat" },
+                    { "const": "note", "title": "As a note" },
+                ] },
+            },
+        });
+        let asking = |schema: &Value| json!({ "id": 3, "method": "elicitation/create", "params": { "sessionId": "s1", "toolCallId": "c1", "mode": "form", "message": "Pick what to cover", "requestedSchema": schema } });
+        let (events, back) = live.take(&line(&asking(&schema)));
+        assert_eq!(back, "");
+        let Some(Event::Ask(ask)) = events.into_iter().find(|event| matches!(event, Event::Ask(_)))
+        else {
+            panic!("no ask")
+        };
+        let About::Question { questions } = &ask.about else { panic!("{:?}", ask.about) };
+        // The fields come in the order they are required in, not by name.
+        let asked: Vec<(&str, bool, usize)> = questions
+            .iter()
+            .map(|question| (question.text.as_str(), question.many, question.choices.len()))
+            .collect();
+        assert_eq!(asked, [("How?", false, 2), ("Which parts?", true, 2)]);
+        assert_eq!(questions[1].choices[0].detail, "Leases and appends");
+        assert_eq!(ask.step.as_deref(), Some("c1"));
+        // What was chosen answers under the names the form gave, a list where it takes several.
+        let choices = vec![vec!["As a note".into()], vec!["The write path".into()]];
+        let back = frames(&live.answer(&ask.id, Answer::Choices { choices })?)?;
+        assert_eq!(
+            back[0]["result"],
+            json!({ "action": "accept", "content": { "format": "note", "topics": ["write"] } })
+        );
+        // What the person typed instead is no answer to a form, so it is declined and sent.
+        let (events, _) = live.take(&line(&asking(&schema)));
+        let Some(Event::Ask(ask)) = events.into_iter().find(|event| matches!(event, Event::Ask(_)))
+        else {
+            panic!("no ask")
+        };
+        let typed = vec![vec!["Both, briefly".into()], vec!["Both, briefly".into()]];
+        let back = frames(&live.answer(&ask.id, Answer::Choices { choices: typed })?)?;
+        assert_eq!(back[0]["result"], json!({ "action": "decline" }));
+        // It goes to the agent as a message once the prompt it answered ends.
+        let ended = json!({ "id": prompt[0]["id"], "result": { "stopReason": "end_turn" } });
+        let (_, back) = live.take(&line(&ended));
+        assert_eq!(frames(&back)?[0]["params"]["prompt"][0]["text"], "Both, briefly");
+        // A form with a field to write in, or asked as a URL, is declined at once.
+        let open = json!({ "type": "object", "properties": { "why": { "type": "string" } } });
+        let (events, back) = live.take(&line(&asking(&open)));
+        assert!(!events.iter().any(|event| matches!(event, Event::Ask(_))));
+        assert_eq!(frames(&back)?[0]["result"], json!({ "action": "decline" }));
+        let url = json!({ "id": 4, "method": "elicitation/create", "params": { "sessionId": "s1", "mode": "url", "elicitationId": "e1", "url": "https://example.com" } });
+        let (_, back) = live.take(&line(&url));
+        assert_eq!(frames(&back)?[0]["result"], json!({ "action": "decline" }));
         Ok(())
     }
 

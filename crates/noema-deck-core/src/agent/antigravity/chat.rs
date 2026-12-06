@@ -7,7 +7,7 @@
 //! | `USER_INPUT` | What the person said: what its `<USER_REQUEST>` holds |
 //! | `PLANNER_RESPONSE` | What the agent thought and said, and a step for each tool it called |
 //! | `GENERIC` | What the oldest call still unanswered answered |
-//! | `ERROR_MESSAGE` | A note |
+//! | `ERROR_MESSAGE`, `CHECKPOINT` | A note |
 //!
 //! A call of `update_steps` is the agent's task list. No step names the call
 //! it answers, so the calls of a response are answered in order. Read from
@@ -25,8 +25,8 @@ use super::Antigravity;
 use crate::{
     agent::{Agent, acp},
     chat::{
-        By, Chat, Decode, Does, Driver, Event, Hunk, Item, Noted, Row, State, Step, Task, clipped,
-        diff, millis, word,
+        By, Chat, Decode, Does, Driver, Event, Hunk, Item, Noted, Row, State, Step, Task, asking,
+        clipped, diff, millis, word,
     },
     files::written,
 };
@@ -133,6 +133,13 @@ impl Decoder {
                 let text = step["error"].as_str().unwrap_or_default().to_owned();
                 vec![item(index.to_string(), Row::Note { note: Noted::Failed, text })]
             }
+            // What came before was summed up to make room, and the calls it
+            // left unanswered are no longer answered.
+            "CHECKPOINT" => {
+                self.calls.clear();
+                let text = step["content"].as_str().unwrap_or_default().to_owned();
+                vec![item(index.to_string(), Row::Note { note: Noted::Compacted, text })]
+            }
             _ => Vec::new(),
         }
     }
@@ -165,10 +172,20 @@ pub(crate) fn tasks(name: &str, args: &Value) -> Option<Row> {
 pub(crate) fn step_of(name: &str, args: &Value) -> Step {
     let given = |key: &str| args[key].as_str().map(str::to_owned);
     let path = PATHS.iter().find_map(|key| given(key));
+    // What it was given, in the agent's own words where it has them: a
+    // command, a message, or the questions it asks.
+    let given_as = |key: &str| given(key).map(|text| (line_of(&text), text));
+    let said = match name {
+        "ask_question" => asking(&args["questions"]),
+        "invoke_subagent" => given("Prompt").map(|text| {
+            (given("Role").or_else(|| given("TypeName")).unwrap_or_else(|| line_of(&text)), text)
+        }),
+        "send_message" => given_as("Message"),
+        _ => given_as("CommandLine"),
+    };
+    let told = || said.as_ref().map(|(told, _)| told.clone());
     let (does, title) = match name {
-        "run_command" | "command_status" | "send_command_input" => {
-            (Does::Run, given("CommandLine"))
-        }
+        "run_command" | "command_status" | "send_command_input" => (Does::Run, told()),
         _ if EDITS.contains(&name) => (Does::Edit, path.clone()),
         _ if name.starts_with("read_") && name != "read_url_content" => (Does::Read, path.clone()),
         "view_file" | "list_dir" | "view_code_item" | "view_file_outline" => {
@@ -180,17 +197,24 @@ pub(crate) fn step_of(name: &str, args: &Value) -> Step {
         }
         "read_url_content" => (Does::Fetch, given("Url")),
         _ if name.starts_with("browser_") => (Does::Fetch, given("Url")),
-        _ => (Does::Other, None),
+        "invoke_subagent" | "send_message" => (Does::Agent, told()),
+        // A tool of its own, or one of an MCP server, which it sums up itself.
+        _ => (Does::Other, told().or_else(|| given("toolSummary"))),
     };
     Step {
         does,
         title: title.unwrap_or_else(|| name.to_owned()),
-        input: given("CommandLine").unwrap_or_else(|| args.to_string()),
+        input: said.map_or_else(|| args.to_string(), |(_, given)| given),
         path,
         line: args["StartLine"].as_u64(),
         hunks: edits(args),
         ..Step::running(name)
     }
+}
+
+/// The first line of what the agent was given, which names the call.
+fn line_of(text: &str) -> String {
+    text.lines().next().unwrap_or_default().to_owned()
 }
 
 /// What an edit's arguments change: a target replaced, replacements in
@@ -317,6 +341,40 @@ mod tests {
                 note: Noted::Failed,
                 text: "The agent ended its turn without a word".into()
             }
+        );
+    }
+
+    #[test]
+    fn questions_sub_agents_and_a_summary_read_as_what_they_are() {
+        let lines = [
+            r#"{"step_index":0,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"ask_question","args":{"questions":[{"question":"Which parts?","is_multi_select":true,"options":["The write path","The master"]},{"question":"How?","is_multi_select":false,"options":["In chat"]}]}}]}"#,
+            r#"{"step_index":1,"type":"GENERIC","status":"DONE","content":"A1: The master\nA2: In chat"}"#,
+            r#"{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"invoke_subagent","args":{"Role":"Paper downloader","TypeName":"browser","Prompt":"Open the page\nand download"}},{"name":"mcp_chrome_devtools_click","args":{"uid":"4_64","toolSummary":"Click the PDF button"}}]}"#,
+            r##"{"step_index":3,"type":"CHECKPOINT","content":"# Resuming from a compaction"}"##,
+        ];
+        let mut decoder = Decoder::default();
+        let events: Vec<Event> = lines.iter().flat_map(|line| decoder.read(line)).collect();
+        let rows = rows(&events);
+        let step = |at: usize| {
+            let Row::Step(step) = &rows[at].row else { panic!("{:?}", rows[at]) };
+            step
+        };
+        // The questions name the call and are listed under it, with the answers it was given.
+        let asked = step(0);
+        assert_eq!((asked.does, asked.title.as_str()), (Does::Other, "Which parts?"));
+        assert_eq!(
+            asked.input,
+            "Which parts? (several)\n- The write path\n- The master\n\nHow?\n- In chat"
+        );
+        assert_eq!(asked.output, "A1: The master\nA2: In chat");
+        let sub = step(1);
+        assert_eq!((sub.does, sub.title.as_str()), (Does::Agent, "Paper downloader"));
+        assert_eq!(sub.input, "Open the page\nand download");
+        // A tool of an MCP server is named by the agent's own word on the call.
+        assert_eq!(step(2).title, "Click the PDF button");
+        assert_eq!(
+            rows[3].row,
+            Row::Note { note: Noted::Compacted, text: "# Resuming from a compaction".into() }
         );
     }
 }

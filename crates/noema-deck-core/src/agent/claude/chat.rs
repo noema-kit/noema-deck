@@ -47,7 +47,7 @@ use crate::{
     chat::{
         About, Answer, Ask, By, Chat, Command, Decode, Does, Driver, Event, Facts, Fill, Hunk,
         Item, Job, Noted, Offer, Picture, Point, Row, Said, Setting, State, Step, Task, Turn,
-        clipped, effort_label, line, lines, millis, question, word,
+        asking, clipped, effort_label, line, lines, millis, question, word,
     },
     files::written,
 };
@@ -468,6 +468,8 @@ fn images(content: &Value) -> impl Iterator<Item = &Value> {
 fn step(tool: &str, input: &Value) -> Step {
     let given = |key: &str| input[key].as_str().map(str::to_owned);
     let path = PATHS.iter().find_map(|key| given(key));
+    // The questions it asks read as a list, not as what they are sent as.
+    let asked = (tool == "AskUserQuestion").then(|| asking(&input["questions"])).flatten();
     let (does, title) = match tool {
         "Bash" => (Does::Run, given("description").or_else(|| given("command"))),
         "Read" => (Does::Read, path.clone()),
@@ -476,9 +478,7 @@ fn step(tool: &str, input: &Value) -> Step {
         "WebSearch" | "ToolSearch" => (Does::Search, given("query")),
         "WebFetch" => (Does::Fetch, given("url")),
         "Agent" | "Task" => (Does::Agent, given("description")),
-        "AskUserQuestion" => {
-            (Does::Other, input["questions"][0]["question"].as_str().map(str::to_owned))
-        }
+        "AskUserQuestion" => (Does::Other, asked.as_ref().map(|(first, _)| first.clone())),
         "Skill" => (Does::Other, given("skill")),
         // A tool of an MCP server, `mcp__server__tool`, reads as the two names.
         _ => (Does::Other, tool.strip_prefix("mcp__").map(|name| name.replace("__", " · "))),
@@ -486,7 +486,8 @@ fn step(tool: &str, input: &Value) -> Step {
     Step {
         does,
         title: title.unwrap_or_else(|| tool.to_owned()),
-        input: given("command").unwrap_or_else(|| input.to_string()),
+        input: (asked.map(|(_, all)| all).or_else(|| given("command")))
+            .unwrap_or_else(|| input.to_string()),
         path,
         line: input["offset"].as_u64(),
         ..Step::running(tool)

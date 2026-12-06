@@ -8,7 +8,7 @@
 //! | --- | --- |
 //! | `userMessage` | What the person said |
 //! | `agentMessage`, `plan`, `reasoning` | What the agent said or thought |
-//! | `commandExecution`, `fileChange`, `mcpToolCall`, `webSearch`, `imageView`, `collabAgentToolCall`, `dynamicToolCall` | A step |
+//! | `commandExecution`, `fileChange`, `mcpToolCall`, `webSearch`, `extension`, `imageView`, `subAgentActivity`, `collabAgentToolCall`, `dynamicToolCall` | A step |
 //! | `contextCompaction`; `error`, when Codex gives up | A note |
 //! | `turn/plan/updated`, and in the rollout an `update_plan` call | The task list |
 //! | `item/agentMessage/delta`, `item/reasoning/summaryTextDelta` and the like | Text added to a row |
@@ -548,10 +548,31 @@ fn step(kind: &str, item: &Value, ended: bool) -> Option<Step> {
             };
             step.input.clone_from(&step.title);
         }
+        // The agent waited by the clock, which it asks an extension to do.
+        "extension" if item["kind"] == "clock.sleep" => {
+            step.does = Does::Run;
+            step.title =
+                format!("sleep {}", item["durationMs"].as_u64().unwrap_or_default() / 1000);
+            step.input.clone_from(&step.title);
+        }
         "imageView" => {
             step.path = path_of(&item["path"]);
             step.does = Does::Read;
             step.title = step.path.clone()?;
+        }
+        // What a sub-agent of the thread is doing: started, sent to, or done.
+        "subAgentActivity" => {
+            let path = field(item, "agentPath").as_str().unwrap_or_default().to_owned();
+            let name = name_of(&path).to_owned();
+            step.does = Does::Agent;
+            step.title = match word(item, "kind").as_str() {
+                "started" => format!("Started {name}"),
+                "completed" => format!("{name} finished"),
+                "interrupted" => format!("{name} stopped"),
+                _ => format!("Sent to {name}"),
+            };
+            step.input = path;
+            failed |= item["kind"] == "interrupted";
         }
         "collabAgentToolCall" => {
             step.does = Does::Agent;
@@ -1692,13 +1713,16 @@ mod tests {
             r#"{"type":"event_msg","payload":{"type":"item_completed","started_at_ms":1000,"completed_at_ms":3500,"item":{"type":"Reasoning","id":"r1","summary_text":["Checking the file"],"raw_content":[]}}}"#,
             r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c1","command":["/bin/zsh","-lc","false"],"cwd":"file:///work","parsed_cmd":[{"type":"unknown","cmd":"false"}],"status":"failed","aggregated_output":"","exit_code":1}}}"#,
             r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"f1","changes":{"/work/a.md":{"type":"add","unified_diff":"one\ntwo\n"},"/work/b.md":{"type":"update","unified_diff":"@@ -3,1 +3,1 @@\n-x\n+y\n"}},"status":"completed"}}}"#,
+            r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","id":"s1","kind":"started","agent_thread_id":"a1","agent_path":"/root/dfs_classics"}}}"#,
+            r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","id":"s2","kind":"completed","agent_thread_id":"a1","agent_path":"/root/dfs_classics"}}}"#,
+            r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"Extension","id":"x1","kind":"clock.sleep","durationMs":20000}}}"#,
             r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"ContextCompaction","id":"k1"}}}"#,
             r#"{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t9","reason":"interrupted","duration_ms":4249}}"#,
         ];
         let events = read(lines.into_iter());
         let rows = rows(&events);
         let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-        assert_eq!(ids, ["u1", "r1", "c1", "f1", "f1:1", "k1", "t9:stopped"]);
+        assert_eq!(ids, ["u1", "r1", "c1", "f1", "f1:1", "s1", "s2", "x1", "k1", "t9:stopped"]);
         assert_eq!(rows[0].row, Row::Said { by: By::You, text: "Look".into(), pictures: 1 });
         assert_eq!(rows[1].row, Row::Thought { text: "Checking the file".into(), took: None });
         let steps = steps(&rows);
@@ -1709,8 +1733,19 @@ mod tests {
             (steps[2].path.as_deref(), steps[2].hunks[0].old, &steps[2].hunks[0].lines),
             (Some("/work/b.md"), 3, &vec!["-x".to_owned(), "+y".into()])
         );
-        assert_eq!(rows[5].row, Row::note(Noted::Compacted));
-        assert_eq!(rows[6].row, Row::note(Noted::Stopped));
+        // What a sub-agent did is a step of its own, and so is a wait by the clock.
+        let named: Vec<(Does, &str)> =
+            steps[3..].iter().map(|step| (step.does, step.title.as_str())).collect();
+        assert_eq!(
+            named,
+            [
+                (Does::Agent, "Started dfs_classics"),
+                (Does::Agent, "dfs_classics finished"),
+                (Does::Run, "sleep 20"),
+            ]
+        );
+        assert_eq!(rows[8].row, Row::note(Noted::Compacted));
+        assert_eq!(rows[9].row, Row::note(Noted::Stopped));
         assert_eq!(events.last(), Some(&Event::Turn(Turn { failed: false })));
     }
 

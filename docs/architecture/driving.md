@@ -41,7 +41,7 @@ A step still running when its turn ends was cut short, as Codex does not end an 
 
 ## Over ACP
 
-Antigravity, as `agy acp`, and the [agents named in Settings](agents.md#agents-named-in-settings) speak ACP. `agent::acp::chat` speaks the [Agent Client Protocol](https://agentclientprotocol.com), version 1: `initialize` with no files and no terminal offered, then `session/new`, `session/resume` where Deck reads the record, or `session/load`, which replays the session, where it cannot.
+Antigravity, as `agy acp`, and the [agents named in Settings](agents.md#agents-named-in-settings) speak ACP. `agent::acp::chat` speaks the [Agent Client Protocol](https://agentclientprotocol.com), version 1: `initialize` with no files and no terminal offered, and forms as the one kind of elicitation taken, then `session/new`, `session/resume` where Deck reads the record, or `session/load`, which replays the session, where it cannot.
 
 `session/update` is read into rows:
 
@@ -52,5 +52,7 @@ Antigravity, as `agy acp`, and the [agents named in Settings](agents.md#agents-n
 The person's own message is told by the driver, as an agent does not repeat it.
 
 `session/request_permission` is an ask: Allow picks the option the agent marks `allow_once`, its `allow_always` one is offered under its own name, and Deny `reject_once`, with what was typed sent after the turn. Settings are the agent's `configOptions` where it offers them, set by `session/set_config_option`, else its modes and models. Antigravity is set to its `auto` mode as its session opens, before anything waiting is sent.
+
+`elicitation/create` in form mode is an ask of questions, one for each field of its `requestedSchema`, in the order the schema requires them; a field is asked by its title, else by the request's own message where it is the only one, and its choices are the schema's `enum` values, its `oneOf` titles, or Yes and No. What is chosen answers `accept` with each field under its own name, a list where the field takes several. A schema with a field to write in, and a URL, are declined at once, as is what was typed in answer, which goes to the agent as a message instead, so it asks in words; a stop cancels what was asked.
 
 A session that cannot be opened ends a turn with the agent's words as a note, as does each prompt after, at once; an agent found again is asked nothing, as a load would replay the session. A prompt sent while one runs waits for its answer, which ends the turn and sends what waited: `cancelled` is a stop, `refusal`, the two limits and an error a note, and an `end_turn` with nothing told a note that says so, as OpenCode 1.14 ended turns its model refused without a word. `interrupt` answers what was asked with `cancelled` and sends `session/cancel`. Any other request of the agent's is refused at once.

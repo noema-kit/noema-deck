@@ -65,6 +65,26 @@ pub(crate) fn question(asked: &Value, many: bool) -> Question {
     }
 }
 
+/// What a call that asks the person asks: the first question, which names
+/// the call, and every question with its options listed under it. Agents
+/// call a question's fields alike, and name an option by itself or by `label`.
+pub(crate) fn asking(questions: &Value) -> Option<(String, String)> {
+    let questions = questions.as_array().filter(|asked| !asked.is_empty())?;
+    let asked = |question: &Value| {
+        let many = question["is_multi_select"] == true || question["multiSelect"] == true;
+        let head =
+            format!("{}{}", word(question, "question"), if many { " (several)" } else { "" });
+        let options = question["options"].as_array().into_iter().flatten();
+        let options = options.map(|option| {
+            let label = option.as_str().map_or_else(|| word(option, "label"), str::to_owned);
+            format!("- {label}")
+        });
+        [head].into_iter().chain(options).collect::<Vec<_>>().join("\n")
+    };
+    let all = questions.iter().map(asked).collect::<Vec<_>>().join("\n\n");
+    Some((word(&questions[0], "question"), all))
+}
+
 /// What an agent said of trouble: the last few lines of it, the oldest first.
 #[derive(Default)]
 pub(crate) struct Said(Vec<String>);
