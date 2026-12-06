@@ -442,9 +442,16 @@ fn stopped(turn: &str) -> Vec<Event> {
     vec![Event::Item(note), Event::Turn(Turn { failed: false })]
 }
 
-/// A note that Codex could not go on, in its own words.
+/// A note that Codex could not go on, in its own words. Codex lets one
+/// process write a thread at a time, so one open in the Codex app or in
+/// another Deck is noted as open elsewhere.
 fn failed(id: &str, said: &str) -> Vec<Event> {
-    let row = Row::Note { note: Noted::Failed, text: said.trim().to_owned() };
+    let note = if said.contains("already has an active writer") {
+        Noted::Elsewhere
+    } else {
+        Noted::Failed
+    };
+    let row = Row::Note { note, text: said.trim().to_owned() };
     vec![Event::Item(Item { id: id.to_owned(), within: None, at: None, row })]
 }
 
@@ -1639,6 +1646,23 @@ mod tests {
         assert_eq!((failed(&told).as_deref(), back.as_str()), (Some(said), ""));
         let (back, told) = live.send("Again", &[]);
         assert_eq!((failed(&told).as_deref(), back.as_str()), (Some(said), ""));
+
+        // A thread another app writes is noted as open there.
+        let mut held = Live::new(Some("t2"), Path::new("/work"));
+        held.hello();
+        let said = "thread t2 already has an active writer";
+        let refused = json!({ "id": "thread:2", "error": { "code": -32600, "message": said } });
+        let (told, _) = held.take(&line(&refused));
+        assert!(
+            matches!(
+                &told[..],
+                [
+                    Event::Item(Item { row: Row::Note { note: Noted::Elsewhere, .. }, .. }),
+                    Event::Turn(_)
+                ]
+            ),
+            "{told:?}"
+        );
 
         // One found again had its thread opened, though what it answered then was not kept,
         // and what it asked and had answered is asked no more.

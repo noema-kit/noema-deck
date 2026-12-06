@@ -4,7 +4,8 @@
 //! socket. While Deck is away, the keeper reads all the program prints, so the
 //! program never waits, and keeps the end of it for Deck to draw again. It
 //! stops the program once that is done: an agent when it reports being done
-//! or falls quiet, a shell when it is back at its prompt.
+//! or falls quiet, a shell when it is back at its prompt. A program put in
+//! the background runs on until it ends or is stopped.
 //!
 //! An agent in its structured mode speaks lines of JSON and wants no
 //! terminal, so the keeper runs it on pipes, and passes on whole lines.
@@ -151,8 +152,12 @@ pub fn keep(
             }
         }
     });
-    let terminal =
-        Arc::new(Terminal { input, master: master.map(Mutex::new), stop: AtomicBool::new(false) });
+    let terminal = Arc::new(Terminal {
+        input,
+        master: master.map(Mutex::new),
+        stop: AtomicBool::default(),
+        background: AtomicBool::default(),
+    });
     let reading = Arc::new(AtomicUsize::new(readers.len()));
     for reader in readers {
         let (kept, reading) = (Arc::clone(&kept), Arc::clone(&reading));
@@ -190,7 +195,9 @@ pub fn keep(
             if Instant::now().duration_since(at) > STOPPING {
                 break;
             }
-        } else if terminal.stop.load(Ordering::Relaxed) || kept.done(pid, &terminal) {
+        } else if terminal.stop.load(Ordering::Relaxed)
+            || (!terminal.background.load(Ordering::Relaxed) && kept.done(pid, &terminal))
+        {
             stopped_at = Some(Instant::now());
             stop();
         }
@@ -281,6 +288,8 @@ struct Terminal {
     input: Sender<Vec<u8>>,
     /// Deck asked for the program to stop.
     stop: AtomicBool,
+    /// Deck put the program in the background, to run on while Deck is away.
+    background: AtomicBool,
 }
 
 impl Terminal {
@@ -300,6 +309,7 @@ impl Terminal {
                 }
             }
             (wire::STOP, _) => self.stop.store(true, Ordering::Relaxed),
+            (wire::BACKGROUND, &[on]) => self.background.store(on != 0, Ordering::Relaxed),
             _ => {}
         }
     }
@@ -320,8 +330,8 @@ struct State {
     chat: Doing,
     /// When the program last printed.
     heard: Instant,
-    /// Deck's connection, numbered so that one replaced by a newer one leaves
-    /// the newer be when it goes.
+    /// Deck's connection, numbered so that one found gone late leaves the
+    /// next be.
     client: Option<(u64, UnixStream)>,
     connections: u64,
     started: Instant,
@@ -359,16 +369,22 @@ impl Kept {
         }
     }
 
-    /// Takes a connection from Deck in place of any earlier one, sends it all
-    /// that was kept, then does what it asks until it goes.
+    /// Takes a connection from Deck, sends it all that was kept, then does
+    /// what it asks until it goes. While another Deck holds the keeper, as
+    /// when a second runs on the same store, the newcomer is told so and let
+    /// go, and the first runs on undisturbed. A Deck that quits closes its
+    /// connection, which the keeper sees at once, so one started again after
+    /// it finds the keeper free.
     fn attach(self: &Arc<Self>, stream: UnixStream, terminal: &Arc<Terminal>) -> io::Result<()> {
         // An accepted socket can take on the listener's not waiting.
         stream.set_nonblocking(false)?;
         let mut listening = stream.try_clone()?;
         let mut writing = stream;
         let mut state = self.state.lock();
-        if let Some((_, earlier)) = state.client.take() {
-            let _ = earlier.shutdown(Shutdown::Both);
+        if state.client.is_some() {
+            drop(state);
+            let _ = wire::write(&mut writing, wire::BUSY, &[]);
+            return writing.shutdown(Shutdown::Both);
         }
         wire::write(&mut writing, wire::HELLO, &self.hello)?;
         for part in state.log.replay().chunks(1 << 20) {

@@ -10,7 +10,7 @@ import { focusFilter, inEditor, saveDoc, showSection, sideKey, toggleSection, to
 import { showChat } from "./chats";
 import { closeCommands, openCommands, setupCommands } from "./commands";
 import { closeNamer } from "./domains";
-import { goToPane, goToTab, goToWaiting, openShell, reopenClosed, showPane, stopPane, tabAt } from "./panes";
+import { goToPane, goToTab, goToWaiting, openShell, reopenClosed, sendAway, showPane, stopPane, tabAt } from "./panes";
 import { closePicker } from "./picker";
 import { tauri } from "./requests";
 import { closeStarter, openStarter } from "./starter";
@@ -41,6 +41,7 @@ const SHORTCUTS: Record<string, () => unknown> = {
   find: () => state.view === "shell" && state.active?.face.find(),
   // A sheet in front closes first; out of the terminal there is no pane to close.
   close_pane: () => closeFront() || (state.view === "shell" && state.active && stopPane(state.active)),
+  background: () => state.view === "shell" && state.active && sendAway(state.active),
   reopen_pane: () => reopenClosed(),
   split_right: () => openShell(undefined, "row"),
   split_down: () => openShell(undefined, "column"),

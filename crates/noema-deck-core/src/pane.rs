@@ -43,7 +43,7 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 pub(crate) use self::environment::{known as known_environment, login as login_environment};
 pub use self::keep::{Kind, run_if_asked as keep_if_asked};
 use self::output::Output;
-pub use self::request::{Fork, Reply, Request, Start};
+pub use self::request::{Fork, Reply, Request, Shell, Start, Stray};
 use crate::agent::{self, Launch};
 
 /// The command that runs the user's own shell in `folder`, as a new terminal
@@ -125,6 +125,8 @@ struct Pane {
     process: Option<u32>,
     /// Where the process was started.
     folder: PathBuf,
+    /// The keeper's name, which finds it again.
+    name: String,
 }
 
 impl Panes {
@@ -176,7 +178,8 @@ impl Panes {
                 connect(&socket, None)?
             }
         };
-        let (pane, first) = join(stream)?;
+        let (pane, first) =
+            join(stream, &name)?.context("The pane's keeper answered another Deck")?;
         // A program's first words may ask the terminal something, which only
         // the terminal can answer, so they go out as any others.
         pane.output.push(&first);
@@ -186,23 +189,63 @@ impl Panes {
 
     /// Finds the keeper named `name` again, as Deck does when it starts after
     /// being quit, and tells it the terminal's size. Answers the pane and what
-    /// the program printed, as much as was kept, or `None` once the keeper has
-    /// gone.
-    pub fn attach(&self, name: &str, rows: u16, cols: u16) -> Result<Option<(PaneId, String)>> {
+    /// the program printed, as much as was kept.
+    pub fn attach(&self, name: &str, rows: u16, cols: u16) -> Result<Attached> {
         let plain = name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
         ensure!(plain && !name.is_empty(), "No pane is named {name:?}");
-        let socket = self.socket(name);
-        let Ok(stream) = UnixStream::connect(&socket) else {
-            // A keeper that was itself stopped leaves its socket behind.
-            let _ = fs::remove_file(&socket);
-            return Ok(None);
+        // This Deck may hold the keeper already, as when its window loads
+        // again, and lets go of it first; or a Deck that has just quit held
+        // it. Either way the keeper sees it let go a moment later.
+        let held = {
+            let mut open = self.open.lock();
+            let id = open.iter().find(|(_, pane)| pane.name == name).map(|(id, _)| *id);
+            id.and_then(|id| open.remove(&id))
         };
-        // One that was stopping takes the connection and leaves with it.
-        let Ok((pane, kept)) = join(stream) else { return Ok(None) };
+        let mine = held.is_some();
+        if let Some(pane) = held {
+            let _ = pane.keeper.lock().shutdown(Shutdown::Both);
+        }
+        let deadline = Instant::now() + Duration::from_secs(if mine { 2 } else { 1 });
+        let socket = self.socket(name);
+        let (pane, kept) = loop {
+            let Ok(stream) = UnixStream::connect(&socket) else {
+                // A keeper that was itself stopped leaves its socket behind.
+                let _ = fs::remove_file(&socket);
+                return Ok(Attached::Gone);
+            };
+            // One that was stopping takes the connection and leaves with it.
+            match join(stream, name) {
+                Ok(Some(joined)) => break joined,
+                Ok(None) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Ok(None) => return Ok(Attached::Elsewhere),
+                Err(_) => return Ok(Attached::Gone),
+            }
+        };
         wire::write(&mut *pane.keeper.lock(), wire::RESIZE, &sized(rows, cols))?;
         let id = self.next();
         self.open.lock().insert(id, pane);
-        Ok(Some((id, String::from_utf8_lossy(&kept).into_owned())))
+        Ok(Attached::Here(id, String::from_utf8_lossy(&kept).into_owned()))
+    }
+
+    /// The shells kept here that no pane holds and `known` does not name, as
+    /// when a list of open panes lost one: each with its keeper's name and
+    /// the folder it started in. Each runs on with no way to reach it until
+    /// it is found again, so Deck finds it again as a shell in the background.
+    /// Agents and chats are left alone, as their keepers stop them once done.
+    #[must_use]
+    pub fn strays(&self, known: &[String]) -> Vec<(String, PathBuf)> {
+        let Ok(mut system) = System::new() else { return Vec::new() };
+        let words = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always);
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, words);
+        let held: Vec<String> = self.open.lock().values().map(|pane| pane.name.clone()).collect();
+        // A keeper started a moment ago may be one this Deck is still joining.
+        let lines = system.processes().values().filter(|process| process.run_time() >= SETTLED);
+        let lines = lines.map(|process| {
+            process.cmd().iter().map(|word| word.to_string_lossy().into_owned()).collect()
+        });
+        strays_in(lines, &self.room, |name| known.iter().chain(&held).any(|other| other == name))
     }
 
     fn next(&self) -> PaneId {
@@ -227,6 +270,12 @@ impl Panes {
 
     pub fn resize(&self, pane: PaneId, rows: u16, cols: u16) -> Result<()> {
         self.tell(pane, wire::RESIZE, &sized(rows, cols))
+    }
+
+    /// Puts the pane's program in the background, where its keeper runs it on
+    /// while Deck is away, or takes it out again.
+    pub fn background(&self, pane: PaneId, on: bool) -> Result<()> {
+        self.tell(pane, wire::BACKGROUND, &[u8::from(on)])
     }
 
     fn tell(&self, pane: PaneId, kind: u8, body: &[u8]) -> Result<()> {
@@ -504,16 +553,69 @@ fn connect(socket: &Path, mut keeper: Option<&mut Child>) -> Result<UnixStream> 
     }
 }
 
+/// How long, in seconds, a keeper runs before it may count as a stray.
+const SETTLED: u64 = 5;
+
+/// The shells among the keepers that `lines`, processes' command lines, run
+/// on a socket in `room`, other than those `claimed`: each keeper's name and
+/// its folder. A keeper's line is `--keep SOCKET KIND ROWS COLS FOLDER ...`.
+fn strays_in(
+    lines: impl Iterator<Item = Vec<String>>,
+    room: &Path,
+    claimed: impl Fn(&str) -> bool,
+) -> Vec<(String, PathBuf)> {
+    // The same folder, however it was named.
+    let room = fs::canonicalize(room).unwrap_or_else(|_| room.to_owned());
+    let mut found: Vec<_> = lines
+        .filter_map(|line| {
+            let [_, flag, socket, kind, _, _, folder, ..] = line.as_slice() else { return None };
+            let socket = Path::new(socket);
+            let name = socket.file_stem()?.to_str()?;
+            let here = socket
+                .parent()
+                .and_then(|at| fs::canonicalize(at).ok())
+                .is_some_and(|at| at == room);
+            let ours = flag == keep::FLAG && here && kind == Kind::Shell.name();
+            (ours && !claimed(name) && socket.exists())
+                .then(|| (name.to_owned(), PathBuf::from(folder)))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// What became of finding a keeper again.
+#[derive(Debug)]
+pub enum Attached {
+    /// The pane, and what its program printed, as much as was kept.
+    Here(PaneId, String),
+    /// Another Deck holds it, and keeps it.
+    Elsewhere,
+    /// It has gone, with its program.
+    Gone,
+}
+
+impl Attached {
+    /// The pane found, if it was.
+    #[must_use]
+    pub fn here(self) -> Option<(PaneId, String)> {
+        if let Self::Here(pane, kept) = self { Some((pane, kept)) } else { None }
+    }
+}
+
 /// Reads a keeper's greeting and all it kept, then copies what follows into
 /// the pane's output, which ends when the keeper goes, as it does once the
-/// program has ended.
-fn join(stream: UnixStream) -> Result<(Pane, Vec<u8>)> {
+/// program has ended. `None` while another Deck holds the keeper.
+fn join(stream: UnixStream, name: &str) -> Result<Option<(Pane, Vec<u8>)>> {
     let mut reader = stream.try_clone()?;
     // A keeper whose program ended at once may have gone already. macOS then
     // refuses to set anything on the socket, and what the keeper sent is
     // still there to read, so a refusal here is no failure.
     let _ = reader.set_read_timeout(Some(Duration::from_secs(10)));
     let (kind, hello) = wire::read(&mut reader).context("The pane's keeper did not answer")?;
+    if kind == wire::BUSY {
+        return Ok(None);
+    }
     let (wire::HELLO, [a, b, c, d, folder @ ..]) = (kind, hello.as_slice()) else {
         bail!("The pane's keeper answered with something else");
     };
@@ -539,7 +641,8 @@ fn join(stream: UnixStream) -> Result<(Pane, Vec<u8>)> {
         written.end();
     });
     let keeper = Arc::new(Mutex::new(stream));
-    Ok((Pane { keeper, output, process: (process != 0).then_some(process), folder }, kept))
+    let process = (process != 0).then_some(process);
+    Ok(Some((Pane { keeper, output, process, folder, name: name.to_owned() }, kept)))
 }
 
 fn size(rows: u16, cols: u16) -> PtySize {
@@ -717,6 +820,34 @@ mod tests {
     }
 
     #[test]
+    fn a_shell_no_pane_claims_is_a_stray_and_other_keepers_are_not() -> Result<()> {
+        let room = tempfile::tempdir()?;
+        let other = tempfile::tempdir()?;
+        for name in ["lost", "kept", "agent"] {
+            fs::write(room.path().join(format!("{name}.sock")), "")?;
+        }
+        fs::write(other.path().join("elsewhere.sock"), "")?;
+        let keeper = |at: &Path, name: &str, kind: &str| {
+            let socket = at.join(format!("{name}.sock")).to_string_lossy().into_owned();
+            ["deck", keep::FLAG, &socket, kind, "24", "80", "/work", "/bin/zsh", "-l"]
+                .map(String::from)
+                .to_vec()
+        };
+        let lines = vec![
+            keeper(room.path(), "lost", "shell"),
+            // One the panes claim, an agent, another store's, one whose socket is gone, and no keeper at all.
+            keeper(room.path(), "kept", "shell"),
+            keeper(room.path(), "agent", "agent"),
+            keeper(other.path(), "elsewhere", "shell"),
+            keeper(room.path(), "gone", "shell"),
+            vec!["/bin/zsh".into(), "-l".into()],
+        ];
+        let found = strays_in(lines.into_iter(), room.path(), |name| name == "kept");
+        assert_eq!(found, [("lost".to_owned(), PathBuf::from("/work"))]);
+        Ok(())
+    }
+
+    #[test]
     fn a_pane_outlives_deck_and_is_found_again_with_what_it_printed() -> Result<()> {
         let (room, panes) = panes()?;
         let working = "printf '\\033]7501;state=working\\007'";
@@ -727,13 +858,19 @@ mod tests {
         drop(panes);
 
         let again = Panes::keeping(room.path().join("keep"), Keeper::Thread);
-        let (pane, kept) = again.attach(&keeper, 30, 100)?.context("the keeper was gone")?;
+        let (_, kept) = again.attach(&keeper, 30, 100)?.here().context("the keeper was gone")?;
         assert!(kept.contains("before"), "{kept:?}");
+        // A second Deck on the same store finds it held, and leaves it to the first.
+        let second = Panes::keeping(room.path().join("keep"), Keeper::Thread);
+        assert!(matches!(second.attach(&keeper, 24, 80)?, Attached::Elsewhere));
+        // The Deck that holds it takes it again, as its window does when it loads again.
+        let (pane, _) =
+            again.attach(&keeper, 30, 100)?.here().context("its own keeper was held")?;
         again.write(pane, b"after\n")?;
         read_until(&again, pane, "got after")?;
         again.close(pane);
         assert!(
-            soon(|| Ok(again.attach(&keeper, 24, 80)?.is_none()))?,
+            soon(|| Ok(matches!(again.attach(&keeper, 24, 80)?, Attached::Gone)))?,
             "the keeper outlived its pane"
         );
         Ok(())
@@ -886,12 +1023,14 @@ mod tests {
             args: vec!["-i".into()],
             env: Vec::new(),
         };
-        // Each pane prints its process number, and the busy shell then runs a command.
+        // Each pane prints its process number, the busy shell then runs a
+        // command, and the last shell waits at its prompt in the background.
         let mut started = Vec::new();
         for (kind, script) in [
             (Kind::Agent, Some("working")),
             (Kind::Agent, Some("blocked")),
             (Kind::Agent, Some("done")),
+            (Kind::Shell, None),
             (Kind::Shell, None),
             (Kind::Shell, None),
         ] {
@@ -905,18 +1044,25 @@ mod tests {
             };
             started.push((pane, keeper, read_pid(&panes, pane)?));
         }
-        let [working, waiting, done, idle, busy] = started.as_slice() else { unreachable!() };
+        let [working, waiting, done, idle, busy, background] = started.as_slice() else {
+            unreachable!()
+        };
         panes.write(busy.0, b"sleep 600\n")?;
+        panes.background(background.0, true)?;
         thread::sleep(Duration::from_millis(300));
         drop(panes);
 
         let gone = |pid: &str| soon(|| Ok(!alive(pid)?));
         assert!(gone(&done.2)?, "an agent that said it was done kept running");
         assert!(gone(&idle.2)?, "a shell at its prompt kept running");
-        for (_, keeper, pid) in [working, waiting, busy] {
-            assert!(alive(pid)?, "a working agent, a waiting one or a busy shell was stopped");
+        for (_, keeper, pid) in [working, waiting, busy, background] {
+            assert!(
+                alive(pid)?,
+                "a working agent, a waiting one, a busy shell or one in the background was stopped"
+            );
             let again = Panes::keeping(room.path().join("keep"), Keeper::Thread);
-            let (pane, _) = again.attach(keeper, 24, 80)?.context("a busy keeper was gone")?;
+            let (pane, _) =
+                again.attach(keeper, 24, 80)?.here().context("a busy keeper was gone")?;
             again.close(pane);
             assert!(gone(pid)?, "closing a found pane left its process running");
         }

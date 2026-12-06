@@ -42,6 +42,8 @@ export interface ChatLent {
   set(name: string, value: string): void;
   /** Ends the session's program in its terminal, so the chat can run it. */
   take(): void;
+  /** Tries again to run a session another app ran: another Deck, or the Codex app. */
+  retry(): void;
   /** Turns the tab to the session's terminal. */
   terminal(): void;
   /** Ends the session and gives its tab back to the shell it was typed in, for one typed there. */
@@ -82,7 +84,7 @@ export interface Chat {
   /** Takes what the agent the chat runs has told. */
   tell(events: ChatEvent[]): void;
   /** Says whether the chat runs the agent, or the session's terminal does, and what an agent that ended said of it. */
-  set(now: { live: boolean; held: boolean; said?: string }): void;
+  set(now: { live: boolean; held: boolean; said?: string; elsewhere?: boolean }): void;
   /** What is typed and not yet sent. */
   draft(): string;
   /** Takes files dropped on it: pictures are attached, and the others mentioned. */
@@ -103,7 +105,7 @@ const EVERY = 1500; // Milliseconds between looks at a record that may have grow
 const EDGE = 240; // How near an end of the transcript counts as at it, in pixels.
 const PINNED = 16; // How far below the top of the view what was sent stands, in pixels.
 const FILLED = 12; // How many rows at the end are filled in at once, more than a screen holds.
-const NOTES = { compacted: "Earlier turns were summarised", stopped: "Stopped", failed: "The agent could not go on", limit: "Reached a limit of your plan", restored: "Files put back" };
+const NOTES = { compacted: "Earlier turns were summarised", stopped: "Stopped", failed: "The agent could not go on", elsewhere: "Open in another app", limit: "Reached a limit of your plan", restored: "Files put back" };
 /** A tool of the browser in Claude's desktop app, and its own name. */
 const BROWSER = /^mcp__(?:remote-devices__)?Claude_Browser__(\w+)$/;
 const SIGNS: Record<Kind, string> = { thought: "thought", read: "file", edit: "edit", run: "shell", search: "search", fetch: "outside", agent: "diff", other: "more" };
@@ -299,6 +301,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   let atEnd = true; // Whether the reader is at the end, where what comes next is followed.
   let live = false; // Whether the chat runs the agent, which then tells the rows itself.
   let held = false; // Whether the session's terminal runs it, so the chat only reads.
+  let elsewhere = false; // Whether another app runs the session, so the chat only reads until it lets go.
   let working = false; // Whether the agent is taking a turn.
   let began = Date.now(); // When the turn it takes began.
   // The time a turn has taken counts up while it shows, without drawing the chat again.
@@ -317,7 +320,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   let woke = false; // Whether the chat has asked for the agent since one last ended.
   /** Starts the agent, once until it ends, unless it runs or the session's terminal has it. */
   const wake = () => {
-    if (live || held || woke) return;
+    if (live || held || woke || elsewhere) return;
     woke = true;
     lent.wake();
   };
@@ -955,6 +958,11 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
         faint.clear();
         continue;
       }
+      // Word that another app runs the session stands in the composer's place, not in the transcript.
+      if ("row" in event && event.row === "note" && event.note === "elsewhere") {
+        elsewhere = true;
+        continue;
+      }
       if (!working) began = Date.now();
       working = true;
       if (event.event === "ask") {
@@ -1186,8 +1194,9 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       waiting.replaceChildren(...queue.map(queued));
     }
     foot.classList.toggle("held", held);
+    foot.classList.toggle("elsewhere", elsewhere && !held);
     const hint = held ? "Its terminal runs this session" : ask?.ask === "question" ? "Or type your answer" : ask?.ask === "plan" ? "What to change, if you keep planning" : ask ? "What to do instead, if you deny" : `Message ${lent.agent}`;
-    composer.set({ held, working, hint });
+    composer.set({ held: held || elsewhere, working, hint });
   }
   // While the session's terminal runs it, a bar says so in the composer's place, with the ways on.
   foot.append(
@@ -1198,6 +1207,19 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       el("span", { className: "what", textContent: "Running in its terminal" }),
       button("show", "Show terminal", "Turn to the terminal", () => lent.terminal()),
       button("take", "Continue here", "End it in the terminal, and go on in the chat", () => lent.take()),
+    ),
+    // While another app runs the session, as Codex's own app says: close it there, try again, or branch off.
+    el(
+      "div",
+      { className: "handed elsewhere" },
+      lent.icon("lock"),
+      el("span", { className: "what" }, el("strong", { textContent: "Open in another app" }), el("span", { textContent: "Close it there to continue here." })),
+      button("retry", "Retry", "Try again to continue here", () => {
+        elsewhere = false;
+        drawFoot();
+        lent.retry();
+      }),
+      lent.fork ? button("branch", "Branch chat", "Start a new chat from this conversation", () => lent.fork?.("", "", composer.values())) : null,
     ),
   );
   if (typed) composer.restore([{ text: typed, pictures: [] }]);
@@ -1298,6 +1320,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
         composer.offer(null);
       }
       ({ live, held } = now);
+      elsewhere = !now.live && (now.elsewhere ?? elsewhere);
       said = now.said ?? said;
       if (ended) {
         woke = false;

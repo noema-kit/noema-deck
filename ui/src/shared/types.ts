@@ -46,7 +46,7 @@ export interface MissingSession extends SessionKey {
 }
 
 /** A pane kept for the next run: a session, or a shell in a folder, with its keeper, which may still run it. */
-export type OpenPane = ({ kind: "session"; session: SessionKey; chat?: boolean; driven?: boolean; draft?: string; shell?: boolean } | { kind: "shell"; folder: string; name: string | null; host?: string | null }) & { keeper?: string | null };
+export type OpenPane = ({ kind: "session"; session: SessionKey; chat?: boolean; driven?: boolean; draft?: string; shell?: boolean } | { kind: "shell"; folder: string; name: string | null; host?: string | null; background?: boolean }) & { keeper?: string | null };
 export type Direction = "row" | "column";
 /**
  * How kept panes tile: a group of tabs, each a pane by its place in `open`,
@@ -137,6 +137,8 @@ export interface PaneReply {
   events?: ChatEvent[]; // What a chat pane's agent told, where a terminal's gives `data`.
   pane?: PaneId;
   keeper?: string; // The name the pane's keeper is found again by.
+  elsewhere?: boolean; // Another Deck holds the pane's keeper, so none opened here.
+  strays?: { keeper: string; folder: string }[]; // Shells whose keepers run with no pane kept for them.
   agent?: Agent; // The agent a shell runs, as typed there.
   light?: boolean; // Whether that agent draws for a light terminal, by its own settings.
   session?: SessionKey;
@@ -339,7 +341,7 @@ export type ChatItem = { id: string; within?: string; at?: number } & (
   | { row: "said"; by: "you" | "agent"; text: string; pictures?: number }
   | { row: "thought"; text: string; took: number | null }
   | ({ row: "step" } & ChatStep)
-  | { row: "note"; note: "compacted" | "stopped" | "failed" | "limit" | "restored"; text?: string }
+  | { row: "note"; note: "compacted" | "stopped" | "failed" | "elsewhere" | "limit" | "restored"; text?: string }
   | { row: "tasks"; tasks: { text: string; state: ChatState }[] }
 );
 

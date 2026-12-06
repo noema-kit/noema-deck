@@ -34,6 +34,7 @@ Tokens on `:root`, per mode under `:root[data-mode="light"]` and `:root[data-mod
 | `--accent`, `--on-accent`, `--accent-line`, `--accent-wash` | The one accent, words on it, its borders, and its tint over an area such as a chosen row. |
 | `--danger`, `--danger-wash` | Refusals, deleting, and a session that waits for you. |
 | `--live`, `--ready`, `--quiet` | A session's state: active, ready, quiet. |
+| `--away` | A shell running in the background. |
 | `--line`, `--field`, `--scrim`, `--shadow` | Hairlines, inputs, the veil behind a sheet, and floating pieces' shadow. |
 | `--primary-fill`, `--primary-ink`, `--primary-line` | The main button. Optional: the accent by default. |
 | `--font-ui`, `--font-mono` | The interface's and the terminals' typefaces. A person's own choice replaces them. Themes name installed typefaces only; Deck bundles none. |

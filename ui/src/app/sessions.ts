@@ -6,7 +6,7 @@ import { copy } from "../side/panel";
 import { menu, menuItem, menuRule } from "../shared/menu";
 import { showChat } from "./chats";
 import { renderList } from "./list";
-import { openSession, showPane, startSession, stopPane } from "./panes";
+import { canSendAway, openSession, sendAway, showPane, startSession, stopPane } from "./panes";
 import { showOutside } from "./requests";
 import { remember } from "./restore";
 import { rename } from "./rows";
@@ -83,6 +83,7 @@ export function sessionMenu(event: MouseEvent, session: Session | undefined, pan
   if (folder && !host) items.push(menuItem("Show folder in Finder", () => showOutside(folder)));
   items.push(menuRule());
   if (domain !== undefined && session) items.push(menuItem("Remove from this domain", () => unassign(domain, session)));
+  if (pane && canSendAway(pane)) items.push(menuItem("Run in background", () => sendAway(pane)));
   if (pane) {
     const close = menuItem("Stop and close", () => stopPane(pane));
     close.classList.add("danger");

@@ -36,7 +36,7 @@ Agents keep every session as a flat history, one list per agent. Deck adds one i
 | **Topic map** | Sessions of every agent in nested domains. Size shows how many, colour how recent. |
 | **Agent-native** | Your agents' own CLIs and records, with your own sign-in. No copies, no wrappers. |
 | **Chat or terminal** | One session, two faces, one key (⇧⌘J). Read any past session as a chat at once. |
-| **Keeps working** | An agent finishes its turn after Deck quits. Tabs come back as you left them. |
+| **Keeps working** | An agent finishes its turn after Deck quits, and a shell in the background runs on. Tabs come back as you left them. |
 | **One window** | Changes, files, served pages, monitor and usage beside the agent. |
 | **Local** | One SQLite file. Passwords in the Keychain only. Nothing installed on hosts. |
 
@@ -49,9 +49,9 @@ Agents keep every session as a flat history, one list per agent. Deck adds one i
 
 | | |
 | --- | --- |
-| **Map** | Nested domains with several parents · recency colours · arrange by depth · drag to assign · a menu per session |
-| **Chat** | Smooth streaming · work folded per reply, with its screenshots · task list · live activity · asks answered in place · `/` commands · `@` files · pictures · fork from any turn · put files back · plan limits |
-| **Terminal** | Tabs and tiles · drag to split · reopened on start · agents' colours follow light and dark · your prompt's colours kept |
+| **Map** | Nested domains with several parents · recency colours · arrange by depth · drag to assign · a menu per session · a command center that remembers |
+| **Chat** | Smooth streaming · work folded per reply, with its screenshots · task list · live activity · asks answered in place · `/` commands · `@` files · pictures · fork from any turn · put files back · plan limits · Codex's citations and thought headings |
+| **Terminal** | Tabs and tiles · drag to split · shells in the background · reopened on start · agents' colours follow light and dark · your prompt's colours kept |
 | **Side panel** | Changes against any base or worktree, with line notes for the agent · Files with Markdown preview and editing · Web for served pages |
 | **Hosts** | Your `ssh` config · one shared connection · Keychain passwords · Claude Code chats and the monitor on a host |
 | **Search** | Titles and everything said, across agents |

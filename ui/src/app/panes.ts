@@ -47,6 +47,11 @@ let serials = 0; // Each pane's own number, which names it in the layout.
  * already has a place.
  */
 export function showPane(pane: Pane, spot: Spot = "tab") {
+  // One in the background takes a tab again, and stops with Deck as any other.
+  if (pane.away) {
+    pane.away = false;
+    paneCall("background", { pane: pane.id, on: false }).catch(() => {});
+  }
   const { how, before = false, target = state.active, at }: Exclude<Spot, string> = typeof spot === "string" ? { how: spot } : spot;
   if (typeof spot !== "string" && target !== pane) unplace(pane);
   place(pane, how, before, target, at);
@@ -219,7 +224,19 @@ export async function launch(pane: TermPane, command: string, args: object) {
       paneCall("close", { pane: reply.pane }).catch(() => {});
       return null;
     }
-    Object.assign(pane, { id: reply.pane, keeper: reply.keeper ?? null, born: Date.now(), light: pane.host ? undefined : light, runs: "terminal", ended: false });
+    // Another Deck runs it: the tab stays, with the keeper's name to ask again by Run again.
+    if (reply.elsewhere) {
+      Object.assign(pane, { keeper: reply.keeper ?? null, elsewhere: true, ended: true });
+      pane.term.write("\x1b[2mOpen in another Deck. Close it there, then Run again.\x1b[0m\r\n");
+      rememberSoon();
+      return null;
+    }
+    // A shell kept in the background has ended since.
+    if (reply.pane === undefined) {
+      closePane(pane);
+      return null;
+    }
+    Object.assign(pane, { id: reply.pane, keeper: reply.keeper ?? null, born: Date.now(), light: pane.host ? undefined : light, runs: "terminal", ended: false, elsewhere: false });
     pane.chat?.set({ live: false, held: true });
     if (reply.note) toast(reply.note);
     // A keeper found again sends what it kept. The questions in it were
@@ -420,6 +437,29 @@ export function goToWaiting() {
   showPane(waiting[(waiting.findIndex((pane) => pane === state.active) + 1) % waiting.length]);
 }
 
+/** Takes `pane`'s tab out of its group, and gives the keys to the tab that comes forward there, or else to the first group's. */
+function untab(pane: Pane) {
+  const group = leafOf(pane)?.leaf;
+  unplace(pane);
+  if (state.active === pane) state.active = (group?.tabs.length ? group.front : groups(state.layout)[0]?.front) ?? null;
+}
+
+/**
+ * Takes a shell's tab away and leaves it running in the background, also
+ * once Deck quits, until it ends or is shown again. The open list keeps it.
+ */
+export function sendAway(pane: Pane) {
+  if (!panes.includes(pane) || !canSendAway(pane)) return;
+  pane.away = true;
+  paneCall("background", { pane: pane.id, on: true }).catch(complain);
+  untab(pane);
+  if (!state.layout && state.view === "shell") show("map");
+  else arrange();
+}
+
+/** Whether `pane` can run in the background: a shell running in its own terminal. */
+export const canSendAway = (pane: Pane) => Boolean(pane.shell && pane.id !== null && !pane.ended && (pane as TermPane).runs === "terminal" && !pane.away);
+
 export function closePane(pane: Pane) {
   if (!panes.includes(pane)) return;
   if (pane.id !== null) {
@@ -433,11 +473,9 @@ export function closePane(pane: Pane) {
   pane.face.close();
   for (const part of [pane.node, pane.tab, pane.tools]) part.remove();
   panes.splice(panes.indexOf(pane), 1);
-  // The tab that comes forward in its group takes the keys, and the map takes over when no pane is left.
-  const group = leafOf(pane)?.leaf;
-  unplace(pane);
-  if (state.active === pane) state.active = (group?.tabs.length ? group.front : groups(state.layout)[0]?.front) ?? null;
-  if (!panes.length && state.view === "shell") show("map");
+  // The map takes over when no tab is left.
+  untab(pane);
+  if (!state.layout && state.view === "shell") show("map");
   else arrange();
 }
 
@@ -458,8 +496,10 @@ async function restart(pane: Pane) {
   }
   if (state.active === pane) state.active = fresh;
   closePane(pane);
+  // One another Deck ran is asked for again, and starts afresh once that one has let it go.
+  const keeper = pane.elsewhere ? pane.keeper : undefined;
   const reply = pane.shell
-    ? await launch(fresh, "shell", { folder: pane.folder, host: pane.host })
-    : await launch(fresh, "open", { session: refOf(session!) });
+    ? await launch(fresh, "shell", { folder: pane.folder, host: pane.host, keeper })
+    : await launch(fresh, "open", { session: refOf(session!), keeper });
   if (reply) follow(fresh);
 }

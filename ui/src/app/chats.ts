@@ -65,6 +65,7 @@ export async function showChat(pane: TermPane, on: boolean) {
         // An agent that takes a setting with its next turn tells it at once.
         set: (setting, value) => pane.runs === "chat" && paneCall("set", { pane: pane.id, setting, value }).then((reply) => reply.events && pane.chat?.tell(reply.events), complain),
         take: () => release(pane).then(() => pane.face.focus()),
+        retry: () => void retry(pane),
         terminal: () => showChat(pane, false),
         quit: pane.shell ? () => quit(pane) : undefined,
         names: here ? async () => (await send<FilesReply>("files", { command: "names", args: { folder } })).names ?? [] : undefined,
@@ -165,9 +166,21 @@ async function release(pane: TermPane) {
   return true;
 }
 
+/**
+ * Tries again to run a chat another app ran. One another Deck holds is asked
+ * for again; a Codex whose thread the Codex app held starts afresh.
+ */
+async function retry(pane: TermPane) {
+  const { id, keeper } = pane;
+  if (id === null) return converse(pane, keeper);
+  letGo(pane);
+  await paneCall("close", { pane: id }).catch(() => {});
+  return converse(pane);
+}
+
 /** Forgets the process a tab ran, with what its chat's agent `said` of it. What followed its output sees that the process is no longer the pane's. */
 function letGo(pane: TermPane, said?: string) {
-  Object.assign(pane, { id: null, keeper: null, asked: false, runs: undefined });
+  Object.assign(pane, { id: null, keeper: null, asked: false, runs: undefined, elsewhere: false });
   pane.status.clear();
   pane.chat?.set({ live: false, held: false, said });
 }
@@ -189,13 +202,19 @@ async function startChat(pane: TermPane, keeper?: string | null) {
   pane.asked = true;
   try {
     const reply = await paneCall("open", { session: refOf(session), rows: pane.term.rows, cols: pane.term.cols, chat: true, keeper });
+    // Another Deck runs it: this one reads the record, and keeps the keeper's name to ask again.
+    if (reply.elsewhere && panes.includes(pane)) {
+      Object.assign(pane, { keeper: reply.keeper ?? keeper ?? null, asked: false, elsewhere: true });
+      pane.chat?.set({ live: false, held: false, elsewhere: true });
+      return false;
+    }
     // A keeper that has gone ran a chat with nothing left to do: one starts when it is told something.
     if (reply.pane === undefined || !panes.includes(pane)) {
       if (reply.pane !== undefined) paneCall("close", { pane: reply.pane }).catch(() => {});
       pane.asked = false;
       return false;
     }
-    Object.assign(pane, { id: reply.pane, keeper: reply.keeper ?? null, born: Date.now(), runs: "chat", ended: false });
+    Object.assign(pane, { id: reply.pane, keeper: reply.keeper ?? null, born: Date.now(), runs: "chat", ended: false, elsewhere: false });
     pane.chat?.set({ live: true, held: false });
     if (reply.events) hear(pane, reply.events);
     rememberSoon();

@@ -13,7 +13,7 @@ use crate::{
     host,
     map::{self, Map, Snapshot},
     model::{Session, SessionKey, folder},
-    pane::{self, Kind, PaneId, Panes, login_environment},
+    pane::{self, Attached, Kind, PaneId, Panes, login_environment},
     search::{Hit, Query, Texts},
     store,
     system::monitor::{self, Monitor, Sample},
@@ -213,23 +213,7 @@ impl Deck {
                 self.converse(&session, (rows, cols), keeper, &mut reply)?;
             }
             pane::Request::Start(start) => self.start(start, &mut reply)?,
-            pane::Request::Shell { folder, beside, host, rows, cols, keeper } => {
-                if let Some(name) = host {
-                    self.shell_on(&name, &folder, (rows, cols), keeper, &mut reply)?;
-                } else if self.found(keeper, rows, cols, &mut reply)? {
-                    let pane = reply.pane.context("A pane was found with no number")?;
-                    reply.folder = Some(folder::label(&self.panes.folder(pane)?));
-                } else {
-                    let working = beside.and_then(|pane| self.panes.folder(pane).ok());
-                    let launch =
-                        pane::shell(&working.unwrap_or_else(|| folder::from_label(&folder)))?;
-                    // A login shell makes its environment from its profile, as
-                    // in a terminal app. Given what the profile already made, it
-                    // would search every folder of `PATH` twice, in another order.
-                    opened_in(&mut reply, self.panes.open(&launch, None, rows, cols, Kind::Shell)?);
-                    reply.folder = Some(folder::label(&launch.folder));
-                }
-            }
+            pane::Request::Shell(shell) => self.open_shell(shell, &mut reply)?,
             pane::Request::Read { pane } => self.read(pane, &mut reply)?,
             pane::Request::Send { pane, text, pictures } => {
                 let (line, told) =
@@ -252,6 +236,13 @@ impl Deck {
             }
             pane::Request::Write { pane, data } => self.panes.write(pane, data.as_bytes())?,
             pane::Request::Resize { pane, rows, cols } => self.panes.resize(pane, rows, cols)?,
+            pane::Request::Background { pane, on } => self.panes.background(pane, on)?,
+            pane::Request::Strays { known } => {
+                let found = self.panes.strays(&known).into_iter();
+                let found =
+                    found.map(|(keeper, at)| pane::Stray { keeper, folder: folder::label(&at) });
+                reply.strays = Some(found.collect());
+            }
             pane::Request::Close { pane } => {
                 self.chats.lock().remove(&pane);
                 self.panes.close(pane);
@@ -361,7 +352,11 @@ impl Deck {
             // The host's own title for it may be newer than Deck's.
             self.follow_title(session.clone());
         }
-        if !self.found(keeper, rows, cols, reply)? {
+        let found = self.found(keeper, rows, cols, reply)?;
+        if found == Found::Elsewhere {
+            return Ok(());
+        }
+        if found == Found::Not {
             let (launch, host) = {
                 let map = self.map.lock();
                 let session = map.session(&session).context("That session is no longer listed")?;
@@ -385,19 +380,58 @@ impl Deck {
         Ok(())
     }
 
-    /// Opens a shell on the host called `name`, in `folder` there. Its keeper
-    /// may still hold the connection, and else `ssh` opens it again.
+    /// Opens a shell as [`pane::Request::Shell`] asks: one put in the
+    /// background is found again, or has ended, and one another Deck holds is
+    /// left to it.
+    fn open_shell(&self, shell: pane::Shell, reply: &mut pane::Reply) -> Result<()> {
+        let pane::Shell { folder, beside, host, rows, cols, keeper, kept_only } = shell;
+        let found = self.found(keeper, rows, cols, reply)?;
+        let open = found == Found::Not && !kept_only;
+        match (host, found) {
+            (_, Found::Elsewhere) => {}
+            (Some(name), _) => self.shell_on(&name, &folder, (rows, cols), open, reply)?,
+            (None, Found::Here) => {
+                let pane = reply.pane.context("A pane was found with no number")?;
+                reply.folder = Some(folder::label(&self.panes.folder(pane)?));
+            }
+            (None, Found::Not) if open => self.shell_here(&folder, beside, (rows, cols), reply)?,
+            (None, Found::Not) => {}
+        }
+        Ok(())
+    }
+
+    /// Opens a shell on this machine in `folder`, or where the pane `beside` works now.
+    fn shell_here(
+        &self,
+        folder: &str,
+        beside: Option<PaneId>,
+        (rows, cols): (u16, u16),
+        reply: &mut pane::Reply,
+    ) -> Result<()> {
+        let working = beside.and_then(|pane| self.panes.folder(pane).ok());
+        let launch = pane::shell(&working.unwrap_or_else(|| folder::from_label(folder)))?;
+        // A login shell makes its environment from its profile, as in a
+        // terminal app. Given what the profile already made, it would search
+        // every folder of `PATH` twice, in another order.
+        opened_in(reply, self.panes.open(&launch, None, rows, cols, Kind::Shell)?);
+        reply.folder = Some(folder::label(&launch.folder));
+        Ok(())
+    }
+
+    /// Answers the folder of a shell on the host called `name`, in `folder`
+    /// there, and opens it with `ssh` when `open`, as its keeper no longer
+    /// holds the connection.
     fn shell_on(
         &self,
         name: &str,
         folder: &str,
         (rows, cols): (u16, u16),
-        keeper: Option<String>,
+        open: bool,
         reply: &mut pane::Reply,
     ) -> Result<()> {
         let host = self.map.lock().host(name)?;
         let folder = host.folder_for(folder);
-        if !self.found(keeper, rows, cols, reply)? {
+        if open {
             let launch = host::shell(&host, folder)?;
             reply.note = host::sign_in(&host);
             opened_in(
@@ -458,7 +492,8 @@ impl Deck {
         };
         let mut driver = session.agent.behaviour().driver(Some(&session.id), &launch.folder);
         let kept = keeper.is_some();
-        if self.found(keeper, size.0, size.1, reply)? {
+        let found = self.found(keeper, size.0, size.1, reply)?;
+        if found == Found::Here {
             // What the agent replied to before is told again, and answers to it are not.
             // Rows that are not the record's are left to it, which tells them too.
             let retells = driver.retells();
@@ -470,6 +505,7 @@ impl Deck {
                 .collect()
             });
         } else if kept {
+            // One gone has nothing left to do, and one another Deck holds runs there.
             return Ok(());
         } else {
             let opened =
@@ -623,18 +659,27 @@ impl Deck {
     }
 
     /// Finds a pane's keeper again, if one is named and is still there, and
-    /// answers with the pane and what its program printed, as kept.
+    /// answers with the pane and what its program printed, as kept. One that
+    /// another Deck holds is left to it, and the reply says so.
     fn found(
         &self,
         keeper: Option<String>,
         rows: u16,
         cols: u16,
         reply: &mut pane::Reply,
-    ) -> Result<bool> {
-        let Some(name) = keeper else { return Ok(false) };
-        let Some((pane, kept)) = self.panes.attach(&name, rows, cols)? else { return Ok(false) };
-        (reply.pane, reply.keeper, reply.data) = (Some(pane), Some(name), Some(kept));
-        Ok(true)
+    ) -> Result<Found> {
+        let Some(name) = keeper else { return Ok(Found::Not) };
+        Ok(match self.panes.attach(&name, rows, cols)? {
+            Attached::Here(pane, kept) => {
+                (reply.pane, reply.keeper, reply.data) = (Some(pane), Some(name), Some(kept));
+                Found::Here
+            }
+            Attached::Elsewhere => {
+                (reply.keeper, reply.elsewhere) = (Some(name), Some(true));
+                Found::Elsewhere
+            }
+            Attached::Gone => Found::Not,
+        })
     }
 }
 
@@ -644,6 +689,15 @@ fn resume_on(host: &host::Host, session: &Session) -> Result<agent::Launch> {
     let folder = session.folder.as_deref().and_then(Path::to_str).unwrap_or("~");
     let command = agent::claude::on_host(agent::claude::resume_args(&session.key.id));
     host::running(host, folder, &command)
+}
+
+/// Whether a pane's keeper was found again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Found {
+    Here,
+    /// Another Deck holds it.
+    Elsewhere,
+    Not,
 }
 
 /// Answers with a new pane and its keeper's name.

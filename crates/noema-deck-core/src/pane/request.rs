@@ -37,21 +37,7 @@ pub enum Request {
     /// Run the user's own shell in a folder, in a new pane, or where the pane
     /// `beside` works now, as a terminal's new tab starts where the last one
     /// is. Answered with the pane's ID, its keeper's name and the folder.
-    Shell {
-        folder: String,
-        #[serde(default)]
-        beside: Option<PaneId>,
-        /// The host to open the shell on, over SSH: one Deck knows by name,
-        /// or an address. `folder` is then a folder there, or empty for the
-        /// one kept for the host.
-        #[serde(default)]
-        host: Option<String>,
-        rows: u16,
-        cols: u16,
-        /// As for [`Request::Open`].
-        #[serde(default)]
-        keeper: Option<String>,
-    },
+    Shell(Shell),
     /// Wait for output. Answered with it, and whether the process has ended.
     Read {
         pane: PaneId,
@@ -106,6 +92,19 @@ pub enum Request {
     Close {
         pane: PaneId,
     },
+    /// Run the pane's process on while Deck is away, until it ends or the
+    /// pane is closed, or no longer.
+    Background {
+        pane: PaneId,
+        on: bool,
+    },
+    /// The shells whose keepers still run though no pane holds them and
+    /// `known`, the keepers of the panes kept open, does not name. Answered
+    /// with `strays`.
+    Strays {
+        #[serde(default)]
+        known: Vec<String>,
+    },
     /// Find which of `paths`, as the pane's text writes them, name a file or a
     /// folder, from where its process works. Answered with each one's full
     /// path, or null.
@@ -150,6 +149,28 @@ pub enum Request {
         pane: PaneId,
         session: SessionKey,
     },
+}
+
+/// What [`Request::Shell`] opens.
+#[derive(Debug, Deserialize)]
+pub struct Shell {
+    pub folder: String,
+    #[serde(default)]
+    pub beside: Option<PaneId>,
+    /// The host to open the shell on, over SSH: one Deck knows by name, or an
+    /// address. `folder` is then a folder there, or empty for the one kept for
+    /// the host.
+    #[serde(default)]
+    pub host: Option<String>,
+    pub rows: u16,
+    pub cols: u16,
+    /// As for [`Request::Open`].
+    #[serde(default)]
+    pub keeper: Option<String>,
+    /// Only find `keeper` again: a shell that has ended opens no new one, and
+    /// is answered with no pane.
+    #[serde(default)]
+    pub kept_only: bool,
 }
 
 /// What [`Request::Start`] starts.
@@ -199,6 +220,12 @@ pub struct Reply {
     /// The name of a new or found pane's keeper.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keeper: Option<String>,
+    /// Shells no pane holds: each keeper's name and its folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strays: Option<Vec<Stray>>,
+    /// Another Deck holds the pane's keeper, so this one opened none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elsewhere: Option<bool>,
     /// The agent a shell runs, as typed there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<Agent>,
@@ -224,4 +251,11 @@ pub struct Reply {
     /// Something to tell the person about the pane that opened.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+/// A shell whose keeper runs on with no pane to hold it.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Stray {
+    pub keeper: String,
+    pub folder: String,
 }

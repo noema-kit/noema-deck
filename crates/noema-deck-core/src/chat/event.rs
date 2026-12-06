@@ -106,6 +106,8 @@ pub enum Noted {
     Stopped,
     /// The agent could not go on.
     Failed,
+    /// Another app runs the session, so this one cannot go on until it lets go.
+    Elsewhere,
     /// The agent nears a limit of the person's plan, or reached it.
     Limit,
     /// The files were put back as they were before a message; the text names them.

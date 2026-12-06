@@ -53,7 +53,7 @@ export function tick() {
     const waiting = mood === "blocked" ? waits(pane.status.now!) : "";
     for (const dot of pane.dots) {
       dot.className = `dot ${mood}`;
-      dot.parentElement!.title = waiting;
+      dot.parentElement!.title = waiting || (pane.away ? "Running in the background" : "");
     }
     // Its tab says the same.
     pane.mood.className = `dot ${mood}`;

@@ -13,7 +13,7 @@ import type { ILink, Terminal } from "@xterm/xterm";
 import { mac } from "../shared/keys";
 import { look } from "../settings/theme";
 import { recolourText, turned } from "../terminal/turn";
-import type { FilesReply, PaneReply, Snapshot } from "../shared/types";
+import type { ChatReply, FilesReply, PaneReply, Snapshot } from "../shared/types";
 import { coreOf } from "../terminal/xterm";
 
 /** The page itself, for the screenshot script. */
@@ -1228,6 +1228,39 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one(".close", again.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
+  ["a shell run in the background leaves its tab, runs on after Deck quits, and takes a tab again", async () => {
+    $("new-shell").click();
+    await until("a shell", () => panes.at(-1)?.id != null);
+    const first = newest();
+    typeIn(first.term.textarea!, "clear; echo serving-$((6*7)); sleep 600\r");
+    await until("the service", () => screenText(first).includes("serving-42"));
+    // Sooner, the pane would end as one whose program failed at once, and stay.
+    await sleep(timing.linger);
+    first.tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+    expect(offered().includes("Run in background,Stop and close"), `the shell's menu offered ${offered()}`);
+    choose("Run in background");
+    const row = () => all(".node", $("open-list")).find((node) => one(".title", node).textContent === "Shell");
+    const away = () => row()?.classList.contains("away") && getComputedStyle(one("svg", row()!)).color !== getComputedStyle(one(".title", row()!)).color;
+    await until("the shell in the background", () => !first.tab.isConnected && $("shell").hidden && away());
+    const kept = async (background: boolean) => {
+      const { open, layout } = (await snapshot()).panes;
+      const [item] = open;
+      return open.length === 1 && item.kind === "shell" && !!item.background === background && (layout === null) === background ? open : null;
+    };
+    const open = await until("it kept without a tab", () => kept(true));
+
+    // As when Deck starts again: its keeper ran it on, and it stays in the background.
+    state.snapshot.panes = { open, layout: null };
+    void reopen();
+    await until("the shell found again", () => panes.at(-1) !== first && newest().id != null && !panes.includes(first));
+    const again = newest();
+    expect(again.away && !again.tab.isConnected && $("shell").hidden && away(), "the shell found again took a tab");
+    row()!.click();
+    await until("its tab again", () => again.tab.isConnected && !again.away && !$("shell").hidden && screenText(again).includes("serving-42"));
+    await until("it kept as a tab", () => kept(false));
+    one(".close", again.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
   ["a program that draws its own screen scrolls as far as the wheel turns, and ⌘W and ⇧⌘T close and reopen", async () => {
     expect(!key("t", { metaKey: true }), "⌘T opened no shell");
     await until("a shell", () => panes.at(-1)?.id != null);
@@ -1801,6 +1834,20 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     asChat.click();
     await until("the chat again", () => !chat.closest<HTMLElement>(".chat")!.hidden && pane.body.hidden);
     expect((await snapshot()).panes.open.some((kept) => kept.kind === "session" && kept.chat), "the tab was not kept as a chat");
+    // An agent found running after Deck quit tells again all it printed since it started, earlier turns among it, which go above the record's last turn already shown.
+    const [agent, id] = pane.key!.split("/");
+    const { events } = await send<ChatReply>("chat", { command: "read", args: { session: { agent, id } } });
+    pane.chat!.tell([{ event: "item", id: "earlier", row: "said", by: "agent", text: "Said before" }, ...events, { event: "turn", failed: false }]);
+    await until("the earlier turn above the last", () => chat.firstElementChild?.textContent === "Said before" && rows() === "reply,you,work,reply,turn");
+    // Word that another app runs the session takes the composer's place, not a row, and Retry gives it back.
+    const foot = one(".foot", pane.chat!.node);
+    pane.chat!.set({ live: false, held: false });
+    pane.chat!.tell([{ event: "item", id: "held", row: "note", note: "elsewhere", text: "thread t already has an active writer" }, { event: "turn", failed: true }]);
+    const bar = one(".handed.elsewhere", foot);
+    expect(foot.classList.contains("elsewhere") && getComputedStyle(bar).display === "flex" && getComputedStyle(one(".composer", foot)).display === "none", "the chat run elsewhere kept its composer");
+    expect(rows() === "reply,you,work,reply,turn" && bar.textContent!.includes("Open in another app"), `the chat run elsewhere showed ${rows()}`);
+    one(".retry", bar).click();
+    expect(!foot.classList.contains("elsewhere"), "Retry left the chat run elsewhere");
     $("changes-close").click();
     $("files-close").click();
     one(".close", pane.tab).click();

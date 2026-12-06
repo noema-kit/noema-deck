@@ -405,6 +405,7 @@ input:not([type="checkbox"]):focus-visible, select:focus-visible { outline: none
 .node.leaf .title { color: color-mix(in srgb, var(--ink) 78%, var(--muted)); }
 .node.leaf.current .title, .node.leaf:hover .title { color: var(--ink); }
 .node.leaf .kind svg { width: 15px; height: 15px; opacity: 0.8; }
+.node.leaf.away .kind svg { color: var(--away); opacity: 1; }
 /* A sign carries a mark in its corner: an agent's, how its session is doing, and a host's, that a connection to it is open. */
 .kind { position: relative; }
 .kind .dot { position: absolute; right: -2px; bottom: 0; box-shadow: 0 0 0 1.5px var(--surface); }
@@ -1121,8 +1122,12 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 
 /* While the session's terminal runs it: a bar that says so in the composer's place. */
 .chat .handed { display: none; align-items: center; gap: 8px; min-height: 52px; padding: 8px 8px 8px 16px; border: 1px solid var(--lift-edge); border-radius: 16px; background: var(--lift); box-shadow: var(--lift-shade); color: var(--muted); font-size: 13px; }
-.chat .foot.held .handed { display: flex; }
-.chat .foot.held .composer { display: none; }
+.chat .foot.held .handed:not(.elsewhere), .chat .foot.elsewhere .handed.elsewhere { display: flex; }
+.chat .foot:is(.held, .elsewhere) .composer { display: none; }
+/* Open in another app: what to do in two lines, then the ways on. */
+.chat .handed.elsewhere { gap: 12px; padding-left: 18px; }
+.chat .handed.elsewhere .what { display: grid; gap: 2px; }
+.chat .handed.elsewhere strong { color: var(--ink); font-weight: 600; }
 .chat .handed > svg { flex: none; width: 16px; height: 16px; color: var(--quiet); }
 .chat :is(.sign, .handed) > svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .chat .handed .what { flex: 1; min-width: 0; }

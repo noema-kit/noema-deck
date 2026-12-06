@@ -11,7 +11,7 @@ import { arrangeParts, partsFrom } from "./app/list";
 import { tick } from "./app/moods";
 import { contextOf, openSession, openShell, showPane } from "./app/panes";
 import { paneCall, send, showOutside, tauri } from "./app/requests";
-import { reopen } from "./app/restore";
+import { findStrays, reopen } from "./app/restore";
 import { paneName, readable } from "./app/sessions";
 import { run } from "./app/snapshot";
 import { fitStarter, openStarter } from "./app/starter";
@@ -191,7 +191,8 @@ labelKeys();
 show("map");
 restoreSide();
 if ((await run("snapshot")) && map.fresh) fit();
-await reopen();
+// Once the panes kept are found again, so are shells no pane was kept for.
+reopen().then(findStrays);
 // The chat and its Markdown load once the window has settled, so the first chat opens as fast as the next.
 setTimeout(() => import("./chat/chat").then(() => import("./markdown/markdown")).catch(() => {}), 2000);
 

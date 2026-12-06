@@ -30,6 +30,7 @@
   --live: #7d9474;
   --ready: #b08d55;
   --quiet: #a7b2c0;
+  --away: #8a7fa6;
   --line: rgb(44 53 66 / 0.11);
   --field: rgb(44 53 66 / 0.04);
   --scrim: rgb(44 53 66 / 0.22);
@@ -60,6 +61,7 @@
   --live: #9db394;
   --ready: #d2b17c;
   --quiet: #5c6574;
+  --away: #aca2c6;
   --line: rgb(208 218 232 / 0.075);
   --field: rgb(208 218 232 / 0.045);
   --scrim: rgb(6 8 11 / 0.6);

@@ -78,6 +78,9 @@ pub enum OpenPane {
         host: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         keeper: Option<String>,
+        /// Whether it runs in the background, with no tab, until it ends.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        background: bool,
     },
 }
 
@@ -465,13 +468,15 @@ mod tests {
                 folder: "~/work".into(),
                 name: Some("Build".into()),
                 host: None,
-                keeper: None,
+                keeper: Some("19a-3".into()),
+                background: true,
             },
             OpenPane::Shell {
                 folder: "~".into(),
                 name: None,
                 host: Some("lab".into()),
                 keeper: None,
+                background: false,
             },
         ];
         // Two tabs beside a pane kept before Deck had tabs.

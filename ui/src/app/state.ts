@@ -27,6 +27,8 @@ export interface Pane {
   shell?: boolean; // Whether it runs the login shell, which may run an agent typed at its prompt.
   name?: string; // What a shell was renamed to.
   host?: string; // The host it runs on, over SSH. This machine when none.
+  away?: boolean; // Whether it runs in the background, with no tab.
+  elsewhere?: boolean; // Whether another Deck runs it, so this one only shows it until that one lets go.
   node: HTMLElement; // Its body, which shows while its tab is in front.
   face: Face; // What fills its body.
   tab: HTMLElement; // Its tab in its group's strip.

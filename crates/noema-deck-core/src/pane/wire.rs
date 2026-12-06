@@ -9,12 +9,17 @@ pub const INPUT: u8 = b'i';
 pub const RESIZE: u8 = b'r';
 /// Stop the program, and with it the keeper.
 pub const STOP: u8 = b's';
+/// Keep the program running while Deck is away, with one byte: 1 to keep it
+/// on, 0 to let it stop once done, as before.
+pub const BACKGROUND: u8 = b'b';
 /// The program's process number in four bytes, then the folder it started in.
 pub const HELLO: u8 = b'h';
 /// What the program printed.
 pub const OUTPUT: u8 = b'o';
 /// All that was kept has been sent, and what follows is new.
 pub const LIVE: u8 = b'l';
+/// Another Deck holds the keeper, which sends nothing more and lets go.
+pub const BUSY: u8 = b'x';
 
 /// The longest frame either side takes.
 const LONGEST: usize = 16 << 20;

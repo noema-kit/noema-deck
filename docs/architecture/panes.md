@@ -11,7 +11,7 @@ A pane runs one command on a pseudoterminal: an agent on a session, or the user'
 
 A keeper is Deck's own program started again with `--keep`, in a process group of its own, so a Control-C where Deck was started stops Deck alone. It runs the command and listens on a socket in `keep/` beside the store, a folder only the user can open, since whoever reaches a keeper can type into what it runs.
 
-Deck connects at once and stays connected; frames carry what is typed, the terminal's size and the word to stop one way, and what the program prints the other. Typing waits in a queue in the keeper, so a program that stops reading holds up neither a new size nor a stop. A program that ends at once may take its keeper with it before Deck has joined: macOS then refuses to set anything on the socket, which is no failure, as what the keeper sent is still there to read.
+Deck connects at once and stays connected; frames carry what is typed, the terminal's size, the word to stop and whether to run on in the background one way, and what the program prints the other. Typing waits in a queue in the keeper, so a program that stops reading holds up neither a new size nor a stop. A program that ends at once may take its keeper with it before Deck has joined: macOS then refuses to set anything on the socket, which is no failure, as what the keeper sent is still there to read.
 
 ### On pipes
 
@@ -27,11 +27,21 @@ Typed and printed streams go in frames of a megabyte at most, so a line holding 
 
 ### Deck away
 
-When Deck quits or crashes, its connections close and the keeper reads on, so the program never waits on a full terminal. It stops the program once that is done: an agent when its last report says idle, done or failed, or when it reports nothing and has printed nothing for a minute, or says it works and has printed nothing for ten; a shell when it has the terminal back, at its prompt. One blocked on the person waits on. Until Deck first connects, the keeper waits up to thirty seconds before counting it away.
+When Deck quits or crashes, its connections close and the keeper reads on, so the program never waits on a full terminal. It stops the program once that is done: an agent when its last report says idle, done or failed, or when it reports nothing and has printed nothing for a minute, or says it works and has printed nothing for ten; a shell when it has the terminal back, at its prompt. One blocked on the person waits on, and one put in the background, by a frame of its own, runs until it ends or its pane is closed. Until Deck first connects, the keeper waits up to thirty seconds before counting it away.
 
 ### Found again
 
 Each pane is kept for the next run with its keeper's name. At the next start Deck connects to each keeper still there and the page draws what it kept: the first 64 KB the program printed, which set the terminal up, and the last 4 MB. A chat's are cut at line ends, so its driver reads only whole lines, and takes its agent as greeted and its session as open, as their first answers may be gone. The answers xterm.js gives to the questions in it are dropped, as the program had them long ago and would take them for typing. A keeper that has gone leaves the pane to start again on its session, as before keepers.
+
+A shell in the background is kept with no place in the layout, and is only found again: once its keeper has gone it is dropped, and no new shell starts.
+
+### One Deck at a time
+
+A keeper answers one Deck. While one holds it, as when a second Deck runs on the same store, a newcomer is answered `busy` and let go, and opens nothing in its place; its tab shows the record until Run again or Retry finds the keeper free. A newcomer asks again for a second first, for a Deck that has just quit, and a Deck whose window loads again lets go of its own hold.
+
+### Strays
+
+Once the kept panes are found again, Deck reads the running processes' command lines for keepers of shells in `keep/` that no pane names, and finds each again as a shell in the background, so none runs out of reach. One started in the last five seconds is left out, as Deck may still be joining it. Agents and chats are left alone: their keepers stop them once done.
 
 ### Ending
 

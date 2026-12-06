@@ -59,6 +59,8 @@ function sessionNode(session: Listed, pane: Pane | undefined, depth: number, dom
     tools.append(button("close", icon("close"), "Remove from this domain", () => unassign(domain, listed)));
   }
   row.classList.toggle("current", Boolean(pane) && state.view === "shell" && shown.includes(pane!));
+  // A shell in the background takes its own colour, and says so to the pointer.
+  row.classList.toggle("away", Boolean(pane?.away));
   const open = () => (pane ? showPane(pane) : openSession(listed));
   clicks(row, open, () => rename(title, apply));
   carriable(row, () => (pane ? { pane, session: sessionByKey(pane.key) } : { session: listed }));

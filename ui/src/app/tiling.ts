@@ -211,8 +211,8 @@ const shape = (node: Tile | null, tabs = true): string =>
 
 /** Puts the groups on screen as the layout tiles them, each showing the tab in front, and keeps the rest running behind it. */
 export function arrange() {
-  // A pane in no group, as one a failed layout left out, becomes a tab of the first.
-  for (const pane of panes) if (!leafOf(pane)) place(pane, "tab", false, null);
+  // A pane in no group, as one a failed layout left out, becomes a tab of the first, unless it runs in the background.
+  for (const pane of panes) if (!leafOf(pane) && !pane.away) place(pane, "tab", false, null);
   const all = groups(state.layout);
   shown.splice(0, shown.length, ...all.map((group) => group.front));
   const now = shape(state.layout);

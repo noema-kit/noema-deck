@@ -4,6 +4,7 @@
 import type { Layout } from "../shared/types";
 import { converse, showChat } from "./chats";
 import { addPane, launch, paneFor } from "./panes";
+import { paneCall } from "./requests";
 import { run } from "./snapshot";
 import { keyOf, panes, refOf, sessionByKey, state, type TermPane } from "./state";
 import { follow } from "./terminal";
@@ -42,8 +43,8 @@ export function remember() {
     // A shell that runs an agent typed there is kept as the shell, which its keeper runs.
     const item =
       session && !(pane.shell && chat.runs !== "chat")
-        ? { kind: "session", session: refOf(session), ...(chat.reads && { chat: true }), ...(chat.runs === "chat" && { driven: true }), ...(draft && { draft }), ...(pane.shell && { shell: true }) }
-        : { kind: "shell", folder: pane.folder, name: pane.name ?? null, ...(pane.host && { host: pane.host }) };
+        ? { kind: "session", session: refOf(session), ...(chat.reads && { chat: true }), ...((chat.runs === "chat" || (chat.elsewhere && chat.reads)) && { driven: true }), ...(draft && { draft }), ...(pane.shell && { shell: true }) }
+        : { kind: "shell", folder: pane.folder, name: pane.name ?? null, ...(pane.host && { host: pane.host }), ...(pane.away && { background: true }) };
     return { ...item, keeper: pane.keeper };
   });
   // A group keeps the tabs that can open again, and goes when none can.
@@ -70,12 +71,16 @@ export function rememberSoon() {
 /** Opens the panes that were open when Deck last stopped, tiled as they were, behind the map. */
 export async function reopen() {
   const { open, layout: saved } = state.snapshot.panes;
+  const waits: Promise<unknown>[] = []; // The panes being found again, which are asked for before strays are.
   remembered = JSON.stringify(state.snapshot.panes);
   const opened = open.map((item) => {
     if (item.kind === "shell") {
       const host = item.host ?? undefined;
-      const pane = Object.assign(addPane(item.name ?? host ?? "Shell", item.folder, null, undefined, host), { shell: true, name: item.name ?? undefined });
-      return { pane, command: "shell", args: { folder: item.folder, keeper: item.keeper, host } };
+      // One in the background runs on, tabless, unless it has ended.
+      if (item.background && !item.keeper) return null;
+      const pane = Object.assign(addPane(item.name ?? host ?? "Shell", item.folder, null, undefined, host), { shell: true, name: item.name ?? undefined, away: item.background });
+      if (pane.away) pane.node.remove();
+      return { pane, command: "shell", args: { folder: item.folder, keeper: item.keeper, host, kept_only: item.background } };
     }
     const session = sessionByKey(keyOf(item.session));
     if (!session) return null;
@@ -85,7 +90,7 @@ export async function reopen() {
     // A session at work when Deck quit may still be: its keeper is found
     // again, as its terminal's program or as its chat's. One that was only
     // read has no keeper, and runs nothing now either.
-    if (item.driven) converse(pane, item.keeper);
+    if (item.driven) waits.push(converse(pane, item.keeper));
     return { pane, command: item.driven || item.shell || (item.chat && !item.keeper) ? null : "open", args: { session: refOf(session), keeper: item.keeper } };
   });
   // Turns the saved layout back into groups, leaving out the panes that could
@@ -100,6 +105,27 @@ export async function reopen() {
   arrange();
   for (const { pane, command, args } of opened.filter((item) => item !== null)) {
     // A shell found again may still run an agent typed there.
-    if (command) launch(pane, command, args).then((reply) => reply && (follow(pane), watchTyped(pane, "\r")));
+    if (command) waits.push(launch(pane, command, args).then((reply) => reply && (follow(pane), watchTyped(pane, "\r"))));
   }
+  return Promise.allSettled(waits);
+}
+
+/**
+ * Finds again the shells whose keepers run on though no pane was kept for
+ * them, as when the list of open panes lost one, and puts each in the
+ * background, where it can be shown or stopped.
+ */
+export async function findStrays() {
+  const known = state.snapshot.panes.open.flatMap((item) => item.keeper ?? []);
+  const strays = (await paneCall("strays", { known }).catch(() => null))?.strays ?? [];
+  for (const { keeper, folder } of strays) {
+    const pane = Object.assign(addPane("Shell", folder, null), { shell: true, away: true });
+    pane.node.remove();
+    launch(pane, "shell", { folder, keeper, kept_only: true }).then((reply) => {
+      if (!reply) return;
+      follow(pane);
+      paneCall("background", { pane: pane.id, on: true }).catch(() => {});
+    });
+  }
+  if (strays.length) rememberSoon();
 }

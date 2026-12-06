@@ -55,7 +55,7 @@ fn a_keeper_runs_on_when_deck_lets_go_and_is_found_again() -> Result<()> {
     ensure!(alive(pid)?, "the program stopped with Deck");
 
     let again = Panes::new(keep, program);
-    let (pane, kept) = again.attach(&keeper, 30, 100)?.context("the keeper was gone")?;
+    let (pane, kept) = again.attach(&keeper, 30, 100)?.here().context("the keeper was gone")?;
     ensure!(kept.contains("pid="), "{kept:?}");
     again.write(pane, b"back\n")?;
     read_until(&again, pane, "got back")?;
