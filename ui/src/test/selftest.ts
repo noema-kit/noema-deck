@@ -2177,7 +2177,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("that turn stopped", () => !asked(chat) && one(".go", chat).title === "Send");
 
     // The agent's model and effort are one chip, as in Claude's desktop app, its effort a row of the model's menu,
-    // and its mode another; each shows a change once the agent has made it.
+    // and its mode another. A model or effort shows at once and goes with the next message; a mode once the agent has it.
     const item = (label: string) => until(`the choice ${label}`, () => all(".side-menu .item").find((item) => one(".label", item).textContent === label));
     const choose = async (setting: string, label: string) => {
       one(`.composer [data-setting="${setting === "effort" ? "model" : setting}"]`, chat).click();
@@ -2200,6 +2200,15 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     // ⇧⇥ turns to the agent's next mode, and ↑ in an empty box brings back what was sent last.
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
     await until("the next mode", () => runsWith(chat).startsWith("Opus 5.5,High,") && !runsWith(chat).endsWith(",Plan"));
+    // The next message takes them to the agent before its turn, which then runs with them, as the agent tells after it.
+    await choose("model", "Fable 5.2");
+    await until("the model chosen, before any turn", () => runsWith(chat).startsWith("Fable 5.2,High,"));
+    tell(chat, "Last");
+    await until("the agent's question", () => asked(chat));
+    press("Escape");
+    await until("that turn stopped", () => !asked(chat) && one(".go", chat).title === "Send");
+    await sleep(300);
+    expect(runsWith(chat).startsWith("Fable 5.2,High,"), `the turn ran with "${runsWith(chat)}"`);
     type("");
     press("ArrowUp");
     expect(typed() === "Last", `↑ brought back "${typed()}"`);

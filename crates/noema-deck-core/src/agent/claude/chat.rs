@@ -603,6 +603,18 @@ struct Live {
     model: Option<String>,
     effort: Option<String>,
     mode: Option<String>,
+    /// The model and effort chosen since the last turn began, which go with
+    /// the next as in Claude's desktop app: changed in a turn, the model
+    /// would change midway and Claude Code would note it inside the turn.
+    next: HashMap<String, String>,
+    /// Those asked for before the message that takes them, until answered.
+    asking: HashMap<String, String>,
+    /// What waits to be sent until those are answered.
+    held: String,
+    /// Whether a turn is under way, from what starts it to its result.
+    turning: bool,
+    /// Counts the changes the agent refused.
+    refused: u64,
     /// What is being put back, by the number of the request: the row it goes
     /// back to, and once a dry run named them, the files.
     restoring: HashMap<u64, (String, Vec<String>)>,
@@ -645,7 +657,10 @@ impl Driver for Live {
                     back += &crate::chat::line(&refusal);
                 }
                 // A turn that ends leaves nothing asked.
-                Ok(frame) if frame["type"] == "result" => self.asks.clear(),
+                Ok(frame) if frame["type"] == "result" => {
+                    self.asks.clear();
+                    self.turning = false;
+                }
                 // A call with its result was let run, maybe before Deck last let the agent go.
                 Ok(frame) if frame["type"] == "user" => {
                     let blocks = frame["message"]["content"].as_array().into_iter().flatten();
@@ -662,6 +677,9 @@ impl Driver for Live {
                     events.extend(told);
                     back += &next;
                 }
+                Ok(frame) if frame["response"]["subtype"] == "error" => {
+                    events.extend(self.refusal(&frame["response"]));
+                }
                 Ok(frame) => events.extend(self.facts(&frame)),
                 Err(_) if line.trim().is_empty() => {}
                 Err(_) => self.said.keep(&line),
@@ -673,6 +691,10 @@ impl Driver for Live {
             .retain(|event| !matches!(event, Event::Ask(ask) if !self.asks.contains_key(&ask.id)));
         if events.iter().any(|event| matches!(event, Event::Turn(_))) {
             back += &[APPLIED, CONTEXT].concat();
+        }
+        // The message goes once the agent has answered the changes it takes.
+        if self.asking.is_empty() {
+            back += &std::mem::take(&mut self.held);
         }
         (events, back)
     }
@@ -695,29 +717,49 @@ impl Driver for Live {
         };
         let message = serde_json::json!({ "role": "user", "content": content });
         let said = serde_json::json!({ "type": "user", "message": message, "parent_tool_use_id": null, "session_id": "" });
-        (line(&said), Vec::new())
+        let said = line(&said);
+        let starts = !std::mem::replace(&mut self.turning, true);
+        // Behind a message still held, a message waits its turn.
+        if !self.held.is_empty() {
+            self.held += &said;
+            return (String::new(), Vec::new());
+        }
+        // A message that starts a turn takes what was chosen since the last,
+        // and goes once the agent has made those changes, so the whole turn
+        // runs with them. One sent into a turn leaves them for the next.
+        if !starts || self.next.is_empty() {
+            return (said, Vec::new());
+        }
+        let mut asked = String::new();
+        for (name, value) in std::mem::take(&mut self.next) {
+            asked += &change(&name, &value).unwrap_or_default();
+            self.asking.insert(name, value);
+        }
+        self.held = said;
+        (asked, Vec::new())
     }
 
-    /// Claude Code tells a setting again once it has changed it.
+    /// Claude Code takes the mode at once, as it decides what to ask leave
+    /// for. The model and effort are taken with the next turn, so they are
+    /// told at once as chosen; a choice of what runs now chooses nothing.
     fn set(&mut self, name: &str, value: &str) -> Result<(String, Vec<Event>)> {
-        let request = match name {
-            "model" => serde_json::json!({ "subtype": "set_model", "model": value }),
-            "mode" => serde_json::json!({ "subtype": "set_permission_mode", "mode": value }),
-            "effort" => serde_json::json!({
-                "subtype": "apply_flag_settings",
-                "settings": { "effortLevel": value },
-            }),
-            _ => anyhow::bail!("Claude Code has no setting called {name}"),
-        };
-        // The answer names only its request, so the request names what it changes.
-        let id = format!("set:{name}:{value}");
-        let asked =
-            serde_json::json!({ "type": "control_request", "request_id": id, "request": request });
-        Ok((line(&asked), Vec::new()))
+        let asked = change(name, value)?;
+        if name == "mode" {
+            return Ok((asked, Vec::new()));
+        }
+        if self.runs_with(name, value) {
+            self.next.remove(name);
+        } else {
+            self.next.insert(name.to_owned(), value.to_owned());
+        }
+        let facts = Facts { settings: self.settings(), ..Facts::default() };
+        Ok((String::new(), vec![Event::Facts(facts)]))
     }
 
+    /// Stops the turn, and with it a message still held, which goes first
+    /// so that its turn is the one that ends.
     fn stop(&mut self) -> String {
-        STOP.into()
+        std::mem::take(&mut self.held) + STOP
     }
 
     fn halt(&mut self, job: &str) -> Result<String> {
@@ -767,6 +809,44 @@ impl Driver for Live {
 }
 
 impl Live {
+    /// Whether the agent runs with `value` for `name` now, with nothing else
+    /// asked for it.
+    fn runs_with(&self, name: &str, value: &str) -> bool {
+        if self.asking.contains_key(name) {
+            return false;
+        }
+        if name == "effort" {
+            return self.effort.as_deref() == Some(value);
+        }
+        // A model is asked for by the name it is offered under, and runs by its own.
+        let offered = |now: &str| {
+            self.models.iter().any(|model| model.offer.value == value && model.resolved == now)
+        };
+        self.model.as_deref().is_some_and(|now| now == value || offered(now))
+    }
+
+    /// What the agent's refusal of a change tells: a note of why, and the
+    /// setting as it is.
+    fn refusal(&mut self, response: &Value) -> Vec<Event> {
+        let id = response["request_id"].as_str().unwrap_or_default();
+        let Some((name, value)) = id.strip_prefix("set:").and_then(|set| set.split_once(':'))
+        else {
+            return Vec::new();
+        };
+        self.asking.remove(name);
+        self.refused += 1;
+        let settings = self.settings();
+        let setting = settings.iter().find(|setting| setting.name == name);
+        let offer =
+            setting.and_then(|setting| setting.choices.iter().find(|offer| offer.value == value));
+        let label = offer.map_or(value, |offer| offer.label.as_str());
+        let error = response["error"].as_str().unwrap_or("it was refused");
+        let text = format!("Could not set {name} to {label}: {error}");
+        let row = Row::Note { note: Noted::Failed, text };
+        let item = Item { id: format!("set:{}", self.refused), within: None, at: None, row };
+        vec![Event::Item(item), Event::Facts(Facts { settings, ..Facts::default() })]
+    }
+
     /// What an answer about putting files back tells: from a dry run, the
     /// files, which are then put back, or a note that there are none; from
     /// putting them back, a note naming them.
@@ -829,13 +909,22 @@ impl Live {
                         self.effort = word(&body["applied"]["effort"]).or(self.effort.take());
                     }
                     ("context", _) => facts.context = context(body),
-                    (_, Some(("model", _))) => self.model = word(&body["model"]),
-                    (_, Some(("effort", value))) => self.effort = Some(value.to_owned()),
-                    (_, Some(("mode", value))) => self.mode = Some(value.to_owned()),
+                    (_, Some((name, value))) => {
+                        match name {
+                            "model" => self.model = word(&body["model"]).or(self.model.take()),
+                            "effort" => self.effort = Some(value.to_owned()),
+                            _ => self.mode = Some(value.to_owned()),
+                        }
+                        // What was shown as asked for is shown as the agent has it.
+                        self.asking.remove(name);
+                        facts.settings = self.settings();
+                    }
                     _ => {}
                 }
             }
+            // A turn begins, though not one Deck began, as a keeper found again tells.
             ("system", Some("init")) => {
+                self.turning = true;
                 self.model = word(&frame["model"]).or(self.model.take());
                 self.mode = word(&frame["permissionMode"]).or(self.mode.take());
             }
@@ -864,18 +953,26 @@ impl Live {
 
     /// What a person may change of the agent, with what each is now. A model
     /// is told by the name it is asked for by, and one the agent does not
-    /// offer by its own.
+    /// offer by its own. What was chosen for the next turn, or asked for and
+    /// not yet answered, is told in place of what runs now.
     fn settings(&self) -> Vec<Setting> {
-        let runs = self.models.iter().find(|model| Some(&model.resolved) == self.model.as_ref());
+        let chosen = |name: &str| self.next.get(name).or_else(|| self.asking.get(name));
+        let runs = match chosen("model") {
+            Some(value) => self.models.iter().find(|model| &model.offer.value == value),
+            None => self.models.iter().find(|model| Some(&model.resolved) == self.model.as_ref()),
+        };
         // A model thinks as hard as it is told only if it has levels to be told.
         let efforts = runs.map_or(&[][..], |model| &model.efforts);
         let efforts = efforts.iter().map(|level| Offer::new(level, &effort_label(level), ""));
-        let named = runs.map(|model| model.offer.value.clone()).or(self.model.clone());
+        let named = (chosen("model").cloned())
+            .or_else(|| runs.map(|model| model.offer.value.clone()))
+            .or(self.model.clone());
+        let effort = chosen("effort").cloned().or(self.effort.clone());
         let modes = MODES.iter().map(|(value, label, detail)| Offer::new(value, label, detail));
         let offered = self.models.iter().map(|m| m.offer.clone()).collect();
         vec![
             Setting::new("model", "Model", named, offered),
-            Setting::new("effort", "Effort", self.effort.clone(), efforts.collect()),
+            Setting::new("effort", "Effort", effort, efforts.collect()),
             Setting::new("mode", "Mode", self.mode.clone(), modes.collect()),
         ]
     }
@@ -914,6 +1011,24 @@ fn context(usage: &Value) -> Option<Fill> {
         used: usage["totalTokens"].as_u64()?,
         window: usage["maxTokens"].as_u64().filter(|window| *window > 0)?,
     })
+}
+
+/// The request that changes the setting `name` to `value`. Its answer names
+/// only the request, so the request names what it changes.
+fn change(name: &str, value: &str) -> Result<String> {
+    let request = match name {
+        "model" => serde_json::json!({ "subtype": "set_model", "model": value }),
+        "mode" => serde_json::json!({ "subtype": "set_permission_mode", "mode": value }),
+        "effort" => serde_json::json!({
+            "subtype": "apply_flag_settings",
+            "settings": { "effortLevel": value },
+        }),
+        _ => anyhow::bail!("Claude Code has no setting called {name}"),
+    };
+    let id = format!("set:{name}:{value}");
+    Ok(line(
+        &serde_json::json!({ "type": "control_request", "request_id": id, "request": request }),
+    ))
 }
 
 /// The request that puts files back as they were before the row `row`, or
@@ -1230,7 +1345,7 @@ mod tests {
         assert_eq!(take(&mut live, &answered("applied", applied)), []);
 
         // A change is asked under the setting's name, and told once the agent has made it.
-        let asked: Value = serde_json::from_str(&Live::default().set("effort", "low")?.0)?;
+        let asked: Value = serde_json::from_str(&change("effort", "low")?)?;
         assert_eq!(
             (&asked["request_id"], &asked["request"]),
             (
@@ -1238,16 +1353,23 @@ mod tests {
                 &serde_json::json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": "low" } })
             )
         );
-        let asked: Value =
-            serde_json::from_str(&Live::default().set("model", "claude-haiku-4-5-20251001")?.0)?;
+        let asked: Value = serde_json::from_str(&change("model", "claude-haiku-4-5-20251001")?)?;
         assert_eq!(asked["request"]["model"], "claude-haiku-4-5-20251001");
-        assert!(Live::default().set("speed", "fast").is_err());
+        assert!(change("speed", "fast").is_err() && Live::default().set("speed", "fast").is_err());
         let told = settings(&take(&mut live, &answered("set:effort:low", Value::Null)));
         assert_eq!(told[1].1.as_deref(), Some("low"));
+        // A change the agent refuses is noted with its words, and the setting told as it was.
         let refused =
             serde_json::json!({ "subtype": "error", "request_id": "set:mode:plan", "error": "No" });
         let refused = serde_json::json!({ "type": "control_response", "response": refused });
-        assert_eq!(take(&mut live, &format!("{refused}\n")), []);
+        let told = take(&mut live, &format!("{refused}\n"));
+        let Some(Event::Item(Item { row: Row::Note { note: Noted::Failed, text }, .. })) =
+            told.first()
+        else {
+            bail!("a refusal is noted")
+        };
+        assert_eq!(text, "Could not set mode to Plan: No");
+        assert_eq!(settings(&told)[2].1.as_deref(), Some("default"));
         let haiku = serde_json::json!({ "model": "claude-haiku-4-5-20251001" });
         let told =
             settings(&take(&mut live, &answered("set:model:claude-haiku-4-5-20251001", haiku)));
@@ -1264,6 +1386,82 @@ mod tests {
             r#"{"type":"system","subtype":"status","status":null,"permissionMode":"acceptEdits"}"#;
         let told = settings(&take(&mut live, &format!("{status}\n")));
         assert_eq!(told[2], ("mode".into(), Some("acceptEdits".into()), modes));
+        Ok(())
+    }
+
+    #[test]
+    fn a_model_chosen_goes_with_the_next_turn_and_its_message_waits_for_it() -> Result<()> {
+        const ENDED: &str = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}\n";
+        let printed = printed()?;
+        let mut live = Live::default();
+        let answer = |id: &str, subtype: &str, body: Value| {
+            let response = serde_json::json!({ "subtype": subtype, "request_id": id, "response": body, "error": "Not allowed" });
+            format!("{}\n", serde_json::json!({ "type": "control_response", "response": response }))
+        };
+        let applied =
+            serde_json::json!({ "applied": { "model": "claude-opus-5-5", "effort": "medium" } });
+        live.take(&format!("{}\n", printed[0]));
+        live.take(&answer("applied", "success", applied));
+        let shown = |events: &[Event]| {
+            settings(events).into_iter().map(|(_, now, _)| now).collect::<Vec<_>>()
+        };
+        let said = |text: &str| serde_json::json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "session_id": "" });
+        let lines = |written: &str| -> Result<Vec<Value>> {
+            written.lines().map(|line| Ok(serde_json::from_str(line)?)).collect()
+        };
+
+        // Chosen in a turn, a model is told at once and asked for by nothing, not even what is sent into the turn.
+        assert_eq!(lines(&live.send("Hi", &[]).0)?, [said("Hi")]);
+        let (written, told) = live.set("model", "sonnet")?;
+        assert_eq!((written.as_str(), shown(&told)[0].as_deref()), ("", Some("sonnet")));
+        assert_eq!(shown(&live.set("effort", "high")?.1)[1].as_deref(), Some("high"));
+        assert_eq!(lines(&live.send("And this", &[]).0)?, [said("And this")]);
+        let (_, back) = live.take(ENDED);
+        assert!(!back.contains("set:"));
+
+        // The next turn's message asks for them first, and goes once both are answered.
+        let asked = lines(&live.send("Next", &[]).0)?;
+        let mut ids: Vec<&str> =
+            asked.iter().filter_map(|asked| asked["request_id"].as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["set:effort:high", "set:model:sonnet"]);
+        assert_eq!(live.send("Behind it", &[]).0, "");
+        let model = serde_json::json!({ "model": "claude-sonnet-5-5" });
+        let (told, back) = live.take(&answer("set:model:sonnet", "success", model));
+        assert_eq!((shown(&told)[0].as_deref(), back.as_str()), (Some("sonnet"), ""));
+        let (told, back) = live.take(&answer("set:effort:high", "success", Value::Null));
+        assert_eq!(shown(&told)[1].as_deref(), Some("high"));
+        assert_eq!(lines(&back)?, [said("Next"), said("Behind it")]);
+        live.take(ENDED);
+
+        // What runs already is asked for by nothing.
+        assert!(
+            shown(&live.set("model", "sonnet")?.1)[0].as_deref() == Some("sonnet")
+                && live.next.is_empty()
+        );
+        assert_eq!(lines(&live.send("Same", &[]).0)?, [said("Same")]);
+        live.take(ENDED);
+
+        // A change refused is noted, the model told as it runs, and the message still goes.
+        live.set("model", "fable")?;
+        assert_eq!(lines(&live.send("Try", &[]).0)?[0]["request_id"], "set:model:fable");
+        let (told, back) = live.take(&answer("set:model:fable", "error", Value::Null));
+        let Some(Event::Item(Item { row: Row::Note { note: Noted::Failed, text }, .. })) =
+            told.first()
+        else {
+            bail!("a refused model is noted")
+        };
+        assert_eq!(text, "Could not set model to Fable 5.2: Not allowed");
+        assert_eq!(
+            (shown(&told)[0].as_deref(), lines(&back)?),
+            (Some("sonnet"), vec![said("Try")])
+        );
+        live.take(ENDED);
+
+        // A stop sends a message still held, so that its turn is the one that stops.
+        live.set("model", "opus")?;
+        live.send("Wait", &[]);
+        assert_eq!(live.stop(), format!("{}{STOP}", line(&said("Wait"))));
         Ok(())
     }
 
