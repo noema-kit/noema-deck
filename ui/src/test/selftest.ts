@@ -536,12 +536,44 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(choices() === "Monitor" && one(".choice kbd", $("commands-list")).textContent === "⌃⌘3", `for "monit", ⇧⌘P offered ${choices()}`);
     enter();
     expect($("commands").hidden && !$("monitor").hidden, "Return did not run the command");
+    // As in VS Code, the commands run from the center come first, the last first, and say so.
+    for (const command of ["Terminal", "Monitor"]) {
+      key("p", { shiftKey: true, metaKey: true });
+      type(`>${command}`);
+      all(".choice", $("commands-list")).find((row) => one(".title", row).textContent === command)!.click();
+    }
+    key("p", { shiftKey: true, metaKey: true });
+    const lately = all(".choice", $("commands-list")).slice(0, 3);
+    expect(lately.map((row) => one(".title", row).textContent).join() === "Monitor,Terminal," + one(".title", lately[2]).textContent && lately[0].querySelector(".lately") && lately[2].classList.contains("parted"), `⇧⌘P began with ${choices()}`);
+    key("Escape");
     key("2", { ctrlKey: true, metaKey: true });
     key("p", { metaKey: true });
     key("Escape");
     expect($("commands").hidden, "Escape left the command center open");
     key("1", { metaKey: true });
     expect(onTop() === alpha, "⌘1 did not bring Alpha back");
+  }],
+  ["a new session starts in sight with the list hidden, and a strip's + opens the starter, which offers a shell too", async () => {
+    // With the list hidden its button is out of sight, and the starter opens where the command center does.
+    showList(false);
+    key("n", { metaKey: true });
+    const starter = $("starter").getBoundingClientRect();
+    expect($("starter-shell").hidden, "the new session offered a shell");
+    expect(!$("starter").hidden && Math.abs(starter.left + starter.width / 2 - innerWidth / 2) < 2 && starter.top > 40, `the starter opened at ${Math.round(starter.left)}, ${Math.round(starter.top)}`);
+    key("Escape");
+    showList(true);
+    // The strip's + opens the starter under it, which also opens a shell, as a tab of its group.
+    const add = one(".strip .add");
+    add.click();
+    // It settles into place as it opens.
+    await until("the starter under the +", () => !$("starter").hidden && Math.abs($("starter").getBoundingClientRect().top - add.getBoundingClientRect().bottom - 6) < 2);
+    const before = panes.length;
+    expect(!$("starter-shell").hidden, "the + offered no shell");
+    $("starter-shell").click();
+    await until("a shell", () => panes.length === before + 1 && newest().id != null);
+    one(".close", newest().tab).click();
+    await until("the shell closed", () => panes.length === before);
+    key("1", { metaKey: true });
   }],
   ["a tab comes forward at a press, moves along its strip when carried, and says how its session is doing", async () => {
     const [alpha, beta] = ["Alpha", "Beta"].map(paneTitled);
@@ -1702,7 +1734,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     $("start-here").click();
     await until("the starter", () => !$("starter").hidden);
     const places = [...$("starter-host").options].map((option) => option.value).join();
-    expect(!$("starter-host").hidden && places === ",lab", `the starter offered ${places || "no host"}`);
+    expect(!$("starter-on").hidden && places === ",lab", `the starter offered ${places || "no host"}`);
     $("starter-host").value = "lab";
     $("starter-host").dispatchEvent(new Event("change"));
     const free = all("button", $("starter-agent")).filter((node) => !(node as HTMLButtonElement).disabled);

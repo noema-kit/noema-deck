@@ -10,6 +10,7 @@ import { icon } from "./icons";
 import { renderList } from "./list";
 import { openShell, sideFor } from "./panes";
 import { remember, rememberSoon } from "./restore";
+import { openStarter } from "./starter";
 import { type Pane, panes, shown, state, type TermPane } from "./state";
 import { drawers } from "./terminal";
 
@@ -121,11 +122,11 @@ function build(node: Tile): HTMLElement {
  * shows. The group at the top right also holds the window's own tools.
  */
 function groupBox(leaf: Leaf) {
-  const add = button("add", icon("add"), "New shell", () => {
+  // One more tab: the starter, for a new session or a shell, in this group.
+  const add = button("add", icon("add"), "New session or shell", () => {
     state.active = leaf.front;
-    return openShell();
+    openStarter(add, undefined, true);
   });
-  add.dataset.action = "new_shell";
   const tabs = el("div", { className: "tabs" }, ...leaf.tabs.map((pane) => pane.tab));
   tabs.setAttribute("role", "tablist");
   // A wheel that turns down moves a full strip along, as in a browser.

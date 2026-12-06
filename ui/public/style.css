@@ -471,7 +471,7 @@ input.rename { height: 24px; padding: 0 6px; font: inherit; }
 .actions { display: flex; align-items: center; gap: 6px; margin: 14px 16px 0; }
 footer.actions { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); }
 
-.actions button, #starter > button {
+.actions button {
   height: 32px;
   padding: 0 12px;
   font-size: 13px;
@@ -482,8 +482,8 @@ footer.actions { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line
 }
 
 .actions button:hover { border-color: var(--accent-line); background: var(--raised); }
-.actions .primary, #starter > button { border-color: var(--primary-line); background: var(--primary-fill); color: var(--primary-ink); font-weight: 600; }
-.actions .primary:hover, #starter > button:hover { filter: brightness(1.08); }
+.actions .primary { border-color: var(--primary-line); background: var(--primary-fill); color: var(--primary-ink); font-weight: 600; }
+.actions .primary:hover { filter: brightness(1.08); }
 .actions .primary:disabled { opacity: 0.4; cursor: default; }
 .actions .danger { margin-left: auto; color: var(--danger); }
 .actions .danger:hover { border-color: var(--danger); background: var(--danger-wash); }
@@ -1512,19 +1512,44 @@ body.side-wide #side-edge { display: none; }
   box-shadow: var(--shadow);
 }
 
-#starter { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; width: 352px; padding: 10px; }
-#starter select, #starter-name, #starter-agent { grid-column: 1 / -1; }
-#starter-agent button:disabled { opacity: 0.4; cursor: default; }
-#starter-agent { display: flex; }
+/* The starter: a name, the agent, where it runs as chips, and a foot that starts it. Centred, it stands over the dimmed window as the command center does. */
+#starter { display: flex; flex-direction: column; width: 400px; border-radius: 12px; }
+#starter.centred { width: min(460px, 90vw); box-shadow: var(--shadow), 0 0 0 100vmax var(--scrim); }
+#starter-name { height: 44px; padding: 0 14px; border: 0; border-radius: 12px 12px 0 0; background: none; font: var(--display-style) 500 16px var(--font-display); }
+#starter-name:focus-visible { border: 0; }
+#starter-who { display: flex; align-items: center; gap: 8px; padding: 0 10px; }
+#starter-agent { display: flex; flex: 1; flex-wrap: wrap; gap: 2px; min-width: 0; }
 #starter-agent button, #picker-agent button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-#starter-agent button { flex: 1 1 auto; height: 28px; padding: 0 8px; white-space: nowrap; }
-#starter-face { padding: 2px; }
-#starter-face button { display: grid; place-items: center; width: 30px; height: 100%; padding: 0; }
+#starter-agent button { flex: none; height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: none; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+#starter-agent button svg { width: 14px; height: 14px; }
+#starter-agent button:hover:not(:disabled) { color: var(--ink); }
+#starter-agent button.on { background: var(--field); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+#starter-agent button:disabled { opacity: 0.4; cursor: default; }
+#starter-face { flex: none; }
+#starter-face button { display: grid; place-items: center; width: 28px; padding: 0; }
 #starter-face button:disabled { opacity: 0.35; cursor: default; }
-#starter-face svg { width: 15px; height: 15px; }
-/* The agents' own sessions join the chosen domain from here too: a quiet foot across the card, as tall above its words as below. */
-#starter #starter-existing { grid-column: 1 / -1; height: 38px; margin: 4px -10px -10px; padding: 0 18px; border: 0; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; background: none; color: var(--muted); font-size: 13px; text-align: left; }
-#starter #starter-existing:hover { background: var(--field); color: var(--ink); }
+#starter-face svg { width: 14px; height: 14px; }
+#starter-where { display: flex; align-items: center; gap: 6px; padding: 10px; }
+#starter-where > label { position: relative; display: inline-flex; flex: none; align-items: center; gap: 6px; min-width: 0; max-width: 45%; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--muted); font-size: 12.5px; cursor: pointer; }
+#starter-where > label:hover { color: var(--ink); }
+#starter-where > label:focus-within { border-color: var(--accent); }
+#starter-where > label .kind { display: grid; flex: none; place-items: center; }
+#starter-where > label .kind svg { width: 14px; height: 14px; }
+#starter-where > label .chosen { min-width: 0; overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+/* The list itself lies unseen over its chip, which a click opens. */
+#starter-where > label select { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+#starter-where > label .down { display: grid; flex: none; place-items: center; margin-left: -2px; pointer-events: none; }
+#starter-where > label .down svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#starter-where > .folder { flex: 1; max-width: none; cursor: text; }
+#starter-where > .folder input:not([type="checkbox"]) { flex: 1; width: 0; height: 26px; padding: 0; border: 0; background: none; color: var(--ink); font-size: 12.5px; }
+#starter-where > .folder input:focus-visible { border: 0; }
+#starter-where > label[hidden] { display: none; }
+/* The foot: the agents' own sessions and a plain shell, quietly at the left, and Start where the eye ends. */
+#starter-foot { display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px 4px; border-top: 1px solid var(--line); }
+#starter-foot button { height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: none; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+#starter-foot button:hover { background: var(--field); color: var(--ink); }
+#starter-foot #starter-go { margin-left: auto; padding: 0 14px; border: 1px solid var(--primary-line); background: var(--primary-fill); color: var(--primary-ink); font-weight: 600; }
+#starter-foot #starter-go:hover { filter: brightness(1.08); }
 
 #picker, #settings { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: var(--scrim); }
 
@@ -1545,6 +1570,9 @@ body.side-wide #side-edge { display: none; }
 .choice .kind, .field.host .kind { display: grid; flex: none; place-items: center; width: 18px; height: 18px; color: var(--muted); }
 .choice.typed .title { color: var(--accent); }
 .choice kbd { flex: none; color: var(--muted); font: 12px var(--font-ui); }
+.choice .meta.lately { color: var(--accent); }
+.choice.parted { position: relative; margin-top: 7px; }
+.choice.parted::before { content: ""; position: absolute; top: -4px; right: 10px; left: 10px; border-top: 1px solid var(--line); }
 .choice .kind svg { width: 16px; height: 16px; }
 #commands .search svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 #connect-note, #commands-note { margin: 0; padding: 12px 10px 10px; border-top: 1px solid var(--line); }

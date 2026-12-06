@@ -25,6 +25,7 @@ const SHORTCUTS: Record<string, () => unknown> = {
   monitor: () => show("monitor"),
   fit: () => fit(),
   list: () => showList(!state.listed),
+  // The list's button, which a hidden list takes out of sight.
   new_session: () => openStarter($("new-session")),
   next_open: () => goToTab(1),
   previous_open: () => goToTab(-1),
@@ -111,6 +112,7 @@ function closeFront() {
 setupCommands({
   commands: () =>
     ACTIONS.filter((action) => SHORTCUTS[action.id] && !/^(tab_|commands$|go_to_tab$)/.test(action.id)).map((action) => ({
+      id: action.id,
       title: action.label,
       meta: action.group,
       key: display(keyOn(action.id)),

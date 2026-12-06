@@ -1,10 +1,13 @@
-// The command center, as in VS Code: ⇧⌘P runs any command by its name, and
-// ⌘P brings an open tab forward. Typing `>` first asks for commands.
+// The command center, as in VS Code: ⇧⌘P runs any command by its name, the
+// ones run last first, and ⌘P brings an open tab forward. Typing `>` first
+// asks for commands.
 
-import { $, el, hold } from "../shared/dom";
+import { $, el, hold, keep, kept } from "../shared/dom";
 
 /** Something the center offers: a command, or an open tab. */
 export interface Choice {
+  id?: string; // A command's own name, by which the center remembers it was run.
+  recent?: boolean; // Whether it was run lately, which puts it first.
   title: string;
   meta?: string;
   key?: string;
@@ -16,13 +19,28 @@ export interface Choice {
 let offer: { tabs(): Choice[]; commands(): Choice[] };
 let chosen = 0; // The row that Return takes.
 let before: HTMLElement | null = null; // What had the keys, to give them back.
+const RECENT = 12; // Commands remembered as run lately.
+let recent: string[] = (() => {
+  try {
+    return (JSON.parse(kept("commands-recent") ?? "[]") as unknown[]).filter((id): id is string => typeof id === "string");
+  } catch {
+    return [];
+  }
+})(); // The commands run from the center, the last first.
+
+/** The commands, those run lately first, the last first, and marked so. */
+function commands() {
+  const all = offer.commands();
+  const lately = recent.flatMap((id) => all.filter((choice) => choice.id === id)).map((choice) => ({ ...choice, recent: true }));
+  return [...lately, ...all.filter((choice) => !recent.includes(choice.id ?? ""))];
+}
 
 /** What fits what is typed: every word in the title or the line beside it. */
 function found() {
   const typed = $("commands-input").value;
   const asks = typed.startsWith(">");
   const words = (asks ? typed.slice(1) : typed).toLowerCase().split(/\s+/).filter(Boolean);
-  const all = asks ? offer.commands() : offer.tabs();
+  const all = asks ? commands() : offer.tabs();
   return { asks, choices: all.filter((choice) => words.every((word) => `${choice.title} ${choice.meta ?? ""}`.toLowerCase().includes(word))) };
 }
 
@@ -32,11 +50,15 @@ function draw() {
   hold(
     $("commands-list"),
     ...choices.map((choice, at) => {
+      // The first of those run lately says so, and a line parts them from the rest, as in VS Code.
+      const first = choice.recent && at === 0;
+      const after = !choice.recent && choices[at - 1]?.recent;
       const row = el(
         "li",
-        { className: `choice${at === chosen ? " on" : ""}` },
+        { className: `choice${at === chosen ? " on" : ""}${after ? " parted" : ""}` },
         choice.mark ? el("span", { className: "kind" }, choice.mark) : null,
         el("span", { className: "title", textContent: choice.title }),
+        first ? el("span", { className: "meta lately", textContent: "recently used" }) : null,
         choice.meta ? el("span", { className: "meta", textContent: choice.meta }) : null,
         choice.key ? el("kbd", { textContent: choice.key }) : null,
       );
@@ -52,6 +74,10 @@ function draw() {
 }
 
 function take(choice: Choice) {
+  if (choice.id) {
+    recent = [choice.id, ...recent.filter((id) => id !== choice.id)].slice(0, RECENT);
+    keep("commands-recent", JSON.stringify(recent));
+  }
   closeCommands();
   choice.run();
 }
