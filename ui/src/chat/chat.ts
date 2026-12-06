@@ -772,8 +772,10 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     // Word of a limit stands on the composer, not in the transcript; the task list shows where it was last told.
     const lastTasks = order.findLast((id) => items.get(id)!.row === "tasks");
     const all = order.map((id) => items.get(id)!).filter((item) => !item.within && (item.row !== "tasks" || item.id === lastTasks) && !(item.row === "note" && item.note === "limit"));
-    // The reply still being written colours no code and draws no diagram until its turn ends.
-    const writing = (working ? all.findLast((item) => item.row === "said" && item.by !== "you")?.id : undefined) ?? (flowing && flowing.shown < textOf(flowing.id).length ? flowing.id : undefined);
+    // The reply still being written colours no code and draws no diagram until it ends: the last row while the agent works,
+    // so an earlier reply, as the one before what was just sent, stays drawn.
+    const last = all.at(-1);
+    const writing = (working && last?.row === "said" && last.by !== "you" ? last.id : undefined) ?? (flowing && flowing.shown < textOf(flowing.id).length ? flowing.id : undefined);
     let turn: ChatItem[] = [];
     let run: Work[] = [];
     const endRun = () => {

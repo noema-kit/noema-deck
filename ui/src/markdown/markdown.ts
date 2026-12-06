@@ -560,9 +560,9 @@ class Writer {
       if (/^(https?:|mailto:)/i.test(href)) return this.links.web(href);
       const page = link.closest(".markdown");
       if (href.startsWith("#")) return page?.querySelector(`#${CSS.escape(`md-${decode(href.slice(1))}`)}`)?.scrollIntoView({ block: "start" });
-      // A file's name with a line, as agents link `cluster_task.go:1215`, reads as no scheme.
-      if (/^[a-z][\w+.-]*:/i.test(href) && !/^[^:/]+\.\w+:\d+/.test(href)) return;
-      const [path, fragment] = href.split("#");
+      // A file's name with a line, as agents link `cluster_task.go:1215`, reads as no scheme; a `file:` URL, as Antigravity links, as its path.
+      if (/^[a-z][\w+.-]*:/i.test(href) && !/^[^:/]+\.\w+:\d+/.test(href) && !FILE.test(href)) return;
+      const [path, fragment] = href.replace(FILE, "").split("#");
       // The line after the path, as `src/main.rs:12` or `:12:5`, or in a fragment, as `#L12`.
       const [, file, after] = /^(.*?)(?::(\d+)(?::\d+)?)?$/.exec(decode(path))!;
       const line = after ?? /^L(\d+)/.exec(fragment ?? "")?.[1];
@@ -573,15 +573,18 @@ class Writer {
   /** A picture from the file's folder, read through the core; one elsewhere shows as its words. */
   picture(source: string, alt: string) {
     const away = () => el("span", { className: "picture-away", textContent: alt || source, title: source });
-    if (!source || /^[a-z][\w+.-]*:/i.test(source)) return away();
+    if (!source || (/^[a-z][\w+.-]*:/i.test(source) && !FILE.test(source))) return away();
     const made = el("img", { alt, title: alt });
-    this.links.picture(full(decode(source.split(/[?#]/)[0]), this.folder)).then((data) => {
+    this.links.picture(full(decode(source.replace(FILE, "").split(/[?#]/)[0]), this.folder)).then((data) => {
       if (data) made.src = data;
       else made.replaceWith(away());
     });
     return made;
   }
 }
+
+/** The start of a `file:` URL, before the path it names on this machine. */
+const FILE = /^file:(\/\/(localhost)?(?=\/))?/i;
 
 /** `path`, from `folder` when it is not already full. */
 function full(path: string, folder: string) {

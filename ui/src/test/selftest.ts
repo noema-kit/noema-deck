@@ -907,6 +907,14 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the preview again", () => page()?.querySelector("h1")?.textContent === "Title");
     [...page()!.querySelectorAll("a")].find((link) => link.textContent === "its third line")!.click();
     await until("the note, not a file named for its line", () => all(".tab .name", $("files-tabs")).map((tab) => tab.textContent).join() === "README.md,notes.md" && one("#files-tabs .tab.on .name").textContent === "notes.md");
+    // A `file:` URL, as Antigravity links a file, opens that file; its tab then closes, and the note comes to the front again.
+    all(".tab", $("files-tabs"))[0].click();
+    await until("the preview again", () => page()?.querySelector("h1")?.textContent === "Title");
+    [...page()!.querySelectorAll("a")].find((link) => link.textContent === "by its URL")!.click();
+    await until("the file its URL names", () => one("#files-tabs .tab.on .name").textContent === "new.md");
+    one("#files-tabs .tab.on .tool").click();
+    all(".tab", $("files-tabs")).find((tab) => one(".name", tab).textContent === "notes.md")!.click();
+    await until("the note in front", () => all(".tab .name", $("files-tabs")).map((tab) => tab.textContent).join() === "README.md,notes.md" && one("#files-tabs .tab.on .name").textContent === "notes.md");
 
     // Its source edits and saves; a change made elsewhere comes in unless typing is in the way.
     const view = (await until("the source", async () => {
@@ -1839,13 +1847,21 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const { events } = await send<ChatReply>("chat", { command: "read", args: { session: { agent, id } } });
     pane.chat!.tell([{ event: "item", id: "earlier", row: "said", by: "agent", text: "Said before" }, ...events, { event: "turn", failed: false }]);
     await until("the earlier turn above the last", () => chat.firstElementChild?.textContent === "Said before" && rows() === "reply,you,work,reply,turn");
+    // A reply's diagram stays drawn while the agent takes the next turn, or works on after it.
+    pane.chat!.tell([{ event: "item", id: "drawn", row: "said", by: "agent", text: "```mermaid\nflowchart LR\n  A --> B\n```" }, { event: "turn", failed: false }]);
+    const diagram = await until("the reply's diagram", () => chat.querySelector(".diagram svg"), 15000);
+    pane.chat!.tell([{ event: "item", id: "next", row: "said", by: "you", text: "And then?" }]);
+    await sleep(800);
+    expect(diagram.isConnected, "the reply before the next turn lost its diagram");
+    pane.chat!.tell([{ event: "turn", failed: false }]);
+    const kept = rows();
     // Word that another app runs the session takes the composer's place, not a row, and Retry gives it back.
     const foot = one(".foot", pane.chat!.node);
     pane.chat!.set({ live: false, held: false });
     pane.chat!.tell([{ event: "item", id: "held", row: "note", note: "elsewhere", text: "thread t already has an active writer" }, { event: "turn", failed: true }]);
     const bar = one(".handed.elsewhere", foot);
     expect(foot.classList.contains("elsewhere") && getComputedStyle(bar).display === "flex" && getComputedStyle(one(".composer", foot)).display === "none", "the chat run elsewhere kept its composer");
-    expect(rows() === "reply,you,work,reply,turn" && bar.textContent!.includes("Open in another app"), `the chat run elsewhere showed ${rows()}`);
+    expect(rows() === kept && bar.textContent!.includes("Open in another app"), `the chat run elsewhere showed ${rows()}`);
     one(".retry", bar).click();
     expect(!foot.classList.contains("elsewhere"), "Retry left the chat run elsewhere");
     $("changes-close").click();

@@ -70,6 +70,7 @@ flowchart LR
 
 [^1]: A footnote.
 EOF
+printf '\nAs Antigravity links a file, [by its URL](file://%s/new.md).\n' "$repo" >> "$repo/README.md"
 git -C "$repo" add notes.md README.md
 git -C "$repo" -c user.name=Deck -c user.email=deck@example.com -c commit.gpgSign=false \
     -c core.hooksPath=/dev/null commit -q -m First
