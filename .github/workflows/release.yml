@@ -42,7 +42,7 @@ jobs:
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           {
             git tag --list --format='%(contents:body)' "$GITHUB_REF_NAME"
-            echo "Noema Deck is not notarised. After moving it to Applications, open it once, then choose **Open Anyway** in System Settings → Privacy & Security."
+            echo 'Noema Deck is not notarised. After moving it to Applications, open it once, then choose **Open Anyway** in System Settings → Privacy & Security, or run `xattr -dr com.apple.quarantine "/Applications/Noema Deck.app"`.'
           } > notes.md
           gh release create "$GITHUB_REF_NAME" target/universal-apple-darwin/release/bundle/dmg/*.dmg \
             --title "Noema Deck $GITHUB_REF_NAME" --notes-file notes.md --generate-notes

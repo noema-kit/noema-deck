@@ -98,7 +98,7 @@ Agents keep every session as a flat history, one list per agent. Deck adds one i
 
 ## Install
 
-Download the disk image from [Releases](https://github.com/noema-kit/noema-deck/releases/latest) and move Deck to Applications. It is not notarised: open it once, then choose **Open Anyway** in System Settings › Privacy & Security.
+Download the disk image from [Releases](https://github.com/noema-kit/noema-deck/releases/latest) and move Deck to Applications. It is not notarised: open it once, then choose **Open Anyway** in System Settings › Privacy & Security, or run `xattr -dr com.apple.quarantine "/Applications/Noema Deck.app"`.
 
 Needs one of [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex) or the Antigravity CLI (`agy`).
 
