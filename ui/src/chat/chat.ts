@@ -1483,12 +1483,18 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     node,
     hold() {
       if (node.hidden || atEnd || !scroll.clientHeight) return () => {};
-      const top = scroll.getBoundingClientRect().top;
-      const row = [...column.children].find((child) => child.getBoundingClientRect().bottom > top);
-      if (!row) return () => {};
-      const offset = row.getBoundingClientRect().top - top;
+      const view = scroll.getBoundingClientRect();
+      const middle = view.top + view.height / 2;
+      const crossing = (nodes: HTMLCollection) => [...nodes].find((child) => child.getBoundingClientRect().bottom > middle);
+      // What is in the middle of the view keeps its place: within a long reply, the block there, as a narrower
+      // pane wraps the text above it again; a diagram, a code block or a table as a whole.
+      let anchor = crossing(column.children);
+      for (let inner = anchor && crossing(anchor.children); inner && !anchor!.matches(".diagram, pre, table, svg"); inner = crossing(inner.children)) anchor = inner;
+      if (!anchor) return () => {};
+      const held = anchor;
+      const offset = held.getBoundingClientRect().top - view.top;
       return () => {
-        if (row.isConnected) scroll.scrollTop += row.getBoundingClientRect().top - scroll.getBoundingClientRect().top - offset;
+        if (held.isConnected) scroll.scrollTop += held.getBoundingClientRect().top - scroll.getBoundingClientRect().top - offset;
       };
     },
     show(on) {
