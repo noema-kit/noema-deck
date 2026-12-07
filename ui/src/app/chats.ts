@@ -136,9 +136,13 @@ async function planOf(agent: Agent, fresh: boolean) {
   return plans.find((plan) => plan.agent === agent) ?? null;
 }
 
-/** Whether the agent a pane runs is at work, so it is not ended for the other face; says so when it is. */
+/**
+ * Whether the agent a pane runs says it is at work, so it is not ended for
+ * the other face; says so when it is. One that waits for the person, as for a
+ * plan to be approved, may be ended, and the other face goes on from there.
+ */
 function atWork(pane: TermPane) {
-  const busy = ["active", "blocked"].includes(moodOf(pane, Date.now())) && Boolean(pane.status.now);
+  const busy = !pane.ended && pane.status.now?.state === "working";
   if (busy) toast("The agent is at work. Stop it, or wait for it.");
   return busy;
 }
