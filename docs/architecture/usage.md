@@ -33,4 +33,5 @@ So the pages open on figures at hand:
 - **At start**, Deck reads the agents' records and asks both agents in the background. A later reading rereads only the files that changed, in a few hundredths of a second.
 - **Antigravity's last answer** is kept in `limits.json` beside the [store](store.md), as `agy` keeps none. Claude Code keeps its own.
 - **Each card** asks its own agent, and takes the answer as it comes, showing the last one until then.
+- **A chat's usage ring** shows what is known as the chat opens, and asks its agent again when that is older than ten minutes, after a turn when older than five, and as its menu opens when older than two. It binds the model to its limit with `binding` in `chat/compose.ts`.
 - **The desktop window** runs every command on the runtime's threads for blocking work. On its few workers, a handful of panes waiting up to twenty seconds for output would leave every other request in line.
