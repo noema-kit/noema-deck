@@ -1998,6 +1998,26 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one(".close", pane.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
+  ["a turn Claude's desktop app wraps up checks off its task list and ends with a box whose buttons answer it", async () => {
+    one('[aria-label="Read as a chat"]', leaf("Alpha")).click();
+    const chat = await until("the chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
+    await until("the record's turn", () => chat.querySelector(".turn"));
+    const pane = newest();
+    const box = one("textarea", chat) as HTMLTextAreaElement;
+    await until("the agent", () => pane.runs === "chat" && pane.id !== null && !box.disabled);
+    tell(chat, "Wrap up");
+    const next = await until("the next-step box", () => chat.querySelector<HTMLElement>(".next"));
+    expect(one(".recap", next).textContent === "The fix is in and its tests pass." && one(".asking", next).textContent === "Commit it?", `the box showed "${next.textContent}"`);
+    // It stands last, under the task list, which it checked off.
+    const list = [...chat.querySelectorAll(".todo")].at(-1)!;
+    expect(list.querySelectorAll(".done").length === 2 && list.compareDocumentPosition(next) === Node.DOCUMENT_POSITION_FOLLOWING, `the list read "${list.innerHTML}"`);
+    // A button answers as a reply, and the box then asks no more.
+    one(".reply.primary", next).click();
+    await until("the reply sent", () => [...chat.querySelectorAll(".you")].some((you) => you.textContent?.includes("Commit it")));
+    await until("the box quiet", () => !chat.querySelector(".next .reply"));
+    one(".close", pane.tab).click();
+    await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
+  }],
   ["a chat carried beside another pane keeps its place, and its diagram keeps its size", async () => {
     await clickDomain("Memory");
     $("add-existing").click();
@@ -2331,7 +2351,8 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(!all(".usage-menu > .part:not(.quotas-head)").length && !all(".usage-menu .item .label").some((item) => item.textContent === "Compact"), "the usage menu still told what takes the context");
     ring.click();
     const job = one(".dock .job", chat);
-    expect(job.textContent === "Watch the tests", `the background work read "${job.textContent}"`);
+    const took = one(".since", job).textContent!;
+    expect(one(".text", job).textContent === "Watch the tests" && /^\d+(\.\d)?s$/.test(took) && one(".dock .background .head", chat).textContent === "Running 1", `the background work read "${job.textContent}" under "${one(".dock .background .head", chat).textContent}"`);
     one('[aria-label="Stop"]', job).click();
     await until("the background work stopped", () => !chat.querySelector(".dock .job"));
 

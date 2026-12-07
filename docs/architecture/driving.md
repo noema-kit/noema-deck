@@ -10,7 +10,7 @@ A chat that runs its agent speaks to it through the agent's `Driver` in the core
 
 `start` with `chat` starts a new session so, and with `fork` as a fork of another, resumed with `--fork-session` up to the agent's last message before the row.
 
-Claude Code is started with `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`, so it keeps each file as it was before each message, as its own interface does: `restore` asks `rewind_files` first as a dry run, which alone names the files, then for real, and tells how that went as a note. It is asked `get_context_usage` after its greeting and each turn. `background_tasks_changed` tells its background work whole, and `halt` is `stop_task`. A `rate_limit_event` whose status changed from allowed makes a note.
+Claude Code is started with `CLAUDE_CODE_ENABLE_TODO_TOOLS`, without which 2.1.337 offers neither `TodoWrite` nor the task tools that replace it, so its task list shows. It is also started with `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING`, so it keeps each file as it was before each message, as its own interface does: `restore` asks `rewind_files` first as a dry run, which alone names the files, then for real, and tells how that went as a note. It is asked `get_context_usage` after its greeting and each turn. `background_tasks_changed` tells its background work whole, and `halt` is `stop_task`. A `rate_limit_event` whose status changed from allowed makes a note.
 
 A keeper named and gone is not replaced: a chat's agent starts when something is typed. The pane read that first learns a new session's ID also hands it to the tab.
 

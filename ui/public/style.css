@@ -1018,6 +1018,19 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .empty .hint { margin: 14px 0 0; color: var(--quiet); font-size: 13px; }
 .chat .work .failed, .chat .step.failed .line, .chat .answer.failed { color: var(--danger); }
 
+/* The next-step box a turn of Claude's desktop app ends with: what is now true, what it asks, and replies. */
+.chat .next { position: relative; display: flex; flex-direction: column; gap: 14px; padding: 16px 48px 16px 18px; border: 1px solid var(--edge); border-radius: 14px; background: var(--surface); }
+.chat .next .body { display: flex; flex-direction: column; gap: 12px; }
+.chat .next p { margin: 0; line-height: 1.55; white-space: pre-wrap; }
+.chat .next .recap { color: var(--muted); }
+.chat .next .close { position: absolute; top: 12px; right: 12px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); }
+.chat .next .close:hover { background: var(--field); color: var(--ink); }
+.chat .next .close svg { width: 14px; height: 14px; }
+.chat .next .replies { display: flex; flex-wrap: wrap; gap: 8px; }
+.chat .next .reply { width: auto; min-height: 0; margin: 0; padding: 7px 14px; border: 0; border-radius: 9px; background: var(--field); color: var(--ink); font: inherit; }
+.chat .next .reply:hover { background: var(--line); }
+.chat .next .reply.primary { background: var(--accent); color: var(--on-accent); }
+.chat .next .reply.primary:hover { background: var(--accent); filter: brightness(1.08); }
 /* How long a turn took and what it changed, under its last answer. */
 .chat .turn { display: flex; align-items: center; gap: 8px; margin-top: -6px; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chat .turn > :is(span, a) + span::before, .chat .turn > :is(span, a) + a::before { margin-right: 8px; content: "·"; }
@@ -1155,10 +1168,19 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .queued button svg { width: 14px; height: 14px; }
 .chat .dock .reached { padding: 0 6px; color: var(--ready); font-size: 12.5px; }
 .chat .ask .hunk { max-height: 220px; }
-.chat .job { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--muted); font-size: 13px; }
-.chat .job { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 6px 0 12px; }
+/* Background work, after Claude's desktop app: what runs, for how long, with a stop each and for all, and what finished. */
+.chat .background { display: flex; flex-direction: column; padding: 4px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--muted); font-size: 13px; }
+.chat .background .head { display: flex; align-items: center; justify-content: space-between; min-height: 28px; padding: 0 8px 0 12px; font-size: 12px; }
+.chat .background .head .all { height: 22px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; }
+.chat .background .head .all:hover { background: var(--field); color: var(--ink); }
+.chat .job { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px 0 12px; }
 .chat .job .sign { display: grid; flex: none; place-items: center; color: var(--live); }
-.chat .job .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat .job .text { flex: 1; min-width: 0; overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+.chat .job .since { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.chat .background .finished summary { padding: 4px 12px; font-size: 12px; cursor: pointer; }
+.chat .background .finished .job { min-height: 28px; padding-right: 12px; }
+.chat .background .finished .job .sign, .chat .background .finished .job .text { color: var(--muted); }
+.chat .todo .agents { margin: -3px 0 0 25px; color: var(--muted); font-size: 0.92em; }
 .chat .composer .under .ring { display: grid; flex: none; place-items: center; width: 26px; padding: 0; }
 .chat .ring svg { width: 16px; height: 16px; transform: rotate(-90deg); fill: none; stroke-width: 2.2; }
 .chat .ring circle:first-child { stroke: var(--line); }

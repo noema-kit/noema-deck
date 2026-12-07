@@ -197,7 +197,11 @@ function musing(text: string) {
 
 /** A step that asked the person questions, which stands in the transcript on its own rather than among the work. */
 const isQuestion = (item: ChatItem) => item.row === "step" && !!item.asked?.length;
-const isWork = (item: ChatItem): item is Work => (item.row === "step" && !isQuestion(item)) || item.row === "thought";
+/** The next-step box Claude's desktop app shows as a turn ends: what is now true, what it asks, and buttons that answer. */
+const isNext = (item: ChatItem) => item.row === "step" && item.tool === "mcp__ccd_turn__wrap_up";
+const isWork = (item: ChatItem): item is Work => (item.row === "step" && !isQuestion(item) && !isNext(item)) || item.row === "thought";
+/** What the buttons of the desktop app's own actions say, sent as a reply here, where the app does not run them. */
+const ACTIONS: Record<string, string> = { commit: "Commit", create_pr: "Create a pull request", merge: "Merge", fix_ci: "Fix CI", address_comments: "Address the comments", resolve_conflicts: "Resolve the conflicts", verify: "Verify", archive: "Archive", new_session: "New session" };
 
 /** A reply being written, as far as it shows: its node, the block still growing, how much of its text is out, and where the blocks drawn for good end. */
 interface Stream {
@@ -329,10 +333,14 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   /** Starts it as a chat in sight does, so tabs behind others start nothing until they come forward. */
   const wakeInSight = () => inSight() && wake();
   let jobs: ChatJob[] = []; // What the agent runs in the background.
+  const since = new Map<string, number>(); // When each piece of background work was first told, by its ID.
+  let finished: (ChatJob & { took: number })[] = []; // Background work that ended while other work still ran.
+  let ticking = 0; // The timer that keeps the times of background work current.
   let restoring: string | null = null; // The row whose files are to be put back, once the person says so.
   const fetched = new Set<string>(); // The sub-agents whose own records were asked for.
   const versions = new Map<string, number>(); // How often each row was told, so a row is drawn again only once it changed.
   let byAgent = new Map<string, Work[]>(); // Each sub-agent's rows, by the step that handed it the work, found once a draw.
+  const closed = new Set<string>(); // The next-step boxes closed, by their step.
   let served = new Map<string, Preview>(); // The pages the agent served in its browser, by the step that started each, found once a draw.
   // While the agent tells rows faster than they can be drawn, a draw waits for
   // `later`, then for the next `frame`, and after each the page rests a few
@@ -599,8 +607,20 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   }
 
   /** The agent's task list, as Claude's desktop app draws it: each task with a mark for how it stands, the one in hand turning. */
-  function todo(tasks: (ChatItem & { row: "tasks" })["tasks"]) {
-    return el("div", { className: "todo" }, ...tasks.map((task) => el("div", { className: `task ${task.state}` }, el("span", { className: "mark" }), el("span", { className: "text", textContent: task.text }))));
+  function todo(tasks: (ChatItem & { row: "tasks" })["tasks"], agents = 0) {
+    const rows = tasks.map((task) => el("div", { className: `task ${task.state}` }, el("span", { className: "mark" }), el("span", { className: "text", textContent: task.text })));
+    // The sub-agents at work show under the task in hand, as in Claude's desktop app.
+    if (agents) {
+      const under = rows.findLastIndex((_, at) => tasks[at].state === "running");
+      rows.splice(under < 0 ? rows.length : under + 1, 0, el("div", { className: "agents", textContent: `${agents} sub-agent${agents === 1 ? "" : "s"} working` }));
+    }
+    return el("div", { className: "todo" }, ...rows);
+  }
+
+  /** How many sub-agents work now: those handed work in the turn under way, and those in the background. */
+  function agentsAtWork() {
+    const handed = order.filter((id) => { const item = items.get(id)!; return isStep(item) && !item.within && item.does === "agent" && item.state === "running"; });
+    return (working ? handed.length : 0) + jobs.filter((job) => job.does === "agent").length;
   }
 
   /** What the agent is doing now, in a few words: the step it runs, or thinking, or writing. */
@@ -675,6 +695,31 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       ),
     );
     return copy;
+  }
+
+  /**
+   * The box Claude's desktop app ends a turn with: what is now true, and, while
+   * it is the latest and the chat can send, what it asks, with buttons that
+   * answer it as a reply. Closed, it shows no more.
+   */
+  function nextStep(step: Step, answers: boolean) {
+    let given: { recap?: string; ask?: string; actions?: { label?: string; action?: string }[] };
+    try {
+      given = JSON.parse(step.input);
+    } catch {
+      return null;
+    }
+    if (!given.recap || closed.has(step.id)) return null;
+    const close = button("close", lent.icon("close"), "Close", () => (closed.add(step.id), draw()));
+    const labels = answers && given.ask ? (given.actions ?? []).flatMap((act) => act.label || ACTIONS[act.action ?? ""] || []) : [];
+    const replies = labels.map((label, at) => button(at ? "reply" : "reply primary", label, label, () => send({ text: label, pictures: [] })));
+    return el(
+      "div",
+      { className: "next" },
+      el("div", { className: "body" }, el("p", { className: "recap", textContent: given.recap }), labels.length ? el("p", { className: "asking", textContent: given.ask }) : null),
+      close,
+      replies.length ? el("div", { className: "replies" }, ...replies) : null,
+    );
   }
 
   /** What a turn that has ended took and what it changed, with a way to copy its answer. */
@@ -785,15 +830,19 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       used.add(key);
       nodes.push(drawn);
     };
-    // Word of a limit stands on the composer, not in the transcript; the task list shows where it was last told.
+    // Word of a limit stands on the composer, not in the transcript; the task list shows where it was last told,
+    // or, told in the turn under way, at its foot, as Claude's desktop app keeps it under the latest message.
     const lastTasks = order.findLast((id) => items.get(id)!.row === "tasks");
-    const all = order.map((id) => items.get(id)!).filter((item) => !item.within && (item.row !== "tasks" || item.id === lastTasks) && !(item.row === "note" && item.note === "limit"));
+    const lastSaid = order.findLastIndex((id) => { const item = items.get(id)!; return item.row === "said" && item.by === "you"; });
+    const pinned = lastTasks && order.indexOf(lastTasks) > lastSaid ? (items.get(lastTasks) as ChatItem & { row: "tasks" }) : undefined;
+    const all = order.map((id) => items.get(id)!).filter((item) => !item.within && (item.row !== "tasks" || (item.id === lastTasks && !pinned)) && !(item.row === "note" && item.note === "limit"));
     // The reply still being written colours no code and draws no diagram until it ends: the last row while the agent works,
     // so an earlier reply, as the one before what was just sent, stays drawn.
     const last = all.at(-1);
     const writing = (working && last?.row === "said" && last.by !== "you" ? last.id : undefined) ?? (flowing && flowing.shown < textOf(flowing.id).length ? flowing.id : undefined);
     let turn: ChatItem[] = [];
     let run: Work[] = [];
+    let latest: Step | undefined; // The next-step box of the last turn, once it has ended.
     const endRun = () => {
       const steps = run;
       run = [];
@@ -810,10 +859,16 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     const endTurn = (last: boolean) => {
       endRun();
       // The last turn has ended once the agent answered and nothing still runs; an earlier one has, whatever it ended on.
-      const open = last && (working || turn.at(-1)?.row !== "said" || turn.some((item) => isStep(item) && item.state === "running"));
+      const open = last && (working || turn.at(-1)?.row !== "said" || turn.some((item) => isStep(item) && item.state === "running" && !isNext(item)));
       const of = turn;
       turn = [];
-      if (of.length > 1 && !open) put(`turn:${of[0].id}`, of.map((item) => `${item.id}:${version(item.id)}`).join(), () => ending(of));
+      if (open) return;
+      // The latest box asks and answers; an earlier one keeps only what it said was true.
+      const next = of.findLast(isNext) as Step | undefined;
+      if (of.length > 1) put(`turn:${of[0].id}`, of.map((item) => `${item.id}:${version(item.id)}`).join(), () => ending(of));
+      // The latest stands last, under the task list, as in Claude's desktop app.
+      if (next && last) latest = next;
+      else if (next) put(`next:${next.id}`, `${version(next.id)}:false:${closed.has(next.id)}`, () => nextStep(next, false));
     };
     const near = all.length - FILLED;
     for (const [at, item] of all.entries()) {
@@ -831,6 +886,8 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
         continue;
       }
       endRun();
+      // The next-step box stands at the end of its turn.
+      if (isNext(item)) continue;
       if (item.row === "tasks") {
         put(item.id, `${version(item.id)}`, () => todo(item.tasks));
         continue;
@@ -852,9 +909,23 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
         });
     }
     endTurn(true);
+    if (pinned) {
+      const agents = agentsAtWork();
+      put(pinned.id, `${version(pinned.id)}:${agents}`, () => todo(pinned.tasks, agents));
+    }
+    if (latest) {
+      const next = latest;
+      const answers = !held && !elsewhere;
+      put(`next:${next.id}`, `${version(next.id)}:${answers}:${closed.has(next.id)}`, () => nextStep(next, answers));
+    }
     if (working && !asks.length) {
       const now = doing();
       put("working", now, () => activity(now));
+    } else if (!working && jobs.length) {
+      // A turn may end while work it started goes on; the agent takes up its results when it ends.
+      const agents = jobs.every((job) => job.does === "agent");
+      const now = `Waiting for ${jobs.length} ${agents ? "sub-agent" : "background task"}${jobs.length === 1 ? "" : "s"}`;
+      put("waiting", now, () => activity(now));
     }
     if (said) put("said", said, () => el("div", { className: "notice failed" }, el("span", { textContent: said })));
     // A chat with nothing said yet says whom it speaks to, where, and how to begin.
@@ -968,7 +1039,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     for (const event of events) {
       if (event.event === "facts") {
         composer.offer(event);
-        if (event.jobs) jobs = event.jobs;
+        if (event.jobs) keepJobs(event.jobs);
         for (const setting of event.settings ?? []) {
           const value = wanted[setting.name];
           if (!value || !setting.choices.length) continue;
@@ -1228,15 +1299,49 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     return id === undefined ? undefined : items.get(id);
   }
 
+  /** The work the agent runs in the background, as Claude's desktop app lists it: each with how long it has run and a way to stop it, and what has finished. */
+  function background() {
+    const job = (job: ChatJob, time: HTMLElement, act: HTMLElement | null) => el("div", { className: "job" }, el("span", { className: "sign" }, lent.icon(SIGNS[job.does])), el("span", { className: "text", textContent: job.title }), time, act);
+    const running = jobs.map((one) => {
+      const begun = since.get(one.id) ?? Date.now();
+      const time = el("span", { className: "since", textContent: lasted(Date.now() - begun) });
+      time.dataset.since = `${begun}`;
+      return job(one, time, button("", lent.icon("stop"), "Stop", () => lent.halt(one.id)));
+    });
+    const all = jobs.length > 1 ? button("all", "Stop all", "Stop all the background work", () => jobs.forEach((one) => lent.halt(one.id))) : null;
+    const head = el("div", { className: "head" }, el("span", { textContent: `Running ${jobs.length}` }), all);
+    const done = finished.length
+      ? el("details", { className: "finished" }, el("summary", { textContent: `Finished ${finished.length}` }), ...finished.map((one) => job(one, el("span", { className: "since", textContent: lasted(one.took) }), null)))
+      : null;
+    return el("div", { className: "background" }, head, ...running, ...(done ? [done] : []));
+  }
+
   /**
    * The latest word of a limit of the person's plan, and the work the agent
    * runs in the background, each with a way to stop it.
    */
   function drawList() {
     const limit = lastLimit();
-    const running = jobs.map((job) => el("div", { className: "job" }, el("span", { className: "sign" }, lent.icon(SIGNS[job.does])), el("span", { className: "text", textContent: job.title }), button("", lent.icon("stop"), "Stop", () => lent.halt(job.id))));
     const reached = limit?.row === "note" ? el("div", { className: "reached", textContent: limit.text || NOTES.limit }) : null;
-    listed.replaceChildren(...(reached ? [reached] : []), ...running);
+    listed.replaceChildren(...(reached ? [reached] : []), ...(jobs.length ? [background()] : []));
+  }
+
+  /** Takes the background work the agent tells, noting when each began and what ended while other work still runs. */
+  function keepJobs(now: ChatJob[]) {
+    const at = Date.now();
+    for (const job of jobs) {
+      if (now.some((still) => still.id === job.id)) continue;
+      finished.push({ ...job, took: at - (since.get(job.id) ?? at) });
+      since.delete(job.id);
+    }
+    for (const job of now) if (!since.has(job.id)) since.set(job.id, at);
+    jobs = now;
+    if (!jobs.length) finished = [];
+    clearInterval(ticking);
+    // The times of the work still running keep current.
+    ticking = jobs.length ? window.setInterval(() => {
+      for (const node of listed.querySelectorAll<HTMLElement>("[data-since]")) node.textContent = lasted(Date.now() - Number(node.dataset.since));
+    }, 1000) : 0;
   }
 
   /** Asks whether to put back the files changed since a message of the person's. */
@@ -1394,7 +1499,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       if (!live && now.live && lent.record === "none") forget();
       if (!now.live) {
         working = false;
-        jobs = [];
+        keepJobs([]);
         asks.length = 0;
         composer.restore(queue.splice(0));
         composer.offer(null);

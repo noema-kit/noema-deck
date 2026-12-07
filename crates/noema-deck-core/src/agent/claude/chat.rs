@@ -15,12 +15,15 @@
 //! | `rate_limit_event`, past a limit | A note |
 //! | `result` | The turn's end |
 //!
-//! A `TodoWrite` call is the agent's task list. An agent that runs also says
-//! what it is, which [`Live`] reads: its models, commands and mode from its
-//! answer to `initialize`, what it runs with from `get_settings`, `system`
-//! frames and its answers to what [`Live::set`] asks, how full its context is
-//! from `get_context_usage`, and its background work from `system`
-//! `background_tasks_changed`, which `stop_task` stops.
+//! A `TodoWrite` call is the agent's task list, and so are the calls of the
+//! task tools (`TaskCreate`, `TaskUpdate`, `TaskList`), which Deck turns on
+//! for its chats, and of the plan of Claude's desktop app (`update_plan`).
+//! An agent that runs also says what it is, which [`Live`] reads: its
+//! models, commands and mode from its answer to `initialize`, what it runs
+//! with from `get_settings`, `system` frames and its answers to what
+//! [`Live::set`] asks, how full its context is from `get_context_usage`, and
+//! its background work from `system` `background_tasks_changed`, which
+//! `stop_task` stops.
 //!
 //! Read from Claude Code 2.1.333. Neither format is documented, so only these
 //! fields are read, and a line of any other kind tells nothing. Of the
@@ -145,6 +148,21 @@ struct Decoder {
     limit: String,
     /// The note of a compaction whose summary is still to come, which it then holds.
     compacted: Option<Box<Item>>,
+    /// The agent's task list as its task tools have built it so far, each
+    /// task under the ID the agent gives it.
+    tasks: Vec<(String, Task)>,
+    /// The calls of the task tools whose result is still to come, which name
+    /// a new task's ID or tell the whole list.
+    listing: HashMap<String, Listing>,
+}
+
+/// What the result of a call of a task tool tells.
+#[derive(Clone, Copy)]
+enum Listing {
+    /// The ID of the task at this place in the list.
+    Made(usize),
+    /// The whole list.
+    All,
 }
 
 impl Decode for Decoder {
@@ -244,17 +262,31 @@ impl Decoder {
                     let todos = block["input"]["todos"].as_array().into_iter().flatten();
                     let tasks = todos.map(|todo| Task {
                         text: word(todo, "content"),
-                        state: match todo["status"].as_str() {
-                            Some("completed") => State::Done,
-                            Some("in_progress") => State::Running,
-                            _ => State::Pending,
-                        },
+                        state: task_state(&todo["status"]),
                     });
                     let row = Row::Tasks { tasks: tasks.collect() };
                     events.extend(item(block["id"].as_str(), line, row).map(Event::Item));
                     continue;
                 }
+                // The task tools and Claude's desktop app's plan change the list a task at a time.
+                Some("tool_use")
+                    if TASK_TOOLS.contains(&block["name"].as_str().unwrap_or_default()) =>
+                {
+                    let changed =
+                        self.plan(&word(block, "name"), &block["input"], &word(block, "id"));
+                    if changed {
+                        let row = self.task_row();
+                        events.extend(item(block["id"].as_str(), line, row).map(Event::Item));
+                    }
+                    continue;
+                }
                 Some("tool_use") => {
+                    // Claude's desktop app's next-step box checks off the task in hand, and is a step of its own.
+                    if block["name"] == WRAP_UP && self.finish() {
+                        let row = self.task_row();
+                        let id = format!("{}:tasks", word(block, "id"));
+                        events.extend(item(Some(&id), line, row).map(Event::Item));
+                    }
                     let row = Row::Step(step(&word(block, "name"), &block["input"]));
                     if let Some(step) = item(block["id"].as_str(), line, row) {
                         self.running.insert(step.id.clone(), step.clone());
@@ -328,9 +360,82 @@ impl Decoder {
         Some(vec![Event::Item(*note)])
     }
 
+    /// Changes the task list as a call of `tool` with `input` does, `call`
+    /// naming the call, and tells whether it changed.
+    fn plan(&mut self, tool: &str, input: &Value, call: &str) -> bool {
+        match tool {
+            "TaskCreate" => {
+                let id = (self.tasks.len() + 1).to_string();
+                self.listing.insert(call.to_owned(), Listing::Made(self.tasks.len()));
+                self.tasks.push((id, Task { text: word(input, "subject"), state: State::Pending }));
+            }
+            "TaskUpdate" => {
+                let id = word(input, "taskId");
+                let Some(at) = self.tasks.iter().position(|(task, _)| *task == id) else {
+                    return false;
+                };
+                if input["status"] == "deleted" {
+                    self.tasks.remove(at);
+                    return true;
+                }
+                let task = &mut self.tasks[at].1;
+                if !input["status"].is_null() {
+                    task.state = task_state(&input["status"]);
+                }
+                if let Some(subject) = input["subject"].as_str() {
+                    subject.clone_into(&mut task.text);
+                }
+            }
+            "TaskList" => {
+                self.listing.insert(call.to_owned(), Listing::All);
+                return false;
+            }
+            // Claude's desktop app gives its plan whole, or moves it on a step.
+            _ => {
+                if let Some(items) = input["items"].as_array() {
+                    let task = |(at, item): (usize, &Value)| {
+                        (
+                            at.to_string(),
+                            Task {
+                                text: word(item, "content"),
+                                state: task_state(&item["status"]),
+                            },
+                        )
+                    };
+                    self.tasks = items.iter().enumerate().map(task).collect();
+                }
+                let mut set = |nth: Option<u64>, to: State| {
+                    let at = nth.and_then(|nth| usize::try_from(nth).ok()?.checked_sub(1));
+                    if let Some((_, task)) = at.and_then(|at| self.tasks.get_mut(at)) {
+                        task.state = to;
+                    }
+                };
+                for nth in input["done"].as_array().into_iter().flatten() {
+                    set(nth.as_u64(), State::Done);
+                }
+                set(input["start"].as_u64(), State::Running);
+                if input["advance"] == true {
+                    let now = self.tasks.iter().position(|(_, task)| task.state == State::Running);
+                    if let Some(now) = now {
+                        self.tasks[now].1.state = State::Done;
+                    }
+                    let next = self.tasks.iter_mut().find(|(_, task)| task.state == State::Pending);
+                    if let Some((_, next)) = next {
+                        next.state = State::Running;
+                    }
+                }
+            }
+        }
+        true
+    }
+
     /// The step a `tool_result` block ends, with what it answered.
     fn result(&mut self, block: &Value, line: &Value) -> Option<Event> {
-        let mut ended = self.running.remove(block["tool_use_id"].as_str()?)?;
+        let call = block["tool_use_id"].as_str()?;
+        if let Some(listing) = self.listing.remove(call) {
+            return self.listed(listing, call, line);
+        }
+        let mut ended = self.running.remove(call)?;
         let took =
             millis(&line["timestamp"]).zip(ended.at).map(|(end, start)| end.saturating_sub(start));
         if let Row::Step(step) = &mut ended.row {
@@ -356,6 +461,50 @@ impl Decoder {
                 .map(str::to_owned);
         }
         Some(Event::Item(ended))
+    }
+
+    /// The task list as it stands.
+    fn task_row(&self) -> Row {
+        Row::Tasks { tasks: self.tasks.iter().map(|(_, task)| task.clone()).collect() }
+    }
+
+    /// Marks the tasks in hand done, as the end of a turn in Claude's desktop
+    /// app does, telling whether any was.
+    fn finish(&mut self) -> bool {
+        let mut any = false;
+        for (_, task) in &mut self.tasks {
+            if task.state == State::Running {
+                task.state = State::Done;
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// What the result of a call of a task tool tells: the ID a new task was
+    /// given, or the whole list, told again.
+    fn listed(&mut self, listing: Listing, call: &str, line: &Value) -> Option<Event> {
+        let result = ["tool_use_result", "toolUseResult"]
+            .iter()
+            .map(|key| &line[key])
+            .find(|result| result.is_object())?;
+        match listing {
+            Listing::Made(at) => {
+                let (id, _) = self.tasks.get_mut(at)?;
+                *id = word(&result["task"], "id");
+                None
+            }
+            Listing::All => {
+                let tasks = result["tasks"].as_array()?;
+                self.tasks = (tasks.iter())
+                    .map(|task| {
+                        let state = task_state(&task["status"]);
+                        (word(task, "id"), Task { text: word(task, "subject"), state })
+                    })
+                    .collect();
+                item(Some(&format!("{call}:listed")), line, self.task_row()).map(Event::Item)
+            }
+        }
     }
 
     /// A block as it streams: the row begins, then its text comes in pieces.
@@ -470,6 +619,24 @@ fn picture(line: &str, row: &str, nth: usize) -> Option<Picture> {
 fn images(content: &Value) -> impl Iterator<Item = &Value> {
     content.as_array().into_iter().flatten().filter(|block| block["type"] == "image")
 }
+
+/// How a task stands, as every task tool says.
+fn task_state(status: &Value) -> State {
+    match status.as_str() {
+        Some("completed") => State::Done,
+        Some("in_progress") => State::Running,
+        _ => State::Pending,
+    }
+}
+
+/// The tools that build the agent's task list: Claude Code's own, and the
+/// plan Claude's desktop app keeps, whose sessions Claude Code records.
+const TASK_TOOLS: [&str; 4] =
+    ["TaskCreate", "TaskUpdate", "TaskList", "mcp__ccd_turn__update_plan"];
+
+/// The next-step box Claude's desktop app shows as a turn ends: what is now
+/// true, and what it asks the person, with buttons that answer.
+const WRAP_UP: &str = "mcp__ccd_turn__wrap_up";
 
 /// A tool call as a step: what kind of work it is, and what names it.
 fn step(tool: &str, input: &Value) -> Step {
@@ -1764,5 +1931,65 @@ mod tests {
         );
         // The answers stand for what the tool said of them.
         assert_eq!((step.title.as_str(), step.output.as_str()), ("Which features?", ""));
+    }
+
+    #[test]
+    fn task_tools_and_the_desktop_plan_keep_one_task_list() {
+        // As Claude Code 2.1.337 keeps its task tools' calls and results.
+        let lines = [
+            r#"{"type":"assistant","uuid":"a1","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"TaskCreate","input":{"subject":"Alpha","description":"A"}}]}}"#,
+            r#"{"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"Task #7 created successfully: Alpha"}]},"toolUseResult":{"task":{"id":"7","subject":"Alpha"}}}"#,
+            r#"{"type":"assistant","uuid":"a2","message":{"id":"m2","content":[{"type":"tool_use","id":"t2","name":"TaskCreate","input":{"subject":"Beta","description":"B"}}]}}"#,
+            r#"{"type":"assistant","uuid":"a3","message":{"id":"m3","content":[{"type":"tool_use","id":"t3","name":"TaskUpdate","input":{"taskId":"7","status":"in_progress"}}]}}"#,
+        ];
+        let mut decoder = Decoder::default();
+        let events: Vec<Event> = lines.iter().flat_map(|line| decoder.read(line)).collect();
+        let listed = |events: &[Event]| -> Vec<(String, State)> {
+            let rows = rows(events);
+            let Some(Row::Tasks { tasks }) = rows
+                .iter()
+                .rev()
+                .map(|item| &item.row)
+                .find(|row| matches!(row, Row::Tasks { .. }))
+            else {
+                panic!("no task list in {rows:?}")
+            };
+            tasks.iter().map(|task| (task.text.clone(), task.state)).collect()
+        };
+        assert_eq!(
+            listed(&events),
+            [("Alpha".to_owned(), State::Running), ("Beta".to_owned(), State::Pending)]
+        );
+        // No step is drawn for them.
+        assert!(!rows(&events).iter().any(|item| matches!(item.row, Row::Step(_))));
+        // Claude's desktop app gives its plan whole, then moves it on.
+        let plan = [
+            r#"{"type":"assistant","uuid":"a4","message":{"id":"m4","content":[{"type":"tool_use","id":"p1","name":"mcp__ccd_turn__update_plan","input":{"items":[{"content":"Look","status":"in_progress"},{"content":"Fix","status":"pending"},{"content":"Test","status":"pending"}]}}]}}"#,
+            r#"{"type":"assistant","uuid":"a5","message":{"id":"m5","content":[{"type":"tool_use","id":"p2","name":"mcp__ccd_turn__update_plan","input":{"advance":true}}]}}"#,
+        ];
+        let events: Vec<Event> = plan.iter().flat_map(|line| decoder.read(line)).collect();
+        assert_eq!(
+            listed(&events),
+            [
+                ("Look".to_owned(), State::Done),
+                ("Fix".to_owned(), State::Running),
+                ("Test".to_owned(), State::Pending)
+            ]
+        );
+        // Its next-step box checks off the task in hand and stays a step of its own.
+        let wrap = r#"{"type":"assistant","uuid":"a6","message":{"id":"m6","content":[{"type":"tool_use","id":"w1","name":"mcp__ccd_turn__wrap_up","input":{"recap":"Fixed.","ask":"Commit?","actions":[{"label":"Commit it"}]}}]}}"#;
+        let events = decoder.read(wrap);
+        assert_eq!(
+            listed(&events),
+            [
+                ("Look".to_owned(), State::Done),
+                ("Fix".to_owned(), State::Done),
+                ("Test".to_owned(), State::Pending)
+            ]
+        );
+        let rows = rows(&events);
+        assert!(rows.iter().any(
+            |item| matches!(&item.row, Row::Step(step) if step.tool == "mcp__ccd_turn__wrap_up")
+        ));
     }
 }

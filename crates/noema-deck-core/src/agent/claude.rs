@@ -107,6 +107,8 @@ impl Sessions for Claude {
     fn as_chat(&self, mut launch: Launch) -> Launch {
         launch.args.splice(0..0, CHAT.map(String::from));
         launch.env.push(("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING".into(), "true".into()));
+        // Its task tools, which its structured mode leaves out, keep the task list.
+        launch.env.push(("CLAUDE_CODE_ENABLE_TODO_TOOLS".into(), "1".into()));
         launch
     }
 

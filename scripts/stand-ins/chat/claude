@@ -78,6 +78,17 @@ previewed() {
     say '{"type":"result","subtype":"success","is_error":false,"duration_ms":1}'
 }
 
+# Told to wrap up, it ends the turn as Claude's desktop app has it end one:
+# a plan of two steps, the second in hand, then the next-step box.
+wrapped() {
+    case "$1" in *'Wrap up'*) ;; *) return 1 ;; esac
+    say '{"type":"assistant","message":{"id":"msg_plan'"$turns"'","content":[{"type":"tool_use","id":"toolu_plan'"$turns"'","name":"mcp__ccd_turn__update_plan","input":{"items":[{"content":"Look","status":"completed"},{"content":"Fix","status":"in_progress"}],"scope":"first_task"}}]}}'
+    say '{"type":"assistant","message":{"id":"msg_wrap'"$turns"'","content":[{"type":"tool_use","id":"toolu_wrap'"$turns"'","name":"mcp__ccd_turn__wrap_up","input":{"recap":"The fix is in and its tests pass.","ask":"Commit it?","actions":[{"label":"Commit it"},{"label":"Not yet"}]}}]}}'
+    say '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_wrap'"$turns"'","content":[{"type":"text","text":"Shown in the next-step box."}]}]}}'
+    say '{"type":"assistant","message":{"id":"msg_said'"$turns"'","content":[{"type":"text","text":"Fixed."}]}}'
+    say '{"type":"result","subtype":"success","is_error":false,"duration_ms":1}'
+}
+
 # What it does first when told of a plan.
 planned() {
     say '{"type":"assistant","message":{"id":"msg_plan'"$turns"'","content":[{"type":"tool_use","id":"toolu_plan'"$turns"'","name":"TodoWrite","input":{"todos":[{"content":"Read the notes","status":"completed"},{"content":"Add a word","status":"in_progress"},{"content":"Run the tests","status":"pending"}]}},{"type":"text","text":"Then run this:\n\n```bash\ncd repo && echo ran-beside\n```"}]}}'
@@ -94,6 +105,7 @@ while IFS= read -r told; do
     turns=$((turns + 1))
     case "$told" in *plan*) plan=1 ;; *) plan= ;; esac
     previewed "$told" && continue
+    wrapped "$told" && continue
     if [ -n "${NOEMA_DECK_REACHED-}" ] && [ -n "$session" ]; then
         mkdir -p "$CLAUDE_CONFIG_DIR/projects/host"
         cat "$(dirname "$0")/claude-record.jsonl" >> "$CLAUDE_CONFIG_DIR/projects/host/$session.jsonl"
