@@ -274,8 +274,14 @@ export function arrange() {
     }
     for (const pane of shown) pane.face.fit();
     drawers();
-    // The pane takes the keys, unless they are being typed somewhere else.
-    const elsewhere = document.activeElement?.matches("input, select, textarea, [contenteditable]") || ["settings", "picker", "starter", "namer", "connect"].some((id) => !$(id).hidden);
+    // The pane takes the keys, unless they are being typed somewhere else: in
+    // a field outside the panes, in the active pane's own, or on a sheet. A
+    // terminal or a chat left behind gives them up, as a terminal types into
+    // a field too.
+    const on = document.activeElement;
+    const owner = on?.closest(".pane");
+    const typing = on?.matches("input, select, textarea, [contenteditable]") && (!owner || owner === state.active?.node);
+    const elsewhere = typing || ["settings", "picker", "starter", "namer", "connect"].some((id) => !$(id).hidden);
     if (!elsewhere) state.active?.face.focus();
   }
   renderList();

@@ -1107,6 +1107,8 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     key("t", { metaKey: true });
     await until("a shell beside", () => panes.at(-1) !== first && newest().id != null);
     const second = newest();
+    // The new shell takes the keys from the one it opened from.
+    await until("the keys in the new shell", () => second.node.contains(document.activeElement));
     expect(second.folder!.endsWith("/topics"), `the new shell opened in ${second.folder}`);
     key("v", { ctrlKey: true, metaKey: true });
     await until("a split", () => panes.at(-1) !== second && newest().id != null);
