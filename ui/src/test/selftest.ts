@@ -7,6 +7,7 @@ import { dropFiles, map, panes, reopen, screenText, send, setWidth, showList, st
 import { $ } from "../shared/dom";
 import { shared } from "../side/panel";
 import { closeMenu } from "../shared/menu";
+import { binding } from "../chat/compose";
 import { sideTiming } from "../side/side";
 import { EditorView } from "@codemirror/view";
 import type { ILink, Terminal } from "@xterm/xterm";
@@ -208,6 +209,15 @@ const typeIn = (area: Element, data: string) => area.dispatchEvent(new InputEven
 const asked = (chat: HTMLElement) => chat.querySelector<HTMLElement>(".dock .ask");
 /** The answers a chat's ask offers, in their order. */
 const answers = (chat: HTMLElement) => all(".choices button", asked(chat)!).map((choice) => choice.textContent).join();
+/** What a chat's usage menu says is used of `name`, read from the menu, which then closes. */
+async function usageOf(chat: HTMLElement, name: string) {
+  one(".ring", chat).click();
+  const row = await until(`the ${name} row`, () => all(".usage-menu .quota").find((row) => one(".label", row).textContent === name));
+  const used = one(".used", row).textContent;
+  closeMenu();
+  return used;
+}
+
 /** Clicks the choice of a chat's ask that says `label`: a button, or an option of a question, which is then submitted. */
 function answer(chat: HTMLElement, label: string) {
   const option = all(".option .label", asked(chat)!).find((choice) => choice.textContent === label);
@@ -2181,6 +2191,10 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await sleep(50);
     expect(typed() === "check" && all(".you", chat).length === before, `the Enter that picked a candidate sent "${typed()}"`);
     type("");
+    // Its ring fills with the limit that binds the model in use, as Claude's desktop app's does: Opus by every model's, Fable by its own.
+    const limits = [{ name: "5-hour", used: 53, resets: null }, { name: "Weekly · All models", used: 90, resets: null }, { name: "Weekly · Fable", used: 100, resets: null }];
+    expect(binding(limits, "Opus 5.5 opus").name === "Weekly · All models" && binding(limits, "Fable 5.2 fable").name === "Weekly · Fable", "the ring took the wrong limit for the model");
+    await until("the plan's limit on the ring", () => one(".ring", chat).title.startsWith("5-hour: 8%"));
     // Its usage menu holds the plan's limits, as Claude's desktop app shows them.
     one(".ring", chat).click();
     await until("its plan's limits", () => document.querySelector(".usage-menu .quota")?.textContent?.includes("8%"));
@@ -2335,7 +2349,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the turn's end", () => !asked(chat) && all(".reply", chat).at(-1)?.textContent!.startsWith("I read notes.txt, added alpha"));
     const did = all(".sum .did", chat).at(-1)!.textContent;
     expect(did === "Read notes.txt · edited notes.txt · ran 1 command", `the agent's work was told as "${did}"`);
-    expect(one(".ring", chat).title === "8% of the context used", `the context was told as "${one(".ring", chat).title}"`);
+    expect((await usageOf(chat, "Context")) === "8%", "the context was not told as 8% used");
 
     // Codex takes a mode with its next turn, so the menu shows it at once.
     one('.composer [data-setting="mode"]', chat).click();
@@ -2378,7 +2392,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     tell(chat, "Make a plan, then add a word");
     await until("its question", () => asked(chat)?.textContent!.startsWith("Which word should I add to notes.txt?"));
     const ring = one(".ring", chat);
-    await until("how full its context is", () => !ring.hidden && /^\d+% of the context used$/.test(ring.title));
+    await until("the plan's limit on the ring", () => !ring.hidden && ring.title.startsWith("5-hour: 8%"));
     // The task list is a card in the transcript, as in Claude's desktop app, each task marked by how it stands.
     const tasks = await until("the task list", () => chat.querySelector<HTMLElement>(".column .todo"));
     const listed = () => all(".task", tasks).map((task) => `${task.className.replace("task ", "")}:${task.textContent}`).join();
@@ -2386,7 +2400,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     // While it works, the chat says what it does and for how long.
     const activity = chat.querySelector<HTMLElement>(".activity");
     expect(!activity || /\d+(\.\d)?s$|\dm \d+s$/.test(one(".since", activity).textContent!), "the turn's time was not shown");
-    // The ring's menu holds the plan's limits alone; how full the context is shows on the ring.
+    // The ring's menu holds the plan's limits and how full the context is, and nothing else.
     ring.click();
     await until("the usage menu", () => document.querySelector(".usage-menu .quotas-head"));
     expect(!all(".usage-menu > .part:not(.quotas-head)").length && !all(".usage-menu .item .label").some((item) => item.textContent === "Compact"), "the usage menu still told what takes the context");
@@ -2572,7 +2586,8 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const did = all(".sum .did", chat).at(-1)!.textContent;
     expect(did === "Thought · read notes.txt · edited notes.txt · ran 1 command", `the agent's work was told as "${did}"`);
     expect(all(".you", chat).map((said) => said.textContent).join() === "Append alpha", "what was sent did not show once");
-    expect(one(".ring", chat).title === "1% of the context used", `the context was told as "${one(".ring", chat).title}"`);
+    expect((await usageOf(chat, "Context")) === "1%", "the context was not told as 1% used");
+    await until("Gemini's limit on the ring", () => one(".ring", chat).title.startsWith("Weekly · Gemini: 25%"));
 
     // Closed, its agent ends, and read again the chat is its transcript's.
     one(".close", pane.tab).click();

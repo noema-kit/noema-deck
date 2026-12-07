@@ -3,7 +3,8 @@
 // start lists the agent's commands and an `@` finds a file by its name, as
 // Files' filter does. The box holds only that, `+` and the button that
 // sends; under it, as in Claude's desktop app, what the agent may be told to
-// run with shows as quiet menus, and a ring shows how full its context is.
+// run with shows as quiet menus, and a ring how much of the plan limit that
+// binds its model is used.
 // What an agent last started with, and its commands, are kept, so they show
 // before it starts and tells them again. ↑ in an empty box brings back what
 // was sent last, and ⇧⇥ turns to the agent's next mode.
@@ -68,6 +69,9 @@ const LARGEST = 5 << 20; // And the most bytes of one.
 const PICTURE = /\.(png|jpe?g|gif|webp)$/i;
 const LISTED = 50; // The most files a list offers. An agent's commands are all listed.
 const NAMES_FOR = 10_000; // How long the names of every file are trusted, in milliseconds.
+const ROUND = 2 * Math.PI * 6; // The usage ring's length.
+/** A count of tokens, short, as `128K`. */
+const tokens = new Intl.NumberFormat("en", { notation: "compact" }).format;
 
 /** What each agent last told, by `commands-` or `settings-` and its name. */
 const known = new Map<string, unknown[]>();
@@ -98,8 +102,24 @@ function resetsAt(seconds: number) {
   return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
 }
 
+/**
+ * The limit that binds a model, as Claude's desktop app rings it: of the
+ * limits that hold for every model and those named for this one, as
+ * `Weekly · Fable` for Fable 5.2, the most used. Before the model is known,
+ * or when none is named for it, the most used of all.
+ */
+export function binding(limits: Limit[], model: string) {
+  const words = model.toLowerCase();
+  const holds = (limit: Limit) => {
+    const scope = limit.name.split(" · ")[1]?.toLowerCase();
+    return !scope || scope === "all models" || words.includes(scope);
+  };
+  const fitting = words.trim() ? limits.filter(holds) : [];
+  return (fitting.length ? fitting : limits).reduce((most, limit) => (limit.used > most.used ? limit : most));
+}
+
 /** A file's path as a message mentions it. */
-const mention = (path: string) => (/\s/.test(path) ? `@"${path}" ` : `@${path} `);
+const mention =(path: string) => (/\s/.test(path) ? `@"${path}" ` : `@${path} `);
 
 export function makeComposer(lent: ComposerLent): Composer {
   const box = el("textarea", { rows: 1, spellcheck: false });
@@ -114,6 +134,7 @@ export function makeComposer(lent: ComposerLent): Composer {
   const go = button("go", lent.icon("send"), "Send", () => (stops() ? lent.stop() : lent.submit(false)));
   const ring = button("ring", "", "Usage", () => (shows(ring) ? closeMenu() : openRing()));
   ring.hidden = true;
+  ring.innerHTML = `<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="6" stroke-dasharray="0 ${ROUND.toFixed(2)}"/></svg>`;
   const bar = el("div", { className: "bar" }, add, chooser, go);
   const frame = el("div", { className: "frame" }, list, attached, box, bar);
   const node = el("div", { className: "composer" }, frame, el("div", { className: "under" }, settings, modes, ring));
@@ -126,6 +147,9 @@ export function makeComposer(lent: ComposerLent): Composer {
   let context: ChatFacts["context"] | null = null;
   let startedWith = new Set<string>(); // The settings whose first value the running agent told.
   let working = false;
+  let plan: Plan | null | undefined; // The plan's limits, as last read; undefined until then.
+  let asking = false; // Whether the agent is being asked for them.
+  let quotas: HTMLElement | null = null; // The usage menu's rows, while it shows.
   let shownAs = ""; // How things stood when last told.
   let offered: { rows: { node: HTMLElement; text: string; from: number }[]; at: number } | null = null; // The list that is open, and the row chosen in it.
   let listing = 0; // Counts the lists drawn, so a slow one never replaces a newer.
@@ -286,46 +310,70 @@ export function makeComposer(lent: ComposerLent): Composer {
     box.style.maxWidth = `${at.right - 16}px`;
   }
 
-  /**
-   * Draws the usage ring of an agent with a plan, which fills as its context
-   * does once the agent says, as Claude's desktop app does; its menu holds
-   * the plan's limits.
-   */
+  /** The model in use, by its name and value, as far as it is known. */
+  const modelInUse = () => {
+    const setting = shownSettings().find((known) => known.name === "model");
+    return setting ? `${labelOf(setting)} ${setting.now ?? ""}` : "";
+  };
+
+  /** Draws the ring of an agent with a plan: how much of the limit that binds its model is used. */
   function drawRing() {
     ring.hidden = !lent.limits;
-    const share = context ? Math.min(1, context.used / context.window) : 0;
-    const round = 2 * Math.PI * 6;
-    ring.innerHTML = `<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="6" stroke-dasharray="${(share * round).toFixed(2)} ${round.toFixed(2)}"/></svg>`;
-    ring.title = context ? `${Math.round(share * 100)}% of the context used` : "Usage";
-    ring.classList.toggle("full", share >= 0.8);
+    const limit = plan?.limits.length ? binding(plan.limits, modelInUse()) : null;
+    const used = limit ? Math.min(100, Math.max(0, limit.used)) : 0;
+    ring.querySelector("circle:last-child")!.setAttribute("stroke-dasharray", `${((used / 100) * ROUND).toFixed(2)} ${ROUND.toFixed(2)}`);
+    ring.title = limit ? `${limit.name}: ${Math.round(limit.used)}%${limit.resets ? `\nResets ${resetsAt(limit.resets)}` : ""}` : "Usage";
+    ring.classList.toggle("high", used >= 90);
   }
 
-  /** The agent's plan limits, as Claude's desktop app shows its own. How full the context is shows on the ring alone. */
+  const quiet = (text: string) => el("div", { className: "item part dim" }, el("span", { className: "label", textContent: text }));
+
+  /** Shows the plan's limits, and under them how full the context is, in the usage menu while it is open. */
+  function drawQuotas() {
+    if (!quotas?.isConnected) return void (quotas = null);
+    const rows = plan?.limits.map((limit) => quotaRow(limit.name, limit.resets ? `Resets ${resetsAt(limit.resets)}` : "Starts with your first message", limit.used)) ?? [];
+    if (context) rows.push(quotaRow("Context", `${tokens(context.used)} of ${tokens(context.window)} tokens`, (context.used / context.window) * 100));
+    quotas.replaceChildren(...(rows.length ? rows : [quiet(asking || plan === undefined ? "Checking…" : "No limits reported yet")]));
+  }
+
+  /**
+   * Reads the plan's limits as last known, and asks the agent again when
+   * what is known is older than `stale` seconds, one ask at a time.
+   */
+  function readLimits(stale: number) {
+    const took = (known: Plan | null) => {
+      plan = known ?? plan ?? null;
+      drawRing();
+      drawQuotas();
+    };
+    lent.limits?.(false).then((known) => {
+      took(known);
+      if (asking || (known?.checked && Date.now() / 1000 - known.checked <= stale)) return;
+      asking = true;
+      lent.limits?.(true).then(took, () => {}).finally(() => ((asking = false), drawQuotas()));
+    }, () => took(null));
+  }
+
+  /** The plan's limits, as Claude's desktop app shows them, and how full the context is. */
   function openRing() {
     const all = el("button", { type: "button", className: "all", textContent: "See all →" });
     all.addEventListener("click", () => (closeMenu(), lent.usage?.()));
-    const quiet = (text: string) => el("div", { className: "item part dim" }, el("span", { className: "label", textContent: text }));
-    const plan = el("div", { className: "quotas" }, quiet("Checking…"));
-    const fill = (known: Plan | null) => plan.isConnected && plan.replaceChildren(...(known?.limits.length ? known.limits.map(limitRow) : [quiet("No limits reported yet")]));
-    // What is known shows at once; an answer older than two minutes is asked for again.
-    lent.limits?.(false).then((known) => {
-      fill(known);
-      if (!known?.checked || Date.now() / 1000 - known.checked > 120) lent.limits?.(true).then((fresh) => fresh && fill(fresh), () => {});
-    }, () => fill(null));
+    quotas = el("div", { className: "quotas" });
     const head = el("div", { className: "item part head quotas-head" }, el("span", { className: "label", textContent: "Your usage limits" }), lent.usage ? all : null);
-    opened(ring, [head, plan]).classList.add("usage-menu");
+    opened(ring, [head, quotas]).classList.add("usage-menu");
+    drawQuotas();
+    readLimits(120);
   }
 
-  /** A limit as a bar, with when it resets and how much of it is used. */
-  function limitRow(limit: Limit) {
+  /** A limit as a bar, with what it says beside it and how much of it is used. */
+  function quotaRow(name: string, hint: string, used: number) {
     const bar = el("span");
-    bar.style.width = `${Math.min(100, Math.max(0, limit.used))}%`;
-    const when = limit.resets ? `Resets ${resetsAt(limit.resets)}` : "Starts with your first message";
+    bar.style.width = `${Math.min(100, Math.max(0, used))}%`;
     return el(
       "div",
       { className: "quota" },
-      el("div", { className: "said" }, el("span", { className: "label", textContent: limit.name }), el("span", { className: "hint", textContent: when }), el("span", { className: "used", textContent: `${Math.round(limit.used)}%` })),
-      el("div", { className: `meter${limit.used >= 90 ? " high" : ""}` }, bar),
+      el("div", { className: "said" }, el("span", { className: "label", textContent: name }), el("span", { className: "hint", textContent: hint }), el("span", { className: "used", textContent: `${Math.round(used)}%` })),
+      el("div", { className: `meter${used >= 90 ? " high" : ""}` }, bar),
     );
   }
 
@@ -348,6 +396,8 @@ export function makeComposer(lent: ComposerLent): Composer {
     const rest = shown.filter((setting) => setting !== model && setting.name !== "mode");
     modes.replaceChildren(...shown.filter((setting) => setting.name === "mode").map(drawSetting));
     settings.replaceChildren(...(model ? [drawModel(model, rest)] : rest.map(drawSetting)));
+    // Another model may be bound by another limit.
+    drawRing();
   }
 
   /** The label of a setting's value in use. */
@@ -462,7 +512,7 @@ export function makeComposer(lent: ComposerLent): Composer {
   drawSettings();
 
   // An agent with a plan has its usage at hand before it says anything.
-  drawRing();
+  if (lent.limits) readLimits(600);
   return {
     node,
     focus: () => box.focus({ preventScroll: true }),
@@ -502,8 +552,7 @@ export function makeComposer(lent: ComposerLent): Composer {
       if (facts?.commands) remember(`commands-${lent.agent}`, (commands = facts.commands));
       // A `/` typed before they came lists them now.
       if (facts?.commands && document.activeElement === box && typing()?.kind === "command") offer();
-      if (facts?.context) context = facts.context;
-      drawRing();
+      if (facts?.context) (context = facts.context), drawQuotas();
       // A setting told again takes the place of what was known of it. The
       // first value told of each is what the agent started with.
       const starts = recall<ChatSetting>(`settings-${lent.agent}`).slice();
@@ -528,6 +577,8 @@ export function makeComposer(lent: ComposerLent): Composer {
       // Told again with nothing new, as each row streams in, it leaves the page alone.
       if (shownAs === JSON.stringify(now)) return;
       shownAs = JSON.stringify(now);
+      // A turn that ended used some of the plan.
+      if (working && !now.working && lent.limits) readLimits(300);
       working = now.working;
       box.placeholder = now.hint;
       box.disabled = go.disabled = add.disabled = now.held;

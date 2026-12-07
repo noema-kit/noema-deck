@@ -1190,8 +1190,8 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .composer .under .ring { display: grid; flex: none; place-items: center; width: 26px; padding: 0; }
 .chat .ring svg { width: 16px; height: 16px; transform: rotate(-90deg); fill: none; stroke-width: 2.2; }
 .chat .ring circle:first-child { stroke: var(--line); }
-.chat .ring circle:last-child { stroke: var(--muted); stroke-linecap: round; }
-.chat .ring.full circle:last-child { stroke: var(--ready); }
+.chat .ring circle:last-child { stroke: var(--muted); stroke-linecap: round; transition: stroke-dasharray 400ms ease, stroke 200ms; }
+.chat .ring.high circle:last-child { stroke: var(--danger); }
 .menu .part { display: flex; gap: 16px; justify-content: space-between; padding: 4px 10px; color: var(--muted); font-size: 12.5px; cursor: default; }
 .menu .part .hint { font-variant-numeric: tabular-nums; }
 .menu .part.head { color: var(--ink); font-weight: 500; }
