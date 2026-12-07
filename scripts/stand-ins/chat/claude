@@ -58,7 +58,8 @@ asked() {
 }
 
 # Told to serve a preview, it starts one on port 4999 in the desktop app's
-# browser and takes a screenshot of it; told to stop it, it stops it.
+# browser and takes a screenshot of it, which names the tab's page; told to
+# stop it, it stops it.
 browser='mcp__Claude_Browser__'
 previewed() {
     case "$1" in
@@ -66,7 +67,7 @@ previewed() {
             say '{"type":"assistant","message":{"id":"msg_web'"$turns"'","content":[{"type":"tool_use","id":"toolu_web'"$turns"'","name":"'"$browser"'preview_start","input":{"name":"site"}}]}}'
             say '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_web'"$turns"'","content":[{"type":"text","text":"{\n  \"serverId\": \"s1\",\n  \"port\": 4999,\n  \"tabId\": \"seed\"\n}"}]}]}}'
             say '{"type":"assistant","message":{"id":"msg_shot'"$turns"'","content":[{"type":"tool_use","id":"toolu_shot'"$turns"'","name":"'"$browser"'computer","input":{"action":"screenshot"}}]}}'
-            say '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_shot'"$turns"'","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}}]}]}}'
+            say '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_shot'"$turns"'","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}},{"type":"text","text":"\n\nTab Context:\n- Executed on tabId: seed\n- Available tabs:\n  • tabId seed: \"The site\" (\"http://localhost:4999/\")"}]}]}}'
             ;;
         *'Stop the preview'*)
             say '{"type":"assistant","message":{"id":"msg_stop'"$turns"'","content":[{"type":"tool_use","id":"toolu_stop'"$turns"'","name":"'"$browser"'preview_stop","input":{"serverId":"s1"}}]}}'

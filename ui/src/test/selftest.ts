@@ -1986,7 +1986,9 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the agent", () => pane.runs === "chat" && pane.id !== null && !box.disabled);
     tell(chat, "Serve the preview");
     const card = await until("the page's card", () => chat.querySelector<HTMLElement>(".work .page"));
-    expect(one(".said b", card).textContent === "localhost:4999" && !!card.querySelector(".look"), `the card showed "${card.textContent}" with no screenshot`);
+    // As in Claude's desktop app, its screenshot over the title its tab told and where it is served.
+    await until("the page's title", () => one(".said b", card).textContent === "The site");
+    expect(one(".said span", card).textContent === "localhost:4999, opened in browser pane" && !!card.querySelector(".look"), `the card showed "${card.textContent}" with no screenshot`);
     one(".open", card).click();
     await until("its page in Web", () => ($("web-frame") as HTMLIFrameElement).src === "http://localhost:4999/");
     one('[aria-label="Close Web"]').click();
@@ -1994,7 +1996,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     $("web-frame").removeAttribute("src");
     // Once the agent stops it, the card stays with nothing to open.
     tell(chat, "Stop the preview");
-    await until("the card closed", () => chat.querySelector(".work .page:not(:has(.open))")?.textContent?.includes("Closed"));
+    await until("the card closed", () => chat.querySelector(".work .page.closed")?.textContent === "localhost:4999Closed");
     one(".close", pane.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],

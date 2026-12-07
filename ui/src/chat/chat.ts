@@ -5,6 +5,7 @@
 
 import { address, type Message, makeComposer } from "./compose";
 import { button, type Child, el } from "../shared/dom";
+import { menu, menuItem } from "../shared/menu";
 import type { Links } from "../markdown/markdown";
 import { counts } from "../side/panel";
 import { nameOf, relative, shortPath, slash } from "../shared/path";
@@ -28,6 +29,8 @@ export interface ChatLent {
   changes?(): void;
   /** Opens a web address in the browser. */
   web(address: string): void;
+  /** Opens a web address in the system's browser. */
+  outside(address: string): void;
   icon(name: string): SVGElement;
   /** Starts the agent, if the session's tab runs nothing, so it is ready by the time something is sent. */
   wake(): void;
@@ -98,7 +101,7 @@ export interface Chat {
 type Step = ChatItem & { row: "step" };
 type Work = ChatItem & { row: "step" | "thought" };
 /** A page the agent served and opened in its browser: the server and tab that hold it, and its last screenshot as a step's picture. */
-type Preview = { address: string; serverId?: string; tabId?: string; open: boolean; shot?: [string, number] };
+type Preview = { address: string; title?: string; serverId?: string; tabId?: string; open: boolean; shot?: [string, number] };
 type Kind = ChatStep["does"] | "thought";
 
 const EVERY = 1500; // Milliseconds between looks at a record that may have grown.
@@ -642,9 +645,11 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   }
 
   /**
-   * The pages the agent served and opened in the browser of Claude's desktop
-   * app, by the step that started each: its address, the last screenshot of
-   * it, and whether it is still open, until the agent stops it or closes its tab.
+   * The pages the agent opened in the browser of Claude's desktop app, by the
+   * step that opened each: the address and title its tab last told, the last
+   * screenshot of it, and whether it is still open, until the agent stops its
+   * server or closes its tab. A start that reuses a server still open moves its
+   * card to that start.
    */
   function previews() {
     const found = new Map<string, Preview>();
@@ -654,31 +659,51 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       const step = items.get(id)!;
       if (step.row !== "step" || step.within) continue;
       const tool = BROWSER.exec(step.tool)?.[1];
+      if (!tool) continue;
       if (tool === "preview_start") {
         const port = named(step.output, "port");
-        if (!port || step.state === "failed") continue;
-        last = { address: `http://localhost:${port}/`, serverId: named(step.output, "serverId"), tabId: named(step.output, "tabId"), open: true };
+        const url = named(step.input, "url");
+        if ((!port && !url) || step.state === "failed") continue;
+        const serverId = named(step.output, "serverId");
+        const reused = serverId ? [...found].find(([, preview]) => preview.open && preview.serverId === serverId) : undefined;
+        if (reused) found.delete(reused[0]);
+        last = { ...reused?.[1], address: url ?? `http://localhost:${port}/`, serverId, tabId: named(step.output, "tabId"), open: true };
         found.set(id, last);
       } else if (tool === "preview_stop" || tool === "tabs_close") {
         const key = tool === "preview_stop" ? "serverId" : "tabId";
         const gone = named(step.input, key);
         for (const preview of found.values()) if (gone && preview[key] === gone) preview.open = false;
-      } else if (tool && step.pictures && last?.open) {
+        continue;
+      } else if (step.pictures && last?.open) {
         last.shot = [id, step.pictures - 1];
       }
+      // Each browser tool tells its tabs, as `tabId seed: "Title" ("http://…")`.
+      for (const [, tab, title, address] of step.output.matchAll(/tabId (\S+): "((?:[^"\\]|\\.)*)" \("([^"]+)"\)/g))
+        for (const preview of found.values()) if (preview.open && preview.tabId === tab) Object.assign(preview, { title: title.replace(/\\(.)/g, "$1"), address });
     }
     return found;
   }
 
-  /** The pages a stretch of work served, each with its last screenshot, to open in Web while the agent keeps it open. */
+  /**
+   * The pages a stretch of work opened, as Claude's desktop app shows them: one
+   * still open is its last screenshot over its title and address, with Open,
+   * which shows it in Web, and a menu; one closed is a line that says so.
+   */
   function pages(steps: Step[]) {
     return steps.flatMap((step) => {
       const preview = served.get(step.id);
       if (!preview) return [];
-      const open = preview.open ? el("button", { type: "button", className: "open", textContent: "Open" }) : null;
-      open?.addEventListener("click", () => lent.web(preview.address));
-      const look = preview.shot ? el("span", { className: "look" }, pictureOf(...preview.shot)) : el("span", { className: "sign" }, lent.icon("web"));
-      return [el("div", { className: "page" }, look, el("div", { className: "said" }, el("b", { textContent: new URL(preview.address).host }), el("span", { textContent: preview.open ? "Served on this Mac" : "Closed" })), open)];
+      const host = new URL(preview.address).host;
+      const sign = el("span", { className: "sign" }, lent.icon("web"));
+      if (!preview.open) return [el("div", { className: "page closed" }, sign, el("div", { className: "said" }, el("b", { textContent: host }), el("span", { textContent: "Closed" })))];
+      const title = preview.title?.trim();
+      const said = el("div", { className: "said" }, el("b", { textContent: title || host }), el("span", { textContent: title ? `${host}, opened in browser pane` : "Opened in browser pane" }));
+      const open = button("open", "Open", `Open ${host}`, () => lent.web(preview.address));
+      const more: HTMLButtonElement = button("more", lent.icon("more"), "More", () =>
+        menu(more, [menuItem("Open in browser", () => lent.outside(preview.address)), menuItem("Copy address", () => navigator.clipboard.writeText(preview.address).then(() => lent.tell("Copied"), () => lent.tell("Could not copy")))]),
+      );
+      const look = preview.shot ? el("div", { className: "look" }, pictureOf(...preview.shot)) : null;
+      return [el("div", { className: "page" }, look, el("div", { className: "caption" }, look ? null : sign, said, open, more))];
     });
   }
 
@@ -852,7 +877,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       const under = steps.flatMap((step) => kids(step.id));
       const ids = [key, ...steps.map((step) => step.id), ...under.map((step) => step.id)];
       // A page it served shows the screenshots and the closing that come later.
-      const previewed = steps.flatMap((step) => served.get(step.id) ?? []).map((preview) => `${preview.open}:${preview.shot}`);
+      const previewed = steps.flatMap((step) => served.get(step.id) ?? []).map((preview) => `${preview.open}:${preview.shot}:${preview.title}:${preview.address}`);
       const shows = `${ids.map((id) => `${id}:${version(id)}`).join()}|${ids.filter((id) => unfolded.has(id)).join()}|${previewed}`;
       put(key, shows, () => work(key, steps));
     };

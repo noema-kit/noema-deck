@@ -53,6 +53,7 @@ export async function showChat(pane: TermPane, on: boolean) {
         changes: here ? () => (activate(pane), showSection("changes", true)) : undefined,
         // A page on this Mac shows in the side panel, others in the browser.
         web: (address) => (isLocal(address) ? openPage(address) : showOutside(address)),
+        outside: showOutside,
         icon: (name) => icon(name as keyof typeof ICONS),
         // A plan's limits, as Settings › Usage reads them: Claude Code and Antigravity are asked, Codex's are in its records. None on a host, or for an agent named in Settings.
         limits: here && pane.agent !== "acp" ? (fresh) => planOf(pane.agent!, fresh) : undefined,
