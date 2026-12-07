@@ -4,7 +4,7 @@ Settings open with ⌘, or from the foot of the list, which shows your name and 
 
 | Page | Content |
 | --- | --- |
-| General | Whether sessions open as a terminal or as a chat, whether a chat starts its agent as it opens or once you type, the agent New session offers first, and whether Deck notifies. Settings open here |
+| General | Whether sessions open as a terminal or as a chat, whether a chat starts its agent as it opens or once you type, the agent New session offers first, whether Deck notifies, and whether the side panel's editors take Vim's keys, where `:w` saves. Settings open here |
 | Profile | Your name and picture, lifetime figures and a year of token activity, as Codex's profile shows them |
 | Appearance | Theme, colour mode (light, dark or follow the system), interface font, and the size and width of a chat's text |
 | Terminal | Font, size and line height, with a preview |

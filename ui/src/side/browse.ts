@@ -413,6 +413,7 @@ async function load(doc: Doc, mode: Mode) {
       original: mode === "diff" ? (before ?? null) : undefined,
       writable: doc.writable,
       changed: (dirty) => dirtied(doc, dirty),
+      save: () => saveDoc(),
     });
     // What was typed before the file last closed comes back, still unsaved.
     if (draft && draft.text !== file.text) doc.editor.view.dispatch({ changes: { from: 0, to: doc.editor.view.state.doc.length, insert: draft.text } });

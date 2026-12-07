@@ -5,6 +5,8 @@
 // Colours come from the page: the theme's tokens for the editor itself, and
 // for the code the terminal palette's colours, which `side.ts` sets as
 // `--syntax-*` so the editor reads in every theme and mode.
+//
+// Settings may give every editor Vim's keys, where `:w` saves.
 
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { bracketMatching, HighlightStyle, indentOnInput, LanguageDescription, syntaxHighlighting } from "@codemirror/language";
@@ -14,6 +16,8 @@ import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/sea
 import { Compartment, EditorState, type Extension, Prec, type Text } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import { vim, Vim } from "@replit/codemirror-vim";
+import { kept as choice } from "../shared/dom";
 
 /** What the side panel asks of the editor it opened. */
 export interface Editor {
@@ -46,6 +50,8 @@ export interface Options {
   inline?: boolean;
   /** Called when the text comes to differ from what was saved, and when it no longer does. */
   changed?(dirty: boolean): void;
+  /** Saves the text, as Vim's `:w` asks. */
+  save?(): void;
 }
 
 const code = (name: string) => `var(--syntax-${name})`;
@@ -105,6 +111,15 @@ const look = EditorView.theme({
   ".cm-chunkButtons": { position: "absolute", insetInlineEnd: "8px", zIndex: "1" },
   ".cm-deletedChunk .cm-revert": { font: "500 11px var(--font-ui)", color: "var(--muted)", background: "var(--surface)", border: "1px solid var(--line)", borderRadius: "5px", padding: "1px 7px" },
   ".cm-deletedChunk .cm-revert:hover": { color: "var(--ink)", borderColor: "var(--accent-line)" },
+  // Vim's block cursor and the line below that shows its mode and takes its commands.
+  "&.cm-editor .cm-fat-cursor": { background: "color-mix(in srgb, var(--accent) 45%, transparent)" },
+  "&.cm-editor:not(.cm-focused) .cm-fat-cursor": { background: "none", outline: "1px solid var(--accent)" },
+  ".cm-panels.cm-panels-bottom": { borderTop: "1px solid var(--line)" },
+  ".cm-vim-panel": { fontFamily: "var(--font-mono)", fontSize: "12px", lineHeight: "20px", color: "var(--muted)", padding: "1px 10px" },
+  ".cm-vim-panel span": { fontFamily: "inherit" },
+  // Plain text on the line, not the page's own fields; and the keys typed so far once, in the command itself.
+  ".cm-vim-panel input": { width: "auto", height: "20px", padding: "0", border: "none", borderRadius: "0", background: "transparent", color: "var(--ink)", font: "inherit" },
+  ".cm-vim-panel:has(input) > span:last-child": { display: "none" },
 });
 
 // Ahead of the editor's own look, whose room below the text is for a file that scrolls.
@@ -112,6 +127,20 @@ const INLINE = Prec.highest(EditorView.theme({ "&": { height: "auto" }, ".cm-con
 
 /** Words and prose wrap, as does a comparison, so a narrow panel shows each change whole; code keeps its lines. */
 const PROSE = /\.(md|markdown|mdx|txt|rst|org|adoc|tex)$/i;
+
+// Vim's keys, which Settings turns on and off in every editor at once.
+const keys = new Compartment();
+let vimKeys = choice("editor-keys") === "vim";
+const editors = new Map<EditorView, Options>(); // Each editor open, with what it was opened with.
+const keysFor = (options: Options) => (vimKeys ? vim({ status: !options.inline }) : []);
+
+Vim.defineEx("write", "w", (cm) => editors.get(cm.cm6)?.save?.());
+
+/** Gives every editor, open or to come, Vim's keys or the usual ones. */
+export function useVim(on: boolean) {
+  vimKeys = on;
+  for (const [view, options] of editors) view.dispatch({ effects: keys.reconfigure(keysFor(options)) });
+}
 
 /** Opens an editor on `options.text` in `parent`. Its language loads after it shows. */
 export function makeEditor(parent: HTMLElement, options: Options): Editor {
@@ -124,6 +153,8 @@ export function makeEditor(parent: HTMLElement, options: Options): Editor {
     options.changed?.(now);
   };
   const extensions: Extension[] = [
+    // Ahead of the other keys, as Vim asks.
+    keys.of(keysFor(options)),
     lineNumbers({
       domEventHandlers: {
         mousedown: (view, block) => {
@@ -188,6 +219,7 @@ export function makeEditor(parent: HTMLElement, options: Options): Editor {
   }
   const view = new EditorView({ parent, state: EditorState.create({ doc: options.text, extensions }) });
   kept = view.state.doc;
+  editors.set(view, options);
 
   const found = LanguageDescription.matchFilename(languages, options.name);
   found?.load().then((support) => view.dispatch({ effects: language.reconfigure(support) }), () => {});
@@ -214,6 +246,9 @@ export function makeEditor(parent: HTMLElement, options: Options): Editor {
       const pos = Math.min(at.from + Math.max(0, column - 1), at.to);
       view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
     },
-    destroy: () => view.destroy(),
+    destroy() {
+      editors.delete(view);
+      view.destroy();
+    },
   };
 }

@@ -905,7 +905,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the change back", async () => (await onDisk(notes)) === "One\nTwo, changed\nThree\n");
     $("changes-close").click();
   }],
-  ["the Files button shows a tree, a filter finds files and text, and a file opens in a tab to preview, edit and save", async () => {
+  ["the Files button shows a tree, a filter finds files and text, and a file opens in a tab to preview, edit and save, with Vim's keys too", async () => {
     const pane = newest();
     const { term } = pane;
     const repo = (await files("changes", { folder: `${state.snapshot.sessions.find((session) => session.folder)?.folder}/repo` })).changes!.root!;
@@ -982,6 +982,23 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the banner", () => !$("files-banner").hidden, 8000);
     all("button", $("files-banner")).find((button) => button.textContent === "Save mine")!.click();
     await until("my text saved", async () => (await onDisk(notes)) === "Mine\nOne\nFive\n" && $("files-banner").hidden);
+
+    // With Vim's keys, chosen in Settings, `dd` cuts a line and `:w` saves.
+    const editorKeys = (value: string) => one(`#editor-keys-choice [data-value=${value}]`).click();
+    editorKeys("vim");
+    await until("Vim's keys", () => sideEditor().scrollDOM.classList.contains("cm-vimMode"));
+    sideEditor().dispatch({ selection: { anchor: 0 } });
+    sideEditor().focus();
+    key("d");
+    key("d");
+    await until("the line cut", () => sideEditor().state.doc.toString() === "One\nFive\n");
+    key(":");
+    const command = await until("Vim's command line", () => document.querySelector<HTMLInputElement>("#files-docs .cm-vim-panel input"));
+    command.value = "w";
+    key("Enter", { keyCode: 13 }); // Vim's command line reads the old key code.
+    await until("the save by :w", async () => (await onDisk(notes)) === "One\nFive\n" && !document.querySelector(".tab.on .unsaved-dot"));
+    editorKeys("standard");
+    await until("the usual keys", () => !sideEditor().scrollDOM.classList.contains("cm-vimMode"));
 
     // ⌘W in the editor closes its tab, not the pane.
     sideEditor().focus();

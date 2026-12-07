@@ -95,6 +95,13 @@ setupSettings({
       if (chosen === "on" && !tauri && window.Notification?.permission === "default") Notification.requestPermission();
       return choices.notifies;
     },
+    "editor-keys-choice": (chosen) => {
+      if (chosen) {
+        keep("editor-keys", (choices.editorKeys = chosen));
+        import("./side/editor").then((editor) => editor.useVim(chosen === "vim"));
+      }
+      return choices.editorKeys;
+    },
     "chat-size-choice": (chosen) => {
       if (chosen) keep("chat-size", (choices.chatSize = chosen));
       document.documentElement.style.setProperty("--chat-size", `${choices.chatSize}px`);

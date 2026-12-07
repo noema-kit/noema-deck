@@ -173,6 +173,7 @@ export const choices = {
   firstAgent: kept("first-agent") ?? "last", // The agent New session offers first, or the one last used.
   chatSize: kept("chat-size") ?? "14", // The size of a chat's text, in pixels.
   chatWidth: kept("chat-width") ?? "880", // How wide a chat's transcript runs, in pixels.
+  editorKeys: kept("editor-keys") ?? "standard", // Whether the side panel's editors take Vim's keys.
 };
 
 // How a session is known, and finding a domain or a session in the snapshot.
