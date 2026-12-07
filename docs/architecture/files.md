@@ -43,6 +43,8 @@ The `pane` route's `served` answers the ports that a pane's process, and everyth
 
 The editor is CodeMirror 6 with `@codemirror/language-data`, which loads each language as a file of that kind first opens, and `@codemirror/merge`, whose unified view shows the text before inline. A comparison wraps its lines, so a narrow panel shows each change whole. Changes makes a file's comparison only as it scrolls near the view, and again only when the file's stamp, kind or counts change, but not for the file a Revert just wrote; a Revert writes the whole file with the stamp it was read at, one after another.
 
+Live preview is the same editor with `@codemirror/lang-markdown` and Deck's Markdown extensions. `live.ts` draws each element of the parse in place from a state field, which may stand a formula or a picture in for whole lines, and leaves an element's marks shown where the selection touches it; a move of the cursor alone draws again only the blocks it left and entered. Front matter at the head stays as written.
+
 ## Markdown
 
 Markdown is parsed with `@lezer/markdown`, the grammar CodeMirror's Markdown support already brings, with GitHub's extensions and Deck's own for Obsidian's links, embeds, highlights, comments and tags, TeX math and footnotes, and the page is made element by element from the parse. Callouts are quotations whose first line names a kind.

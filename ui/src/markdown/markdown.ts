@@ -46,7 +46,7 @@ const CALLOUTS: Record<string, string> = {
   failure: "danger", fail: "danger", missing: "danger", danger: "danger", error: "danger", bug: "danger",
   example: "example", quote: "quote", cite: "quote",
 };
-const PICTURE = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i;
+export const PICTURE = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i;
 const page = () => document.documentElement;
 
 /** The HTML elements a file may use, and the attributes kept on them. */
@@ -489,15 +489,7 @@ class Writer {
     const inner = this.#of(node).slice(embed ? 3 : 2, -2);
     const [target, words] = inner.split("|");
     const [name, heading] = target.split("#");
-    if (embed && PICTURE.test(name)) {
-      const made = el("img", { alt: name, title: name });
-      if (words && /^\d+(x\d+)?$/.test(words)) made.width = Number(words.split("x")[0]);
-      this.links.resolve(name).then((path) => (path ? this.links.picture(path) : null)).then((data) => {
-        if (data) made.src = data;
-        else made.replaceWith(el("span", { className: "picture-away", textContent: name }));
-      });
-      return made;
-    }
+    if (embed && PICTURE.test(name)) return embedded(name, words, this.links);
     const made = el("a", { className: embed ? "wiki embed" : "wiki", textContent: words ?? (heading && !name ? heading : target), title: target });
     made.addEventListener("click", async (event) => {
       event.preventDefault();
@@ -557,30 +549,50 @@ class Writer {
   follow(link: HTMLAnchorElement, href: string) {
     link.addEventListener("click", (event) => {
       event.preventDefault();
-      if (/^(https?:|mailto:)/i.test(href)) return this.links.web(href);
-      const page = link.closest(".markdown");
-      if (href.startsWith("#")) return page?.querySelector(`#${CSS.escape(`md-${decode(href.slice(1))}`)}`)?.scrollIntoView({ block: "start" });
-      // A file's name with a line, as agents link `cluster_task.go:1215`, reads as no scheme; a `file:` URL, as Antigravity links, as its path.
-      if (/^[a-z][\w+.-]*:/i.test(href) && !/^[^:/]+\.\w+:\d+/.test(href) && !FILE.test(href)) return;
-      const [path, fragment] = href.replace(FILE, "").split("#");
-      // The line after the path, as `src/main.rs:12` or `:12:5`, or in a fragment, as `#L12`.
-      const [, file, after] = /^(.*?)(?::(\d+)(?::\d+)?)?$/.exec(decode(path))!;
-      const line = after ?? /^L(\d+)/.exec(fragment ?? "")?.[1];
-      this.links.open(full(file, this.folder), line ? Number(line) : null);
+      if (!href.startsWith("#")) return go(href, this.folder, this.links);
+      link.closest(".markdown")?.querySelector(`#${CSS.escape(`md-${decode(href.slice(1))}`)}`)?.scrollIntoView({ block: "start" });
     });
   }
 
-  /** A picture from the file's folder, read through the core; one elsewhere shows as its words. */
   picture(source: string, alt: string) {
-    const away = () => el("span", { className: "picture-away", textContent: alt || source, title: source });
-    if (!source || (/^[a-z][\w+.-]*:/i.test(source) && !FILE.test(source))) return away();
-    const made = el("img", { alt, title: alt });
-    this.links.picture(full(decode(source.replace(FILE, "").split(/[?#]/)[0]), this.folder)).then((data) => {
-      if (data) made.src = data;
-      else made.replaceWith(away());
-    });
-    return made;
+    return picture(source, alt, this.folder, this.links);
   }
+}
+
+/** A picture Obsidian embeds by its name, as `![[picture.png|300]]`, `words` its width; one not found shows as its name. */
+export function embedded(name: string, words: string | undefined, links: Links) {
+  const made = el("img", { alt: name, title: name });
+  if (words && /^\d+(x\d+)?$/.test(words)) made.width = Number(words.split("x")[0]);
+  links.resolve(name).then((path) => (path ? links.picture(path) : null)).then((data) => {
+    if (data) made.src = data;
+    else made.replaceWith(el("span", { className: "picture-away", textContent: name }));
+  });
+  return made;
+}
+
+/** Opens where `href`, in a file in `folder`, leads: the browser, or a file in Deck. */
+export function go(href: string, folder: string, links: Links) {
+  if (/^(https?:|mailto:)/i.test(href)) return links.web(href);
+  // A file's name with a line, as agents link `cluster_task.go:1215`, reads as no scheme; a `file:` URL, as Antigravity links, as its path.
+  if (/^[a-z][\w+.-]*:/i.test(href) && !/^[^:/]+\.\w+:\d+/.test(href) && !FILE.test(href)) return;
+  const [path, fragment] = href.replace(FILE, "").split("#");
+  if (!path) return;
+  // The line after the path, as `src/main.rs:12` or `:12:5`, or in a fragment, as `#L12`.
+  const [, file, after] = /^(.*?)(?::(\d+)(?::\d+)?)?$/.exec(decode(path))!;
+  const line = after ?? /^L(\d+)/.exec(fragment ?? "")?.[1];
+  links.open(full(file, folder), line ? Number(line) : null);
+}
+
+/** A picture from a file in `folder`, read through the core; one elsewhere shows as its words. */
+export function picture(source: string, alt: string, folder: string, links: Links) {
+  const away = () => el("span", { className: "picture-away", textContent: alt || source, title: source });
+  if (!source || (/^[a-z][\w+.-]*:/i.test(source) && !FILE.test(source))) return away();
+  const made = el("img", { alt, title: alt });
+  links.picture(full(decode(source.replace(FILE, "").split(/[?#]/)[0]), folder)).then((data) => {
+    if (data) made.src = data;
+    else made.replaceWith(away());
+  });
+  return made;
 }
 
 /** The start of a `file:` URL, before the path it names on this machine. */

@@ -52,6 +52,8 @@ export interface Options {
   changed?(dirty: boolean): void;
   /** Saves the text, as Vim's `:w` asks. */
   save?(): void;
+  /** Draws the text as it reads, with its own language, in place of line numbers. */
+  prose?: Extension;
 }
 
 const code = (name: string) => `var(--syntax-${name})`;
@@ -152,30 +154,36 @@ export function makeEditor(parent: HTMLElement, options: Options): Editor {
     dirty = now;
     options.changed?.(now);
   };
+  // Text drawn as it reads has no line numbers, nor a line marked as the one in use.
+  const numbered = options.prose
+    ? []
+    : [
+        lineNumbers({
+          domEventHandlers: {
+            mousedown: (view, block) => {
+              const line = view.state.doc.lineAt(block.from);
+              options.noted?.(line.number, line.text);
+              return Boolean(options.noted);
+            },
+          },
+        }),
+        highlightActiveLineGutter(),
+        highlightActiveLine(),
+      ];
   const extensions: Extension[] = [
     // Ahead of the other keys, as Vim asks.
     keys.of(keysFor(options)),
-    lineNumbers({
-      domEventHandlers: {
-        mousedown: (view, block) => {
-          const line = view.state.doc.lineAt(block.from);
-          options.noted?.(line.number, line.text);
-          return Boolean(options.noted);
-        },
-      },
-    }),
-    highlightActiveLineGutter(),
+    numbered,
     highlightSpecialChars(),
     history(),
     drawSelection(),
     indentOnInput(),
     bracketMatching(),
-    highlightActiveLine(),
     highlightSelectionMatches(),
     search({ top: true }),
     syntaxHighlighting(style),
     look,
-    language.of([]),
+    language.of(options.prose ?? []),
     // Saving is Deck's own shortcut, which the person may move.
     keymap.of([...searchKeymap, ...historyKeymap, indentWithTab, ...defaultKeymap]),
     EditorState.readOnly.of(!options.writable),
@@ -183,7 +191,7 @@ export function makeEditor(parent: HTMLElement, options: Options): Editor {
       if (update.docChanged && kept) mark(!update.state.doc.eq(kept));
     }),
   ];
-  if (PROSE.test(options.name) || options.original !== undefined) extensions.push(EditorView.lineWrapping);
+  if (PROSE.test(options.name) || options.prose || options.original !== undefined) extensions.push(EditorView.lineWrapping);
   if (options.text.includes("\r\n")) extensions.push(EditorState.lineSeparator.of("\r\n"));
   if (options.original !== undefined) {
     extensions.push(
@@ -221,7 +229,7 @@ export function makeEditor(parent: HTMLElement, options: Options): Editor {
   kept = view.state.doc;
   editors.set(view, options);
 
-  const found = LanguageDescription.matchFilename(languages, options.name);
+  const found = options.prose ? null : LanguageDescription.matchFilename(languages, options.name);
   found?.load().then((support) => view.dispatch({ effects: language.reconfigure(support) }), () => {});
 
   return {

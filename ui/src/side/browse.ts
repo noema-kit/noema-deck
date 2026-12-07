@@ -1,9 +1,9 @@
 // The Files section of the side panel: the followed folder as a tree, a
 // filter that finds any file by name and, after `?`, any text in the files,
-// and the files open in tabs, to read, edit, preview as Markdown or compare
-// with their last commit.
+// and the files open in tabs, to read, edit, preview as Markdown or edit it
+// as it reads, or compare with their last commit.
 
-import { $, button, el, hold } from "../shared/dom";
+import { $, button, el, hold, keep, kept } from "../shared/dom";
 import type { Editor } from "./editor";
 import type { Links } from "../markdown/markdown";
 import { fileMenu, files, icon, letter, note, rowKeys, same, shared } from "./panel";
@@ -12,7 +12,7 @@ import { inside, nameOf, parentOf, relative, score, shortPath, slash } from "../
 import { watch } from "../settings/theme";
 import type { ChangeKind, Listing, OpenedFile, Stamp } from "../shared/types";
 
-type Mode = "file" | "preview" | "diff";
+type Mode = "file" | "preview" | "live" | "diff";
 
 /** A file open in a tab. */
 interface Doc {
@@ -35,6 +35,8 @@ interface Doc {
 }
 
 const MARKDOWN = /\.(md|markdown|mdx)$/i;
+/** How a Markdown file opens: drawn to read, or drawn as it reads and editable, as last chosen. */
+const markdownView = (): Mode => (kept("markdown-view") === "live" ? "live" : "preview");
 const WIDE = 620; // The narrowest the section shows the tree beside a file.
 const SHOWN_MOST = 200; // The most names a filter lists.
 const NAMES_FOR = 10_000; // How long the names of every file are trusted, in milliseconds.
@@ -303,7 +305,8 @@ function drawTabs() {
 /** Opens the file at `path` in a tab, at a line if given, as itself, a preview or a comparison. */
 export async function openFile(path: string, options: { line?: number | null; column?: number | null; mode?: Mode } = {}) {
   let doc = state.docs.find((open) => open.path === path);
-  const wanted = options.mode ?? (doc ? doc.mode : MARKDOWN.test(path) && !options.line ? "preview" : "file");
+  const view = markdownView();
+  const wanted = options.mode ?? (doc ? doc.mode : MARKDOWN.test(path) && !(options.line && view === "preview") ? view : "file");
   if (!doc) {
     doc = { path, mode: wanted, node: el("div", { className: "doc" }), editor: null, stamp: null, writable: false, dirty: false, clash: null, outline: [], turn: 0, saving: Promise.resolve() };
     state.docs.push(doc);
@@ -403,7 +406,7 @@ async function load(doc: Doc, mode: Mode) {
       const why = !file ? "This file is gone." : file.large ? "This file is too large to open here." : "This file is not text.";
       return doc.node.replaceChildren(el("div", { className: "side-empty" }, el("p", { textContent: why }), file && button("primary", "Open in its app", "Open in its own app", () => shared.lent.outside(doc.path))));
     }
-    const { makeEditor } = await import("./editor");
+    const [{ makeEditor }, prose] = await Promise.all([import("./editor"), mode === "live" ? import("./live").then(({ live }) => live(parentOf(doc.path), linksOf(doc))) : undefined]);
     if (turn !== doc.turn) return;
     const holder = el("div", { className: "editor" });
     doc.node.replaceChildren(holder);
@@ -414,6 +417,7 @@ async function load(doc: Doc, mode: Mode) {
       writable: doc.writable,
       changed: (dirty) => dirtied(doc, dirty),
       save: () => saveDoc(),
+      prose,
     });
     // What was typed before the file last closed comes back, still unsaved.
     if (draft && draft.text !== file.text) doc.editor.view.dispatch({ changes: { from: 0, to: doc.editor.view.state.doc.length, insert: draft.text } });
@@ -440,6 +444,14 @@ async function resolve(name: string, from: string) {
   return found ? `${root}/${found}` : null;
 }
 
+/** Where the links in a Markdown file lead, and the pictures it shows. */
+const linksOf = (doc: Doc): Links => ({
+  open: (path, line) => openFile(path, { line }),
+  web: (address) => shared.lent.outside(address),
+  picture: async (path) => (await files("read", { path }).catch(() => null))?.file?.picture ?? null,
+  resolve: (name) => resolve(name, parentOf(doc.path)),
+});
+
 /** Draws a Markdown file as it reads, unless it already shows that text; `again` draws it anyway, as a new look asks. */
 async function preview(doc: Doc, text: string, again = false) {
   if (!again && doc.previewed === text && doc.node.querySelector(".preview")) return;
@@ -447,16 +459,12 @@ async function preview(doc: Doc, text: string, again = false) {
   if (!state.docs.includes(doc) || doc.mode !== "preview") return;
   const scroll = el("div", { className: "preview" });
   const top = doc.node.querySelector(".preview")?.scrollTop ?? 0;
-  const links: Links = {
-    open: (path, line) => openFile(path, { line }),
-    web: (address) => shared.lent.outside(address),
-    picture: async (path) => (await files("read", { path }).catch(() => null))?.file?.picture ?? null,
-    resolve: (name) => resolve(name, parentOf(doc.path)),
-  };
-  doc.outline = render(scroll, text, parentOf(doc.path), links);
+  doc.outline = render(scroll, text, parentOf(doc.path), linksOf(doc));
   doc.previewed = text;
   doc.node.replaceChildren(scroll);
   scroll.scrollTop = top;
+  // Live preview is a click away, so its editor loads now and opens at once.
+  Promise.all([import("./editor"), import("./live")]).catch(() => {});
 }
 
 /** Where a file is, from the followed folder when it is inside it, else from `~`. */
@@ -478,7 +486,7 @@ function drawHead() {
   banner.hidden = !doc?.clash;
   if (!doc) return bar.replaceChildren();
   const views: [Mode, string, string][] = [];
-  if (MARKDOWN.test(doc.path)) views.push(["preview", "eye", "Preview"]);
+  if (MARKDOWN.test(doc.path)) views.push(["preview", "eye", "Preview"], ["live", "edit", "Live preview"]);
   views.push(["file", "code", "Source"]);
   if (kindOf(doc.path) || doc.mode === "diff") views.push(["diff", "diff", "Changes since the last commit"]);
   hold(
@@ -505,12 +513,22 @@ function openOutline(doc: Doc, anchor: HTMLElement) {
   }));
 }
 
+/** What scrolls in `doc`'s tab: its editor, or its preview. */
+const scrollerOf = (doc: Doc) => doc.editor?.view.scrollDOM ?? doc.node.querySelector<HTMLElement>(".preview");
+
 async function switchMode(doc: Doc, mode: Mode) {
+  const was = doc.mode;
   const line = doc.editor ? doc.editor.view.state.doc.lineAt(doc.editor.view.state.selection.main.head).number : null;
+  const scroller = scrollerOf(doc);
+  const down = scroller ? scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight) : 0;
   // A comparison is with the file on disk, so what was typed is saved first.
   if (mode === "diff" && doc.dirty && !(await saveDoc())) return;
+  if (mode === "preview" || mode === "live") keep("markdown-view", mode);
   await load(doc, mode);
-  if (line && doc.editor && mode !== "preview") doc.editor.goTo(line);
+  // An editor goes to the line the cursor was on; to or from a preview, the place is kept by how far down it was.
+  if (line && doc.editor && was !== "preview") return doc.editor.goTo(line);
+  const now = scrollerOf(doc);
+  if (now) now.scrollTop = down * (now.scrollHeight - now.clientHeight);
 }
 
 /** Saves the open file, after any save under way, unless it changed on disk since it was opened; `force` saves over that. */

@@ -905,7 +905,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     await until("the change back", async () => (await onDisk(notes)) === "One\nTwo, changed\nThree\n");
     $("changes-close").click();
   }],
-  ["the Files button shows a tree, a filter finds files and text, and a file opens in a tab to preview, edit and save, with Vim's keys too", async () => {
+  ["the Files button shows a tree, a filter finds files and text, and a file opens in a tab to preview, edit as it reads and save, with Vim's keys too", async () => {
     const pane = newest();
     const { term } = pane;
     const repo = (await files("changes", { folder: `${state.snapshot.sessions.find((session) => session.folder)?.folder}/repo` })).changes!.root!;
@@ -962,6 +962,28 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one("#files-tabs .tab.on .tool").click();
     all(".tab", $("files-tabs")).find((tab) => one(".name", tab).textContent === "notes.md")!.click();
     await until("the note in front", () => all(".tab .name", $("files-tabs")).map((tab) => tab.textContent).join() === "README.md,notes.md" && one("#files-tabs .tab.on .name").textContent === "notes.md");
+
+    // Live preview draws the Markdown in its editor, each mark shown only where the cursor is, and edits and saves.
+    all(".tab", $("files-tabs"))[0].click();
+    await until("the preview again", () => page()?.querySelector("h1")?.textContent === "Title");
+    one("#files-doc-head [aria-label='Live preview']").click();
+    const readme = `${repo}/README.md`;
+    const written = await onDisk(readme);
+    const lineOf = (text: string) => all(".cm-line", sideEditor().contentDOM).find((line) => line.textContent?.includes(text));
+    await until("the heading drawn", () => document.querySelector("#files-docs .doc:not([hidden]) .cm-editor") && lineOf("Title")?.classList.contains("cm-md-h1") && lineOf("Title")!.textContent === "Title");
+    expect(lineOf("是逻辑")!.textContent!.startsWith("卷（Volume）是") && sideEditor().contentDOM.querySelector(".cm-md-check") && sideEditor().contentDOM.querySelector(".cm-md-link[data-href='notes.md']"), "the bold, the task or the link was not drawn");
+    sideEditor().dispatch({ selection: { anchor: sideEditor().state.doc.toString().indexOf("# Title") + 3 } });
+    await until("the heading's mark where the cursor is", () => lineOf("Title")!.textContent === "# Title");
+    sideEditor().dispatch({ selection: { anchor: sideEditor().state.doc.length } });
+    await until("the heading's mark hidden again", () => lineOf("Title")!.textContent === "Title");
+    sideEditor().dispatch({ changes: { from: sideEditor().state.doc.length, insert: "Added.\n" } });
+    sideEditor().focus();
+    key("s", { metaKey: true });
+    await until("the live edit saved", async () => (await onDisk(readme)) === `${written}Added.\n`);
+    await files("write", { path: readme, text: written, force: true });
+    one("#files-doc-head [aria-label=Preview]").click();
+    await until("the preview again", () => page()?.querySelector("h1")?.textContent === "Title");
+    all(".tab", $("files-tabs")).find((tab) => one(".name", tab).textContent === "notes.md")!.click();
 
     // Its source edits and saves; a change made elsewhere comes in unless typing is in the way.
     const view = (await until("the source", async () => {

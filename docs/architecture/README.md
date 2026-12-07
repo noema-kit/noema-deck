@@ -68,7 +68,7 @@ flowchart LR
 | `app/` | The window as a whole. `state.ts` holds what several modules change, `requests.ts` the calls to the core and `snapshot.ts` draws each answer. `list.ts`, `rows.ts`, `search.ts`, `sessions.ts` and `moods.ts` make the session list, `panel.ts` the domain panel, `starter.ts` and `picker.ts` start and add sessions, and `domains.ts`, `views.ts` and `carry.ts` the map's gestures, the views and dragging. `panes.ts`, `tiling.ts` and `restore.ts` open, lay out and keep panes, `terminal.ts`, `redraw.ts`, `dress.ts`, `find.ts` and `links.ts` run their terminals, `chats.ts` their chats, and `shortcuts.ts` and `commands.ts` the keys and the command center. `icons.ts` and `toast.ts` draw icons and notices |
 | `map/` | `map.ts` runs the map and hands its drawing to the theme's painter |
 | `chat/` | `chat.ts` and `compose.ts`: a session's chat and its composer |
-| `side/` | `side.ts` runs the side panel, with `changes.ts`, `browse.ts` and `web.ts` for its sections, `editor.ts` its editor, and `panel.ts` for what they share |
+| `side/` | `side.ts` runs the side panel, with `changes.ts`, `browse.ts` and `web.ts` for its sections, `editor.ts` its editor, `live.ts` its Markdown live preview, and `panel.ts` for what they share |
 | `markdown/` | `markdown.ts` draws Markdown, with `extend.ts` for what Obsidian and Pandoc add, `math.ts` for TeX and `diagram.ts` for Mermaid, each loaded when first needed |
 | `monitor/` | `monitor.ts` draws the Monitor view |
 | `settings/` | `settings.ts` and `theme.ts` put on and change the look, `usage.ts` draws the Usage and Profile pages, `profile.ts` keeps the name and picture, `agents.ts` names agents speaking ACP, and `hosts.ts` draws the hosts in the list, the palette that connects to one and their page |
