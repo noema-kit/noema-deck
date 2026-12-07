@@ -1,10 +1,12 @@
 //! What the agents' decoders and drivers share: lines of JSON read into the
 //! chat's terms, and the few rules every agent's rows follow.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use chrono::DateTime;
 use serde_json::Value;
 
-use super::{Choice, Hunk, Question};
+use super::{Asked, Choice, Hunk, Question};
 #[cfg(test)]
 use super::{Event, Item, Row};
 #[cfg(test)]
@@ -40,6 +42,12 @@ pub(crate) fn millis(at: &Value) -> Option<u64> {
     u64::try_from(at.timestamp_millis()).ok()
 }
 
+/// Now, in milliseconds since 1970.
+pub(crate) fn now() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// `value` as a line to an agent.
 pub(crate) fn line(value: &Value) -> String {
     format!("{value}\n")
@@ -50,39 +58,38 @@ pub(crate) fn request_id(id: &Value) -> String {
     id.as_str().map_or_else(|| id.to_string(), str::to_owned)
 }
 
-/// One of the agent's questions, with its choices, of which `many` may be taken.
-pub(crate) fn question(asked: &Value, many: bool) -> Question {
+/// One of the agent's questions, with its choices, of which `many` may be
+/// taken, and whether the person may answer in words of their own (`other`).
+/// Agents call a question's fields alike, and name an option by itself or by
+/// `label`.
+pub(crate) fn question(asked: &Value, many: bool, other: bool) -> Question {
     let options = asked["options"].as_array().into_iter().flatten();
     Question {
         text: word(asked, "question"),
         choices: options
             .map(|option| Choice {
-                label: word(option, "label"),
+                label: option.as_str().map_or_else(|| word(option, "label"), str::to_owned),
                 detail: word(option, "description"),
             })
             .collect(),
         many,
+        other,
     }
 }
 
-/// What a call that asks the person asks: the first question, which names
-/// the call, and every question with its options listed under it. Agents
-/// call a question's fields alike, and name an option by itself or by `label`.
-pub(crate) fn asking(questions: &Value) -> Option<(String, String)> {
-    let questions = questions.as_array().filter(|asked| !asked.is_empty())?;
-    let asked = |question: &Value| {
-        let many = question["is_multi_select"] == true || question["multiSelect"] == true;
-        let head =
-            format!("{}{}", word(question, "question"), if many { " (several)" } else { "" });
-        let options = question["options"].as_array().into_iter().flatten();
-        let options = options.map(|option| {
-            let label = option.as_str().map_or_else(|| word(option, "label"), str::to_owned);
-            format!("- {label}")
-        });
-        [head].into_iter().chain(options).collect::<Vec<_>>().join("\n")
-    };
-    let all = questions.iter().map(asked).collect::<Vec<_>>().join("\n\n");
-    Some((word(&questions[0], "question"), all))
+/// The questions a call that asks the person puts, none of them answered yet.
+pub(crate) fn asked(questions: &Value) -> Vec<Asked> {
+    let questions = questions.as_array().into_iter().flatten();
+    questions.map(|asked| Asked { question: word(asked, "question"), answer: Vec::new() }).collect()
+}
+
+/// An answer as an agent keeps it: a choice or what was typed, or several.
+pub(crate) fn answers(kept: &Value) -> Vec<String> {
+    match kept {
+        Value::String(one) if !one.is_empty() => vec![one.clone()],
+        Value::Array(many) => many.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// What an agent said of trouble: the last few lines of it, the oldest first.

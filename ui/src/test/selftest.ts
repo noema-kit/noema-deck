@@ -208,8 +208,13 @@ const typeIn = (area: Element, data: string) => area.dispatchEvent(new InputEven
 const asked = (chat: HTMLElement) => chat.querySelector<HTMLElement>(".dock .ask");
 /** The answers a chat's ask offers, in their order. */
 const answers = (chat: HTMLElement) => all(".choices button", asked(chat)!).map((choice) => choice.textContent).join();
-/** Clicks the choice of a chat's ask that says `label`. */
-const answer = (chat: HTMLElement, label: string) => all(".choices button", asked(chat)!).find((choice) => choice.textContent === label)!.click();
+/** Clicks the choice of a chat's ask that says `label`: a button, or an option of a question, which is then submitted. */
+function answer(chat: HTMLElement, label: string) {
+  const option = all(".option .label", asked(chat)!).find((choice) => choice.textContent === label);
+  if (!option) return all(".choices button", asked(chat)!).find((choice) => choice.textContent === label)!.click();
+  option.closest("button")!.click();
+  one<HTMLButtonElement>(".choices button.primary", asked(chat)!).click();
+}
 /** Types `text` into a chat's composer and sends it with ⏎. */
 function tell(chat: HTMLElement, text: string) {
   const box = one("textarea", chat) as HTMLTextAreaElement;
@@ -1937,7 +1942,10 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     answer(chat, "Allow");
     await until("the turn's end", () => !asked(chat) && mood() !== "blocked" && all(".reply", chat).at(-1)?.textContent!.startsWith("I appended"));
     const did = all(".sum .did", chat).at(-1)!.textContent;
-    expect(did === "Used AskUserQuestion · read notes.txt · thought 1s · edited notes.txt · ran 1 command", `the agent's work was told as "${did}"`);
+    expect(did === "Read notes.txt · thought 1s · edited notes.txt · ran 1 command", `the agent's work was told as "${did}"`);
+    // The question stands in the transcript with its answer, not among the work.
+    const pair = all(".asked .pair", chat).at(-1);
+    expect(pair?.querySelector(".question")?.textContent === "Which word should I add to notes.txt?" && pair.querySelector(".answer")?.textContent === "alpha", `the answered question read "${pair?.textContent}"`);
     expect(!chat.querySelector(".activity") && chat.lastElementChild !== null, "the chat still said the agent was at work");
 
     // Typed to again, it asks again, and Stop ends the turn where it waits.

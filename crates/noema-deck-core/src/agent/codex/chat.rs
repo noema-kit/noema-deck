@@ -13,6 +13,7 @@
 //! | `turn/plan/updated`, and in the rollout an `update_plan` call | The task list |
 //! | `item/agentMessage/delta`, `item/reasoning/summaryTextDelta` and the like | Text added to a row |
 //! | `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/tool/requestUserInput` | An ask |
+//! | In the rollout, a `request_user_input` call and its output | A step of questions, with their answers |
 //! | `turn/completed`, and in the rollout `task_complete` and `turn_aborted` | The turn's end |
 //! | `thread/tokenUsage/updated` | How full the context is |
 //!
@@ -44,8 +45,9 @@ use crate::{
     agent::Launch,
     chat::{
         About, Answer, Ask, By, Chat, Command, Decode, Does, Driver, Event, Facts, Fill, Hunk,
-        Item, Noted, Offer, Picture, Point, Row, Said, Setting, State, Step, Task, Turn, clipped,
-        compressed, effort_label, line, lines, question, request_id, word,
+        Item, Noted, Offer, Picture, Point, Row, Said, Setting, State, Step, Task, Turn, answers,
+        asked, clipped, compressed, effort_label, line, lines, millis, now, question, request_id,
+        word,
     },
     files::written,
 };
@@ -134,6 +136,15 @@ const MODES: [(&str, &str, &str, &str, &str, &str); 4] = [
     ),
 ];
 
+/// Plan mode, where Codex talks a plan through and asks its questions
+/// before it changes anything: a collaboration mode of its own, beside the
+/// policy for asking, which it keeps.
+const PLAN: (&str, &str, &str) = (
+    "plan",
+    "Plan",
+    "Talks the plan through with you, asking questions, before it changes anything",
+);
+
 /// What a thread Deck starts, resumes or forks is opened with: Auto mode,
 /// as for every agent, which Codex calls Approve for me.
 fn in_auto(mut params: Value) -> Value {
@@ -160,6 +171,9 @@ struct Decoder {
     /// The steps begun and not yet ended. Codex never ends one its turn was
     /// stopped in.
     running: HashMap<String, Item>,
+    /// The questions asked and not yet answered in a rollout, by the call's
+    /// ID, with the ID each question is answered under.
+    asking: HashMap<String, (Item, Vec<String>)>,
 }
 
 impl Decode for Decoder {
@@ -195,7 +209,7 @@ impl Decoder {
                 Some("item_completed" | "task_complete" | "turn_aborted" | "error")
             ) | (Some("response_item"), _, Some("function_call"))
                 | (_, Some(_), _)
-        );
+        ) || (event == Some("function_call_output") && !self.asking.is_empty());
         let Some(Ok(line)) = told.then(|| serde_json::from_str::<Value>(line)) else {
             return Vec::new();
         };
@@ -222,6 +236,37 @@ impl Decoder {
                 given
                     .map(|given| tasks(&word(event, "call_id"), &given["plan"]))
                     .unwrap_or_default()
+            }
+            Some("function_call") if event["name"] == "request_user_input" => {
+                let given = event["arguments"]
+                    .as_str()
+                    .and_then(|given| serde_json::from_str::<Value>(given).ok());
+                let Some(given) = given else { return Vec::new() };
+                let call = word(event, "call_id");
+                let asked = questioning(&call, &given["questions"], millis(&Value::from(at)));
+                let ids = given["questions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|question| word(question, "id"));
+                self.asking.insert(call, (asked.clone(), ids.collect()));
+                vec![Event::Item(asked)]
+            }
+            // What the person answered is kept as the call's output, by each question's ID.
+            Some("function_call_output") => {
+                let Some((mut asked, ids)) =
+                    self.asking.remove(event["call_id"].as_str().unwrap_or_default())
+                else {
+                    return Vec::new();
+                };
+                let given = event["output"]
+                    .as_str()
+                    .and_then(|given| serde_json::from_str::<Value>(given).ok())
+                    .unwrap_or_default();
+                let chosen: Vec<Vec<String>> =
+                    ids.iter().map(|id| answers(&given["answers"][id]["answers"])).collect();
+                answer_step(&mut asked, &chosen);
+                vec![Event::Item(asked)]
             }
             _ => Vec::new(),
         }
@@ -422,13 +467,36 @@ impl Decoder {
             },
             "item/tool/requestUserInput" => {
                 let asked = params["questions"].as_array().into_iter().flatten();
-                About::Question { questions: asked.map(|asked| question(asked, false)).collect() }
+                let asked = asked.map(|asked| question(asked, false, asked["isOther"] == true));
+                About::Question { questions: asked.collect() }
             }
             _ => return None,
         };
         let step = params["itemId"].as_str().map(str::to_owned);
         Some(Event::Ask(Ask { id: request_id(&line["id"]), step, about }))
     }
+}
+
+/// A call that asks the person `questions`, under the call's ID: a step
+/// named by its first question, its answers still to come.
+fn questioning(call: &str, questions: &Value, at: Option<u64>) -> Item {
+    let asked = asked(questions);
+    let step = Step {
+        title: asked.first().map(|first| first.question.clone()).unwrap_or_default(),
+        input: String::new(),
+        asked,
+        ..Step::running("request_user_input")
+    };
+    Item { id: call.to_owned(), within: None, at, row: Row::Step(step) }
+}
+
+/// Ends a step that asked questions with the answers given, in their order.
+fn answer_step(asking: &mut Item, chosen: &[Vec<String>]) {
+    let Row::Step(step) = &mut asking.row else { return };
+    for (asked, answer) in step.asked.iter_mut().zip(chosen) {
+        asked.answer.clone_from(answer);
+    }
+    step.state = State::Done;
 }
 
 /// What a turn the person stopped leaves: a note, and its end.
@@ -850,6 +918,9 @@ struct Live {
     model: Option<String>,
     effort: Option<String>,
     mode: Option<String>,
+    /// The collaboration mode to give with each turn: Plan, or the default
+    /// once, after Plan.
+    collaborating: Option<&'static str>,
     /// What the person changed, given with the next turn.
     changed: serde_json::Map<String, Value>,
     /// Counts requests, so that each has its own ID.
@@ -879,6 +950,7 @@ impl Live {
             model: None,
             effort: None,
             mode: None,
+            collaborating: None,
             changed: serde_json::Map::new(),
             asked: 0,
         }
@@ -985,6 +1057,10 @@ impl Live {
                     policy == asks && sandbox == kept && reviewer == *by
                 });
                 self.mode = mode.map(|(mode, ..)| (*mode).to_owned());
+                if result["collaborationMode"]["mode"] == "plan" {
+                    self.mode = Some(PLAN.0.to_owned());
+                    self.collaborating = Some("plan");
+                }
                 // Codex takes them with the first turn.
                 for (name, value) in std::mem::take(&mut self.kept) {
                     let now = if name == "model" { &mut self.model } else { &mut self.effort };
@@ -1052,8 +1128,9 @@ impl Live {
         let runs = self.models.iter().find(|model| Some(&model.offer.value) == self.model.as_ref());
         let offered = self.models.iter().map(|m| m.offer.clone()).collect();
         let efforts = runs.map(|m| m.efforts.clone()).unwrap_or_default();
-        let modes =
-            MODES.iter().map(|&(value, label, detail, ..)| Offer::new(value, label, detail));
+        let modes = (MODES.iter().map(|&(value, label, detail, ..)| (value, label, detail)))
+            .chain([PLAN])
+            .map(|(value, label, detail)| Offer::new(value, label, detail));
         vec![
             Setting::new("model", "Model", self.model.clone(), offered),
             Setting::new("effort", "Effort", self.effort.clone(), efforts),
@@ -1118,7 +1195,10 @@ impl Driver for Live {
             return offers(self);
         }
         let client = json!({ "name": "noema_deck", "title": "Noema Deck", "version": env!("CARGO_PKG_VERSION") });
-        let mut hello = self.request("initialize", "hello", &json!({ "clientInfo": client }));
+        // Plan mode is of Codex's experimental interface.
+        let can = json!({ "experimentalApi": true });
+        let hello = json!({ "clientInfo": client, "capabilities": can });
+        let mut hello = self.request("initialize", "hello", &hello);
         hello += &line(&json!({ "method": "initialized", "params": {} }));
         hello += &match (self.thread.clone(), self.fork.clone()) {
             (Some(thread), _) => self.request(
@@ -1183,6 +1263,13 @@ impl Driver for Live {
         } else {
             let mut params = Value::Object(std::mem::take(&mut self.changed));
             params["input"] = self.input(text, pictures);
+            // Plan is given with each turn, with the model it runs with, and
+            // the default once after it.
+            if let (Some(mode), Some(model)) = (self.collaborating, self.model.clone()) {
+                let settings = json!({ "model": model, "reasoning_effort": self.effort });
+                params["collaborationMode"] = json!({ "mode": mode, "settings": settings });
+                self.collaborating = (mode == "plan").then_some(mode);
+            }
             self.of_thread("turn/start", "turn", params)
         };
         (line, Vec::new())
@@ -1208,7 +1295,14 @@ impl Driver for Live {
                 self.changed.insert("effort".into(), value.into());
                 self.effort = Some(value.to_owned());
             }
+            "mode" if value == PLAN.0 => {
+                self.collaborating = Some("plan");
+                self.mode = Some(value.to_owned());
+            }
             "mode" => {
+                if self.collaborating.is_some() {
+                    self.collaborating = Some("default");
+                }
                 let &(.., asks, sandbox, reviewer) = MODES
                     .iter()
                     .find(|(mode, ..)| *mode == value)
@@ -1231,12 +1325,18 @@ impl Driver for Live {
         }
     }
 
-    fn answer(&mut self, id: &str, answer: Answer) -> Result<String> {
+    fn answer(&mut self, id: &str, answer: Answer) -> Result<(String, Vec<Event>)> {
         let (request, method, params) = self.asks.remove(id).context("That is no longer asked")?;
         let mut note = String::new();
+        let mut told = Vec::new();
         let result = match (method.as_str(), answer) {
+            // Codex tells no item for its questions, so the step is told here, answered.
             ("item/tool/requestUserInput", Answer::Choices { choices }) => {
                 let asked = params["questions"].as_array().cloned().unwrap_or_default();
+                let mut step =
+                    questioning(&word(&params, "itemId"), &params["questions"], Some(now()));
+                answer_step(&mut step, &choices);
+                told.push(Event::Item(step));
                 let answers: serde_json::Map<String, Value> = (asked.iter().zip(choices))
                     .map(|(question, chosen)| (word(question, "id"), json!({ "answers": chosen })))
                     .collect();
@@ -1264,7 +1364,7 @@ impl Driver for Live {
         if !note.trim().is_empty() {
             back += &self.send(&note, &[]).0;
         }
-        Ok(back)
+        Ok((back, told))
     }
 
     fn started(&mut self) -> Option<String> {
@@ -1426,7 +1526,7 @@ mod tests {
             back += &wrote;
             for event in told {
                 if let Event::Ask(ask) = &event {
-                    back += &live.answer(&ask.id, answer(ask))?;
+                    back += &live.answer(&ask.id, answer(ask))?.0;
                     let again = live.answer(&ask.id, Answer::Allow);
                     assert!(again.is_err(), "an ask was answered twice");
                 }
@@ -1531,7 +1631,8 @@ mod tests {
         let (told, back) = live.take(&format!("{thread}\n{}{skills}\n", models()));
         assert_eq!(back, "");
         assert_eq!(live.started(), None, "a resumed thread was told as new");
-        let modes = MODES.map(|(mode, ..)| mode.to_owned()).to_vec();
+        let mut modes = MODES.map(|(mode, ..)| mode.to_owned()).to_vec();
+        modes.push("plan".into());
         assert_eq!(
             settings(&told),
             [
@@ -1575,10 +1676,23 @@ mod tests {
             )
         );
         assert_eq!(params["approvalsReviewer"], "user");
+        assert!(params["collaborationMode"].is_null(), "no plan was asked for");
         // A skill named after a `/` is given as one.
         let skill = json!({ "type": "skill", "name": "notes", "path": "/skills/notes/SKILL.md" });
         let words = json!({ "type": "text", "text": "Tidy them", "text_elements": [] });
         assert_eq!(params["input"], json!([skill, words]));
+        // Plan goes with every turn, with the model in use, and the default once after it.
+        live.set("mode", "plan")?;
+        let plan = |live: &mut Live| -> Result<Value> {
+            let sent = lines(&live.send("Go on", &[]).0)?;
+            live.take(&format!("{}\n", json!({ "method": "turn/completed", "params": { "turn": { "status": "completed" } } })));
+            Ok(sent[0]["params"]["collaborationMode"].clone())
+        };
+        let planning = json!({ "mode": "plan", "settings": { "model": "gpt-b", "reasoning_effort": "xhigh" } });
+        assert_eq!((plan(&mut live)?, plan(&mut live)?), (planning.clone(), planning));
+        live.set("mode", "auto")?;
+        assert_eq!(plan(&mut live)?["mode"], "default");
+        assert!(plan(&mut live)?.is_null());
 
         // What is sent while a turn runs joins it, and the turn stops when asked.
         live.take("{\"method\":\"turn/started\",\"params\":{\"turn\":{\"id\":\"u1\"}}}\n");
@@ -1629,15 +1743,24 @@ mod tests {
         );
 
         // A refusal leaves the turn going, and what was typed goes to the agent after it.
-        let denied = lines(&live.answer("7", Answer::Deny { note: "Edit the copy".into() })?)?;
+        let denied = lines(&live.answer("7", Answer::Deny { note: "Edit the copy".into() })?.0)?;
         assert_eq!(denied[0], json!({ "id": 7, "result": { "decision": "decline" } }));
         assert_eq!(
             (&denied[1]["method"], &denied[1]["params"]["input"][0]["text"]),
             (&json!("turn/steer"), &json!("Edit the copy"))
         );
-        let chosen = live.answer("q", Answer::Choices { choices: vec![vec!["alpha".into()]] })?;
+        let (chosen, told) =
+            live.answer("q", Answer::Choices { choices: vec![vec!["alpha".into()]] })?;
         let answers = json!({ "word": { "answers": ["alpha"] } });
         assert_eq!(lines(&chosen)?[0], json!({ "id": "q", "result": { "answers": answers } }));
+        // Codex tells no item for its questions, so the answered step is told at once.
+        let [Event::Item(Item { row: Row::Step(step), .. })] = &told[..] else {
+            panic!("{told:?}")
+        };
+        assert_eq!(
+            (step.asked[0].answer.clone(), step.state),
+            (vec!["alpha".to_owned()], State::Done)
+        );
         // A turn that ends leaves nothing asked.
         let ask = json!({ "method": "item/commandExecution/requestApproval", "id": 8, "params": { "itemId": "x" } });
         let ended =
@@ -1904,5 +2027,23 @@ mod tests {
         std::fs::write(&kept, format!("{}\n", started("t3")))?;
         assert_eq!(base(&kept)?, None);
         Ok(())
+    }
+
+    #[test]
+    fn a_rollout_keeps_questions_with_their_answers() {
+        // As Codex 0.172.0 kept a question asked in Plan mode.
+        let lines = [
+            r#"{"timestamp":"2026-12-07T03:56:42.749Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input","arguments":"{\"questions\":[{\"header\":\"Colour\",\"id\":\"colour\",\"question\":\"Which colour do you prefer?\",\"options\":[{\"label\":\"Red\",\"description\":\"Choose red.\"},{\"label\":\"Blue\",\"description\":\"Choose blue.\"}]}]}","call_id":"call_b1"}}"#,
+            r#"{"timestamp":"2026-12-07T03:56:43.554Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_b1","output":"{\"answers\":{\"colour\":{\"answers\":[\"Blue\"]}}}"}}"#,
+        ];
+        let mut decoder = Decoder::default();
+        let events: Vec<Event> = lines.iter().flat_map(|line| decoder.read(line)).collect();
+        let rows = rows(&events);
+        let [Item { row: Row::Step(step), .. }] = &rows[..] else { panic!("{rows:?}") };
+        assert_eq!(step.title, "Which colour do you prefer?");
+        assert_eq!(
+            (step.asked[0].answer.clone(), step.state),
+            (vec!["Blue".to_owned()], State::Done)
+        );
     }
 }

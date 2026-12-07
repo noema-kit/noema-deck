@@ -9,7 +9,7 @@ An agent's record, and what it says when it runs without a terminal, are read in
 - An `Item` is a row under an ID, which a later telling of the same ID replaces. It is one of:
   - what was said;
   - a thought;
-  - a step, which is a tool call with its kind, title, state, time, input, output, path, an edit's hunks, a sub-agent's own record and how many pictures it answered with, which `picture` reads from the record under the step's ID as it does a message's (Claude Code's records only);
+  - a step, which is a tool call with its kind, title, state, time, input, output, path, an edit's hunks, a sub-agent's own record, the questions it put with what was answered, and how many pictures it answered with, which `picture` reads from the record under the step's ID as it does a message's (Claude Code's records only);
   - a note, in the agent's words where it gives some (a compaction, a stop, a failure, a limit, files put back);
   - or the agent's task list, told whole.
 - `More` adds text to a row being written.
@@ -27,11 +27,13 @@ The agents' decoders read their records into these events, and `chat::decode` ho
 
 Claude Code's record and the frames of its structured mode hold the same blocks under the same IDs, so `agent::claude::chat` reads both, and a test holds one real turn kept both ways to the same rows. A command typed is kept as tags that name it, `<command-name>` or a skill's `<command-message>`, with its arguments, and reads as typed. A line's kind is read before the rest of it, since a record holds megabytes that are no message.
 
+A call of `AskUserQuestion` keeps its questions, and its result the answers under each question's text.
+
 ### Codex
 
 Codex's rollout keeps each item of a turn once it has ended, as an `item_completed` event spelled as Codex spells its own types, and its app server, `codex app-server`, sends the same items begun and ended under the same IDs, spelled in camel case, so `agent::codex::chat` reads both, and a test holds one real turn kept both ways to the same rows.
 
-A command that only reads a file is a reading of it and one that only searches a search, as Codex parses them; the shell that ran a command is left out of what shows. An edit of several files is a step for each. What a sub-agent of the thread does is a step of its own, named by the agent and what became of it, as is a wait by the clock. A thought Codex kept no words of has no row, and none has a length, as Codex writes a thought only once it is over. Rollouts from before Codex wrote items show what was said without the steps.
+A command that only reads a file is a reading of it and one that only searches a search, as Codex parses them; the shell that ran a command is left out of what shows. An edit of several files is a step for each. What a sub-agent of the thread does is a step of its own, named by the agent and what became of it, as is a wait by the clock. A thought Codex kept no words of has no row, and none has a length, as Codex writes a thought only once it is over. Rollouts from before Codex wrote items show what was said without the steps. Codex tells no item for its questions, so a step is made of the `request_user_input` call the rollout keeps, and its output gives the answers by each question's ID.
 
 ### Antigravity
 
@@ -43,7 +45,7 @@ A command that only reads a file is a reading of it and one that only searches a
 - an `ERROR_MESSAGE` is a note, and a `CHECKPOINT` the note of a compaction, which holds its summary;
 - `update_steps` is the task list.
 
-A call of `ask_question` is named by its first question and lists them all with their options, under which the next step holds the answers; `invoke_subagent` and `send_message` hand work to a sub-agent; and a tool of `agy`'s own or of an MCP server is named by the `toolSummary` the agent writes for the call. A test holds the transcript of the turn kept over ACP. As it runs, `agy acp` tells rows under IDs of its own, so the page reads the transcript only while the agent does not run, and a keeper found again tells the agent's state without its rows, which the transcript has.
+A call of `ask_question` is named by its first question and keeps them all, answered by the next step a line each, `A1: …`; `invoke_subagent` and `send_message` hand work to a sub-agent; and a tool of `agy`'s own or of an MCP server is named by the `toolSummary` the agent writes for the call. A test holds the transcript of the turn kept over ACP. As it runs, `agy acp` tells rows under IDs of its own, so the page reads the transcript only while the agent does not run, and a keeper found again tells the agent's state without its rows, which the transcript has.
 
 ### Forks
 
@@ -71,7 +73,7 @@ The page keeps every row told, in `chat.ts`, and draws them in the record's orde
 - **Filled near the reader.** A reply more than twelve rows from the end is drawn empty, at a guessed height, and filled in once it comes within a screen of the view. WebKit styles every element of a chat again whenever its pane shows, and replies hold nearly all of them: on a session of 315 rows the chat held 2,700 elements rather than 22,800, and bringing its tab forward took about 65 ms rather than 100. A reply made again may be in sight, so it is filled in at once.
 - **Streaming.** While the agent streams, a draw waits until the page has rested four times as long as the last draw took, and at least a twentieth of a second, so the page stays free to use however long a reply grows. The reply being written is one node that no draw makes again: its text comes out by the time gone, not the frames drawn, a tenth of what waits each 15 ms and at least 300 characters a second; each block is drawn once it has ended, after a blank line outside a fenced block, and only the one still growing is drawn again; it colours no code and draws no diagram until its turn ends and all of it is out, when it is drawn whole.
 - **What was sent** shows as a row of the page's own until the agent's row for it comes, matched by its words. When the agent ends, the page lets go of every row and reads the record again, which then tells it all. A chat that found no record when it opened, a new session's or a fork's, looks for it while the agent runs.
-- **Beside the rows.** The task list, background work and word of a limit stand on the composer, not among the rows, and a sub-agent's steps are drawn under the step that handed it the work, read from its own record when it ran elsewhere.
+- **Beside the rows.** The task list, background work and word of a limit stand on the composer, not among the rows, and a sub-agent's steps are drawn under the step that handed it the work, read from its own record when it ran elsewhere. A step that asked questions is drawn as them with their answers, and not while it is still asked on the composer.
 - **Run.** Shell blocks in replies have Run, which reuses a shell only where the core's `waits` finds it at its prompt, its process leading the group in front on its terminal, in the session's folder, both resolved through links.
 - **Line notes.** Changes keeps each line note with its repository and gathers those on the one it shows into one message for the active session's chat.
 - **The composer.** `compose.ts` is the composer: the lists a `/` and an `@` open, the latter ranked as Files' filter ranks names, the pictures attached, and a menu for each setting the agent told. It keeps each agent's commands and the settings it started with in the page's storage, so a chat lists and names them before its agent has told them; a setting chosen then is asked of the agent once it tells its own, and a `/` typed before the commands came lists them when they come. The box takes its height again whenever its width changes, as one measured out of sight is wrong. What is typed while the agent works waits in the page and is sent when a `Turn` comes.

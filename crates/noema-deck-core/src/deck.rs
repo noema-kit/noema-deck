@@ -227,7 +227,9 @@ impl Deck {
                 reply.events = Some(told);
             }
             pane::Request::Answer { pane, ask, answer } => {
-                self.tell(pane, |driver| driver.answer(&ask, answer))?;
+                let (line, told) = self.driving(pane, |driver| driver.answer(&ask, answer))?;
+                self.panes.write(pane, line.as_bytes())?;
+                reply.events = Some(told);
             }
             pane::Request::Interrupt { pane } => self.tell(pane, |driver| Ok(driver.stop()))?,
             pane::Request::Halt { pane, job } => self.tell(pane, |driver| driver.halt(&job))?,

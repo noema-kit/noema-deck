@@ -25,7 +25,7 @@ use super::Antigravity;
 use crate::{
     agent::{Agent, acp},
     chat::{
-        By, Chat, Decode, Does, Driver, Event, Hunk, Item, Noted, Row, State, Step, Task, asking,
+        By, Chat, Decode, Does, Driver, Event, Hunk, Item, Noted, Row, State, Step, Task, asked,
         clipped, diff, millis, word,
     },
     files::written,
@@ -176,7 +176,6 @@ pub(crate) fn step_of(name: &str, args: &Value) -> Step {
     // command, a message, or the questions it asks.
     let given_as = |key: &str| given(key).map(|text| (line_of(&text), text));
     let said = match name {
-        "ask_question" => asking(&args["questions"]),
         "invoke_subagent" => given("Prompt").map(|text| {
             (given("Role").or_else(|| given("TypeName")).unwrap_or_else(|| line_of(&text)), text)
         }),
@@ -198,9 +197,13 @@ pub(crate) fn step_of(name: &str, args: &Value) -> Step {
         "read_url_content" => (Does::Fetch, given("Url")),
         _ if name.starts_with("browser_") => (Does::Fetch, given("Url")),
         "invoke_subagent" | "send_message" => (Does::Agent, told()),
+        "ask_question" => {
+            (Does::Other, args["questions"][0]["question"].as_str().map(str::to_owned))
+        }
         // A tool of its own, or one of an MCP server, which it sums up itself.
         _ => (Does::Other, told().or_else(|| given("toolSummary"))),
     };
+    let asked = if name == "ask_question" { asked(&args["questions"]) } else { Vec::new() };
     Step {
         does,
         title: title.unwrap_or_else(|| name.to_owned()),
@@ -208,6 +211,7 @@ pub(crate) fn step_of(name: &str, args: &Value) -> Step {
         path,
         line: args["StartLine"].as_u64(),
         hunks: edits(args),
+        asked,
         ..Step::running(name)
     }
 }
@@ -262,7 +266,17 @@ pub(crate) fn answered(step: &mut Step, text: &str, failed: bool) {
             .unwrap_or(printed)
             .trim_start_matches('\n');
     }
-    (step.output, step.cut) = clipped(&rest.replace("\r\n", "\n"));
+    let rest = rest.replace("\r\n", "\n");
+    // Questions are answered a line each, `A1: …`, in the order they were asked.
+    for (nth, said) in rest.lines().filter_map(|line| line.strip_prefix('A')?.split_once(": ")) {
+        let nth = nth.parse::<usize>().ok().and_then(|nth| nth.checked_sub(1));
+        if let Some(asked) = nth.and_then(|nth| step.asked.get_mut(nth)) {
+            asked.answer = vec![said.trim().to_owned()];
+        }
+    }
+    if step.asked.iter().all(|asked| asked.answer.is_empty()) {
+        (step.output, step.cut) = clipped(&rest);
+    }
     step.state = if failed { State::Failed } else { State::Done };
 }
 
@@ -359,14 +373,19 @@ mod tests {
             let Row::Step(step) = &rows[at].row else { panic!("{:?}", rows[at]) };
             step
         };
-        // The questions name the call and are listed under it, with the answers it was given.
+        // The first question names the call, and each is kept with its answer.
         let asked = step(0);
         assert_eq!((asked.does, asked.title.as_str()), (Does::Other, "Which parts?"));
+        let answered: Vec<_> = asked
+            .asked
+            .iter()
+            .map(|asked| (asked.question.as_str(), asked.answer.clone()))
+            .collect();
         assert_eq!(
-            asked.input,
-            "Which parts? (several)\n- The write path\n- The master\n\nHow?\n- In chat"
+            answered,
+            [("Which parts?", vec!["The master".to_owned()]), ("How?", vec!["In chat".to_owned()])]
         );
-        assert_eq!(asked.output, "A1: The master\nA2: In chat");
+        assert_eq!((asked.state, asked.output.as_str()), (State::Done, ""));
         let sub = step(1);
         assert_eq!((sub.does, sub.title.as_str()), (Does::Agent, "Paper downloader"));
         assert_eq!(sub.input, "Open the page\nand download");

@@ -1185,7 +1185,41 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .ask .given, .chat .ask .plan { max-height: 240px; margin: 0; padding: 9px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--field); }
 .chat .ask .given { font: 12px/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat .ask .plan .markdown { max-width: none; margin: 0; padding: 0; font-size: 13.5px; }
-.chat .ask .question { display: flex; flex-direction: column; gap: 8px; }
+/* Questions, one to a page, after Claude's desktop app: rows with a round mark, or a square where several may be taken. */
+.chat .ask.questions { padding: 0; overflow: hidden; }
+.chat .ask.questions .page { display: flex; flex-direction: column; }
+.chat .ask.questions .head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 10px; }
+.chat .ask.questions .what { flex: 1; font-weight: 500; line-height: 1.45; }
+.chat .ask.questions .pager { display: flex; flex: none; align-items: center; gap: 2px; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.chat .ask.questions .pager span { padding: 0 4px; }
+.chat .ask.questions .pager button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
+.chat .ask.questions .pager button:hover:enabled { background: var(--field); color: var(--ink); }
+.chat .ask.questions .pager button:disabled { opacity: 0.35; }
+.chat .ask.questions .hint { padding: 0 16px 8px; color: var(--muted); font-size: 12.5px; }
+.chat .ask.questions .options { display: flex; flex-direction: column; border-top: 1px solid var(--edge); }
+.chat .ask.questions .option { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 11px 16px; border: 0; border-bottom: 1px solid var(--edge); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.chat .ask.questions .option:hover { background: var(--field); }
+.chat .ask.questions .words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.chat .ask.questions .label { line-height: 1.45; }
+.chat .ask.questions .detail { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.chat .ask.questions .mark { position: relative; flex: none; width: 16px; height: 16px; margin-top: 0.15em; border: 1.5px solid var(--quiet); border-radius: 50%; }
+.chat .ask.questions .mark.many { border-radius: 4px; }
+.chat .ask.questions .on .mark { border-color: var(--accent); }
+.chat .ask.questions .on .mark:not(.many)::after { position: absolute; inset: 3px; border-radius: 50%; background: var(--accent); content: ""; }
+.chat .ask.questions .on .mark.many { background: var(--accent); }
+.chat .ask.questions .on .mark.many::after { position: absolute; top: 3.5px; left: 4px; width: 6px; height: 3.5px; border-bottom: 1.6px solid var(--on-accent); border-left: 1.6px solid var(--on-accent); transform: rotate(-45deg); content: ""; }
+.chat .ask.questions .other { align-items: center; cursor: text; }
+.chat .ask.questions .other .mark { margin-top: 0; }
+.chat .ask.questions .own { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; outline: none; background: var(--field); color: var(--ink); font: inherit; }
+.chat .ask.questions .own:focus { border-color: var(--accent); }
+.chat .ask.questions .choices.end { justify-content: flex-end; padding: 12px 16px; }
+/* Questions once answered: each with its answer under it. */
+.chat .asked { display: flex; flex-direction: column; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); font-size: 0.96em; }
+.chat .asked .pair { display: flex; flex-direction: column; gap: 3px; padding: 11px 16px; }
+.chat .asked .pair + .pair { border-top: 1px solid var(--edge); }
+.chat .asked p { margin: 0; line-height: 1.5; -webkit-user-select: text; user-select: text; }
+.chat .asked .answer { color: var(--muted); }
+.chat .asked .answer.none { font-style: italic; }
 .chat .choices { display: flex; flex-wrap: wrap; gap: 6px; }
 .chat .choices button:disabled { opacity: 0.5; }
 

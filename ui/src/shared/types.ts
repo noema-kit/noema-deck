@@ -331,6 +331,7 @@ export interface ChatStep {
   line: number | null;
   hunks?: Hunk[];
   agent?: string; // The sub-agent it handed work to, where that keeps a record of its own.
+  asked?: { question: string; answer: string[] }[]; // The questions it put to the person, each answered once known.
   pictures?: number; // How many pictures it answered with, such as a screenshot.
 }
 
@@ -348,9 +349,17 @@ export type ChatItem = { id: string; within?: string; at?: number } & (
 /** Something the agent waits for the person to answer: leave to use a tool, questions with choices, or a plan to approve. */
 export type ChatAsk = { id: string; step: string | null } & (
   | { ask: "allow"; tool: string; what: string; always: string | null }
-  | { ask: "question"; questions: { text: string; choices: { label: string; detail: string }[]; many: boolean }[] }
+  | { ask: "question"; questions: ChatQuestion[] }
   | { ask: "plan"; plan: string }
 );
+
+/** One of the agent's questions: its choices, whether several may be taken, and whether the person may answer in words of their own. */
+export interface ChatQuestion {
+  text: string;
+  choices: { label: string; detail: string }[];
+  many: boolean;
+  other: boolean;
+}
 
 /** What the person answers an ask: yes, yes from now on, no with a reason, or what was chosen for each question. */
 export type ChatAnswer = { answer: "allow" | "always" } | { answer: "deny"; note: string } | { answer: "choices"; choices: string[][] };

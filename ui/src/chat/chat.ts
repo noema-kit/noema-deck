@@ -195,7 +195,9 @@ function musing(text: string) {
   return heading ? { title: heading, rest: paragraphs.slice(1) } : { title: paragraphs[0].split("\n")[0], rest: paragraphs };
 }
 
-const isWork = (item: ChatItem): item is Work => item.row === "step" || item.row === "thought";
+/** A step that asked the person questions, which stands in the transcript on its own rather than among the work. */
+const isQuestion = (item: ChatItem) => item.row === "step" && !!item.asked?.length;
+const isWork = (item: ChatItem): item is Work => (item.row === "step" && !isQuestion(item)) || item.row === "thought";
 
 /** A reply being written, as far as it shows: its node, the block still growing, how much of its text is out, and where the blocks drawn for good end. */
 interface Stream {
@@ -582,6 +584,20 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     return el("div", { className: "compaction" }, line, unfolded.has(item.id) ? el("div", { className: "detail" }, el("div", { className: "thinking", textContent: item.text.trim() })) : null);
   }
 
+  /** Questions the agent asked, each with what the person answered, as Claude's desktop app draws them once answered. */
+  function questioned(step: Step) {
+    const unanswered = step.state === "running" ? "Waiting for an answer" : "Not answered";
+    const pairs = step.asked!.map((asked) =>
+      el(
+        "div",
+        { className: "pair" },
+        el("p", { className: "question", textContent: asked.question }),
+        el("p", { className: asked.answer.length ? "answer" : "answer none", textContent: asked.answer.join(", ") || unanswered }),
+      ),
+    );
+    return el("div", { className: "asked" }, ...pairs);
+  }
+
   /** The agent's task list, as Claude's desktop app draws it: each task with a mark for how it stands, the one in hand turning. */
   function todo(tasks: (ChatItem & { row: "tasks" })["tasks"]) {
     return el("div", { className: "todo" }, ...tasks.map((task) => el("div", { className: `task ${task.state}` }, el("span", { className: "mark" }), el("span", { className: "text", textContent: task.text }))));
@@ -803,6 +819,13 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     for (const [at, item] of all.entries()) {
       if (item.row === "said" && item.by === "you") endTurn(false);
       turn.push(item);
+      // Questions still asked stand on the composer; once answered, or left, they stand here with their answers.
+      if (isQuestion(item)) {
+        endRun();
+        const open = asks.some((ask) => ask.step === item.id);
+        put(item.id, `${version(item.id)}:${open}`, () => (open ? null : questioned(item as Step)));
+        continue;
+      }
       if (isWork(item)) {
         run.push(item);
         continue;
@@ -1077,33 +1100,88 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     drawFoot();
   }
 
+  /**
+   * The agent's questions as a card over the composer, one to a page as in Claude's desktop app: its choices, each
+   * with what it means, a field for words of the person's own where the agent takes them, and Skip and Next or Submit.
+   */
+  function questionCard(ask: ChatAsk & { ask: "question" }) {
+    const { questions } = ask;
+    const picked = questions.map(() => new Set<string>());
+    const written = questions.map(() => "");
+    let page = 0;
+    const body = el("div", { className: "page" });
+    const send = () => answer(ask, { answer: "choices", choices: questions.map((_, at) => [...picked[at], ...(written[at].trim() ? [written[at].trim()] : [])]) });
+    const go = (to: number) => {
+      if (to >= questions.length) return send();
+      page = to;
+      show();
+    };
+    function show() {
+      const question = questions[page];
+      const chosen = picked[page];
+      const mark = () => el("span", { className: question.many ? "mark many" : "mark" });
+      const options = question.choices.map((choice) => {
+        const option = el("button", { className: `option${chosen.has(choice.label) ? " on" : ""}`, type: "button" }, mark(), el("span", { className: "words" }, el("span", { className: "label", textContent: choice.label }), choice.detail ? el("span", { className: "detail", textContent: choice.detail }) : null));
+        option.addEventListener("click", () => {
+          const was = chosen.has(choice.label);
+          if (!question.many) {
+            chosen.clear();
+            written[page] = "";
+          }
+          if (was) chosen.delete(choice.label);
+          else chosen.add(choice.label);
+          show();
+        });
+        return option;
+      });
+      const other = question.other ? el("input", { className: "own", type: "text", placeholder: "Other", value: written[page] }) : null;
+      other?.addEventListener("input", () => {
+        written[page] = other.value;
+        if (!question.many && other.value.trim()) chosen.clear();
+        for (const option of options) option.classList.toggle("on", chosen.has(option.querySelector(".label")!.textContent!));
+        row?.classList.toggle("on", !!other.value.trim());
+      });
+      other?.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" || event.isComposing) return;
+        event.preventDefault();
+        go(page + 1);
+      });
+      const row = other ? el("label", { className: `option other${written[page].trim() ? " on" : ""}` }, mark(), other) : null;
+      const last = page === questions.length - 1;
+      const pager =
+        questions.length > 1
+          ? el(
+              "span",
+              { className: "pager" },
+              button("", lent.icon("back"), "The question before", () => go(page - 1)),
+              el("span", { textContent: `${page + 1} of ${questions.length}` }),
+              button("", lent.icon("next"), "The next question", () => go(page + 1)),
+            )
+          : null;
+      if (pager) (pager.firstElementChild as HTMLButtonElement).disabled = page === 0;
+      if (pager) (pager.lastElementChild as HTMLButtonElement).disabled = last;
+      const skip = button("", "Skip", last ? "Send the answers, leaving this one unanswered" : "Leave this one unanswered", () => {
+        chosen.clear();
+        written[page] = "";
+        go(page + 1);
+      });
+      const next = button("primary", last ? "Submit" : "Next", last ? "Send the answers" : "The next question", () => go(page + 1));
+      body.replaceChildren(
+        el("div", { className: "head" }, el("p", { className: "what", textContent: question.text }), pager),
+        ...(question.many ? [el("p", { className: "hint", textContent: "Choose any" })] : []),
+        el("div", { className: "options" }, ...options, row),
+        el("div", { className: "choices end" }, skip, next),
+      );
+    }
+    show();
+    return el("div", { className: "ask questions" }, body);
+  }
+
   /** What the agent asks, as a card over the composer: leave, a plan, or questions with their choices. */
   function card(ask: ChatAsk) {
     // What is typed goes with a refusal, as what to do instead.
     const deny = () => answer(ask, { answer: "deny", note: words() });
-    if (ask.ask === "question") {
-      const picked = ask.questions.map(() => new Set<string>());
-      const done = () => answer(ask, { answer: "choices", choices: picked.map((set) => [...set]) });
-      const whole = ask.questions.length === 1 && !ask.questions[0].many;
-      const send = button("primary", "Send", "Send these answers", done);
-      send.disabled = true;
-      const parts = ask.questions.map((question, at) => {
-        const pick = (label: string, node: HTMLElement) => {
-          const was = picked[at].has(label);
-          if (!question.many) picked[at].clear();
-          if (was && question.many) picked[at].delete(label);
-          else picked[at].add(label);
-          // One question with one answer is answered by the choice itself.
-          if (whole) return done();
-          for (const other of node.children) other.classList.toggle("on", picked[at].has(other.textContent!));
-          send.disabled = picked.some((set) => !set.size);
-        };
-        const choices = question.choices.map((option) => button("", option.label, option.detail, () => pick(option.label, node)));
-        const node: HTMLElement = el("div", { className: "choices" }, ...choices);
-        return el("div", { className: "question" }, el("p", { textContent: question.text }), node);
-      });
-      return el("div", { className: "ask" }, ...parts, whole ? null : el("div", { className: "choices" }, send));
-    }
+    if (ask.ask === "question") return questionCard(ask);
     if (ask.ask === "plan") {
       const plan = el("div", { className: "plan" });
       render?.(plan, ask.plan, folder ?? "/", links);

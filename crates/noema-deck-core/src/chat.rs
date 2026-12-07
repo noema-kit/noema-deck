@@ -28,15 +28,15 @@ use serde::{Deserialize, Serialize};
 pub(crate) use self::decode::{kept, rows};
 pub(crate) use self::{
     decode::{
-        Said, asking, clipped, diff, effort_label, line, lines, millis, question, request_id,
-        whole_lines, word,
+        Said, answers, asked, clipped, diff, effort_label, line, lines, millis, now, question,
+        request_id, whole_lines, word,
     },
     record::compressed,
 };
 pub use self::{
     event::{
-        About, Answer, Ask, By, Choice, Command, Does, Event, Facts, Fill, Hunk, Item, Job, Noted,
-        Offer, Question, Row, Setting, State, Step, Task, Turn,
+        About, Answer, Ask, Asked, By, Choice, Command, Does, Event, Facts, Fill, Hunk, Item, Job,
+        Noted, Offer, Question, Row, Setting, State, Step, Task, Turn,
     },
     record::{Stretches, fork_point, picture, read, read_in},
 };
@@ -135,8 +135,9 @@ pub trait Driver: Send {
     fn set(&mut self, name: &str, value: &str) -> Result<(String, Vec<Event>)>;
     /// Stops the turn the agent is taking.
     fn stop(&mut self) -> String;
-    /// Answers the ask `id`, which is then asked no more.
-    fn answer(&mut self, id: &str, answer: Answer) -> Result<String>;
+    /// Answers the ask `id`, which is then asked no more, and tells what is
+    /// known at once, such as the questions with their answers.
+    fn answer(&mut self, id: &str, answer: Answer) -> Result<(String, Vec<Event>)>;
     /// The ID of a new session, once the agent has chosen it, told once.
     fn started(&mut self) -> Option<String> {
         None

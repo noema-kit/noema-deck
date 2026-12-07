@@ -47,7 +47,7 @@ use crate::{
     chat::{
         About, Answer, Ask, By, Chat, Command, Decode, Does, Driver, Event, Facts, Fill, Hunk,
         Item, Job, Noted, Offer, Picture, Point, Row, Said, Setting, State, Step, Task, Turn,
-        asking, clipped, effort_label, line, lines, millis, question, word,
+        answers, asked, clipped, effort_label, line, lines, millis, question, word,
     },
     files::written,
 };
@@ -342,6 +342,13 @@ impl Decoder {
             let result: Vec<&Value> = result.filter(|result| result.is_object()).collect();
             step.hunks =
                 result.iter().flat_map(|result| hunks(&result["structuredPatch"])).collect();
+            // Answers are kept by the question they answer.
+            if let Some(given) = result.iter().find_map(|result| result["answers"].as_object()) {
+                for asked in &mut step.asked {
+                    asked.answer = given.get(&asked.question).map(answers).unwrap_or_default();
+                }
+                step.output.clear();
+            }
             // A sub-agent keeps its own record, under its ID.
             step.agent = (result.iter())
                 .find_map(|result| result["agentId"].as_str())
@@ -468,8 +475,8 @@ fn images(content: &Value) -> impl Iterator<Item = &Value> {
 fn step(tool: &str, input: &Value) -> Step {
     let given = |key: &str| input[key].as_str().map(str::to_owned);
     let path = PATHS.iter().find_map(|key| given(key));
-    // The questions it asks read as a list, not as what they are sent as.
-    let asked = (tool == "AskUserQuestion").then(|| asking(&input["questions"])).flatten();
+    // The questions it asks, to be answered when its result comes.
+    let asked = if tool == "AskUserQuestion" { asked(&input["questions"]) } else { Vec::new() };
     let (does, title) = match tool {
         "Bash" => (Does::Run, given("description").or_else(|| given("command"))),
         "Read" => (Does::Read, path.clone()),
@@ -478,7 +485,7 @@ fn step(tool: &str, input: &Value) -> Step {
         "WebSearch" | "ToolSearch" => (Does::Search, given("query")),
         "WebFetch" => (Does::Fetch, given("url")),
         "Agent" | "Task" => (Does::Agent, given("description")),
-        "AskUserQuestion" => (Does::Other, asked.as_ref().map(|(first, _)| first.clone())),
+        "AskUserQuestion" => (Does::Other, asked.first().map(|first| first.question.clone())),
         "Skill" => (Does::Other, given("skill")),
         // A tool of an MCP server, `mcp__server__tool`, reads as the two names.
         _ => (Does::Other, tool.strip_prefix("mcp__").map(|name| name.replace("__", " · "))),
@@ -486,10 +493,10 @@ fn step(tool: &str, input: &Value) -> Step {
     Step {
         does,
         title: title.unwrap_or_else(|| tool.to_owned()),
-        input: (asked.map(|(_, all)| all).or_else(|| given("command")))
-            .unwrap_or_else(|| input.to_string()),
+        input: given("command").unwrap_or_else(|| input.to_string()),
         path,
         line: input["offset"].as_u64(),
+        asked,
         ..Step::running(tool)
     }
 }
@@ -549,7 +556,8 @@ fn ask(line: &Value) -> Option<Event> {
     }
     let about = if request["tool_name"] == "AskUserQuestion" {
         let asked = request["input"]["questions"].as_array().into_iter().flatten();
-        let questions = asked.map(|asked| question(asked, asked["multiSelect"] == true));
+        // The person may always answer in words of their own.
+        let questions = asked.map(|asked| question(asked, asked["multiSelect"] == true, true));
         About::Question { questions: questions.collect() }
     } else if request["tool_name"] == "ExitPlanMode" {
         About::Plan { plan: word(&request["input"], "plan") }
@@ -775,7 +783,7 @@ impl Driver for Live {
         Ok(rewind(self.restored, row, true))
     }
 
-    fn answer(&mut self, id: &str, answer: Answer) -> Result<String> {
+    fn answer(&mut self, id: &str, answer: Answer) -> Result<(String, Vec<Event>)> {
         let request = self.asks.remove(id).context("That is no longer asked")?;
         let mut input = request["input"].clone();
         let response = match answer {
@@ -794,6 +802,7 @@ impl Driver for Live {
             Answer::Choices { choices } => {
                 let asked = input["questions"].as_array().cloned().unwrap_or_default();
                 let answers: serde_json::Map<String, Value> = (asked.iter().zip(choices))
+                    .filter(|(_, chosen)| !chosen.is_empty())
                     .map(|(question, chosen)| {
                         (word(question, "question"), chosen.join(", ").into())
                     })
@@ -804,7 +813,9 @@ impl Driver for Live {
         };
         let reply =
             serde_json::json!({ "subtype": "success", "request_id": id, "response": response });
-        Ok(line(&serde_json::json!({ "type": "control_response", "response": reply })))
+        // The answers come back with the step's result.
+        let back = line(&serde_json::json!({ "type": "control_response", "response": reply }));
+        Ok((back, Vec::new()))
     }
 }
 
@@ -1247,7 +1258,7 @@ mod tests {
                         }
                         _ => Answer::Allow,
                     };
-                    answers.push(serde_json::from_str::<Value>(&live.answer(&ask.id, answer)?)?);
+                    answers.push(serde_json::from_str::<Value>(&live.answer(&ask.id, answer)?.0)?);
                     assert!(
                         live.answer(&ask.id, Answer::Allow).is_err(),
                         "an ask was answered twice"
@@ -1726,5 +1737,32 @@ mod tests {
         let args = crate::agent::claude::fork_args("p1", Some("a1"));
         assert_eq!(args, ["--resume", "p1", "--fork-session", "--resume-session-at", "a1"]);
         assert!(crate::agent::claude::fork_args("p1", None).is_empty());
+    }
+
+    #[test]
+    fn a_question_is_kept_with_its_answers() {
+        // As Claude Code 2.1.337 keeps an answered `AskUserQuestion`.
+        let lines = [
+            r#"{"type":"assistant","uuid":"a1","timestamp":"2026-12-07T03:00:00Z","message":{"id":"msg_q","content":[{"type":"tool_use","id":"toolu_q","name":"AskUserQuestion","input":{"questions":[{"question":"Which features?","header":"Features","options":[{"label":"Inbox","description":"A list of what waits"},{"label":"Skills","description":"Agents drive Deck"}],"multiSelect":true},{"question":"Bugs first?","header":"Bugs","options":[{"label":"Yes","description":""}],"multiSelect":false}]}}]}}"#,
+            r#"{"type":"user","uuid":"u1","timestamp":"2026-12-07T03:00:09Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_q","content":"The user answered: \"Which features?\"=\"Inbox\", \"Bugs first?\"=\"Later\"."}]},"toolUseResult":{"questions":[],"answers":{"Which features?":["Inbox","Skills"],"Bugs first?":"Later"}}}"#,
+        ];
+        let mut decoder = Decoder::default();
+        let events: Vec<Event> = lines.iter().flat_map(|line| decoder.read(line)).collect();
+        let rows = rows(&events);
+        let Row::Step(step) = &rows[0].row else { panic!("{rows:?}") };
+        let answered: Vec<_> = step
+            .asked
+            .iter()
+            .map(|asked| (asked.question.as_str(), asked.answer.clone()))
+            .collect();
+        assert_eq!(
+            answered,
+            [
+                ("Which features?", vec!["Inbox".to_owned(), "Skills".to_owned()]),
+                ("Bugs first?", vec!["Later".to_owned()])
+            ]
+        );
+        // The answers stand for what the tool said of them.
+        assert_eq!((step.title.as_str(), step.output.as_str()), ("Which features?", ""));
     }
 }

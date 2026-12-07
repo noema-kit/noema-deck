@@ -77,6 +77,7 @@ impl Step {
             line: None,
             hunks: Vec::new(),
             agent: None,
+            asked: Vec::new(),
             pictures: 0,
         }
     }
@@ -148,6 +149,9 @@ pub struct Step {
     /// The sub-agent it handed work to, where that keeps a record of its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// The questions it put to the person, with what they answered once known.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub asked: Vec<Asked>,
     /// How many pictures it answered with, such as a screenshot, which
     /// [`picture`](super::picture) reads from the record under the step's ID.
     #[serde(skip_serializing_if = "none")]
@@ -235,6 +239,16 @@ pub struct Question {
     pub choices: Vec<Choice>,
     /// Whether several choices may be taken.
     pub many: bool,
+    /// Whether an answer of the person's own words is taken besides the choices.
+    pub other: bool,
+}
+
+/// A question the agent put to the person, and what they answered: nothing
+/// while it waits, or where they gave no answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Asked {
+    pub question: String,
+    pub answer: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -351,6 +365,7 @@ mod tests {
             line: None,
             hunks: vec![Hunk { old: 1, new: 1, lines: vec!["+alpha".into()] }],
             agent: None,
+            asked: Vec::new(),
             pictures: 0,
         };
         let item = Item { id: "toolu_1".into(), within: None, at: None, row: Row::Step(step) };
