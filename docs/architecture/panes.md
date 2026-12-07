@@ -11,7 +11,7 @@ A pane runs one command on a pseudoterminal: an agent on a session, or the user'
 
 A keeper is Deck's own program started again with `--keep`, in a process group of its own, so a Control-C where Deck was started stops Deck alone. It runs the command and listens on a socket in `keep/` beside the store, a folder only the user can open, since whoever reaches a keeper can type into what it runs.
 
-Deck connects at once and stays connected; frames carry what is typed, the terminal's size, the word to stop and whether to run on in the background one way, and what the program prints the other. Typing waits in a queue in the keeper, so a program that stops reading holds up neither a new size nor a stop. A program that ends at once may take its keeper with it before Deck has joined: macOS then refuses to set anything on the socket, which is no failure, as what the keeper sent is still there to read.
+Deck connects at once and stays connected, and the keeper takes the connection on a thread of its own as it comes, so a new pane waits for no tick of its watch; frames carry what is typed, the terminal's size, the word to stop and whether to run on in the background one way, and what the program prints the other. Typing waits in a queue in the keeper, so a program that stops reading holds up neither a new size nor a stop. A program that ends at once may take its keeper with it before Deck has joined: macOS then refuses to set anything on the socket, which is no failure, as what the keeper sent is still there to read.
 
 ### On pipes
 

@@ -137,7 +137,6 @@ pub fn keep(
         })?;
     let listener =
         UnixListener::bind(socket).with_context(|| format!("Listen on {}", socket.display()))?;
-    listener.set_nonblocking(true)?;
 
     let mut hello = pid.unwrap_or(0).to_le_bytes().to_vec();
     hello.extend_from_slice(folder.as_os_str().as_encoded_bytes());
@@ -175,15 +174,19 @@ pub fn keep(
         }
     });
 
-    let (mut ended_at, mut stopped_at) = (None, None);
-    loop {
-        match listener.accept() {
-            Ok((stream, _)) => {
+    // Deck connects as soon as the socket is there, and is taken at once
+    // rather than at the next tick, which a new pane would wait out.
+    thread::spawn({
+        let (kept, terminal) = (Arc::clone(&kept), Arc::clone(&terminal));
+        move || {
+            for stream in listener.incoming().flatten() {
                 let _ = kept.attach(stream, &terminal);
             }
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-            Err(_) => {}
         }
+    });
+
+    let (mut ended_at, mut stopped_at) = (None, None);
+    loop {
         if ended.load(Ordering::Relaxed) {
             let at = *ended_at.get_or_insert_with(Instant::now);
             // Something it started can hold the terminal open after it has gone.
@@ -376,8 +379,6 @@ impl Kept {
     /// connection, which the keeper sees at once, so one started again after
     /// it finds the keeper free.
     fn attach(self: &Arc<Self>, stream: UnixStream, terminal: &Arc<Terminal>) -> io::Result<()> {
-        // An accepted socket can take on the listener's not waiting.
-        stream.set_nonblocking(false)?;
         let mut listening = stream.try_clone()?;
         let mut writing = stream;
         let mut state = self.state.lock();

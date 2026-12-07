@@ -12,7 +12,7 @@ import type { PaneId, Process, Sample } from "../shared/types";
 
 const EVERY = 2000; // Milliseconds between readings.
 const SPAN = 120000; // Milliseconds of readings a chart shows.
-const FRAME = 50; // Milliseconds between frames. A chart moves a few pixels a second, which needs no more.
+const FRAME = 50; // The fewest milliseconds between frames. A chart moves a few pixels a second, and is drawn again once it has moved half a pixel.
 const HEAD = 6; // Pixels a chart keeps free at its right edge, for the dot at the head of each line.
 const BREAK = EVERY * 3; // Readings further apart than this are not joined: the view was away between them.
 const ROWS = [12, 60]; // Rows of the process list, folded and unfolded.
@@ -301,7 +301,8 @@ class Chart {
 function frame(mine: number, last = 0) {
   if (!showing || mine !== turn || still.matches) return;
   requestAnimationFrame((now) => {
-    if (now - last >= FRAME) {
+    const widest = Math.max(1, ...Object.values(charts).map((chart) => chart.canvas.clientWidth));
+    if (now - last >= Math.max(FRAME, SPAN / widest / 2)) {
       for (const chart of Object.values(charts)) chart.draw(now);
       last = now;
     }

@@ -72,9 +72,12 @@ export const paneFor = (session: Session) => addPane(session.title, session.fold
 export async function openSession(session: Session, spot: Spot = "tab", read?: boolean) {
   const open = panes.find((pane) => pane.key === keyOf(session)) as TermPane | undefined;
   const pane = open ?? paneFor(session);
-  showPane(pane, spot); // A pane is measured only while it is on screen.
   // A tab already open keeps its face, unless its chat was asked for.
-  if (read ?? (!open && chatFirst(session.agent, session.host))) return showChat(pane, true);
+  const reads = read ?? (!open && chatFirst(session.agent, session.host));
+  // A terminal that opens behind its chat stays out of sight, so it takes no place on the graphics card.
+  if (reads && !open) pane.body.hidden = true;
+  showPane(pane, spot); // A pane is measured only while it is on screen.
+  if (reads) return showChat(pane, true);
   if (!open && (await launch(pane, "open", { session: refOf(session) }))) follow(pane);
 }
 

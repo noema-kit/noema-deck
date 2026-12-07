@@ -174,7 +174,11 @@ fn main() -> Result<()> {
                 tell_full_screen(webview.app_handle(), webview.label());
             }
             if let (Some(mode), PageLoadEvent::Finished) = (&selftest, payload.event()) {
-                let hold = mode == "hold";
+                let start = match mode.as_str() {
+                    "perf" => "perf()",
+                    "hold" => "run(true)",
+                    _ => "run(false)",
+                };
                 // The window says a page has finished before the page's own
                 // script has run, so the self-test waits for the page to
                 // load. One that cannot start says why, and does not leave
@@ -182,7 +186,7 @@ fn main() -> Result<()> {
                 let script = format!(
                     "(async () => {{
                         if (document.readyState !== 'complete') await new Promise((loaded) => addEventListener('load', loaded));
-                        return (await deckTest()).run({hold});
+                        return (await deckTest()).{start};
                     }})().catch((error) => window.__TAURI__.core.invoke('selftest_done',
                         {{ report: `The self-test did not start: ${{error}}`, failed: true }}))"
                 );

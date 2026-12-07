@@ -4,7 +4,7 @@ How the terminal in a [pane](panes.md) fits, scrolls, takes keys and draws. [Des
 
 ## Drawing
 
-Each terminal is xterm.js drawing through WebGL, and through plain elements when WebGL is unavailable. Its grapheme add-on gives each character the cells agents count for it: two for an emoji, and no more for several signs that draw as one. The page answers a program's question about light and dark (mode 2031) itself.
+Each terminal is xterm.js drawing through WebGL, and through plain elements when WebGL is unavailable. Only the terminals in sight and the last few seen hold a WebGL context, each tens of megabytes of glyphs; one that opens behind its chat takes none until it shows. Its grapheme add-on gives each character the cells agents count for it: two for an emoji, and no more for several signs that draw as one. The page answers a program's question about light and dark (mode 2031) itself.
 
 ## Fitting
 

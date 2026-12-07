@@ -912,7 +912,7 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .you .pictures:not(:last-child) { margin-bottom: 8px; }
 .chat .you .pictures img { max-width: 240px; max-height: 180px; border-radius: 11px; }
 /* In the row's own box, as a row out of sight is laid out and painted within it. */
-.chat .you .acts { display: flex; gap: 2px; margin: 0 2px; opacity: 0; transition: opacity 120ms; }
+.chat .you .acts { display: flex; min-height: 24px; gap: 2px; margin: 0 2px; opacity: 0; transition: opacity 120ms; }
 .chat .you:hover .acts, .chat .you .acts:focus-within { opacity: 1; }
 .chat .you .acts button, .chat .job button { display: grid; place-items: center; width: 26px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--quiet); }
 .chat .you .acts button:hover, .chat .job button:hover { background: var(--field); color: var(--ink); }
@@ -1040,6 +1040,7 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 /* How long a turn took and what it changed, under its last answer. */
 .chat .turn { display: flex; align-items: center; gap: 8px; margin-top: -6px; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chat .turn > :is(span, a) + span::before, .chat .turn > :is(span, a) + a::before { margin-right: 8px; content: "·"; }
+.chat .turn.answered { min-height: 24px; } /* As tall before its buttons are made as after. */
 .chat .turn .copy { display: grid; place-items: center; width: 26px; height: 24px; margin-left: -2px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--quiet); opacity: 0; transition: opacity 120ms; }
 .chat .turn .copy:hover { background: var(--field); color: var(--ink); }
 .chat .turn .copy svg { width: 14px; height: 14px; }

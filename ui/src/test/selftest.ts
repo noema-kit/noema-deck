@@ -19,6 +19,8 @@ import { coreOf } from "../terminal/xterm";
 
 /** The page itself, for the screenshot script. */
 export * as app from "../main";
+/** The timings `scripts/perf.sh` asks for in place of the steps. */
+export { run as perf } from "./perf";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const SCROLL_BAR = 14; // The width xterm keeps free for a terminal's scroll bar.

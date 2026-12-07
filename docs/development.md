@@ -54,6 +54,17 @@ The task list, background work, sub-agents, context use, file rewind and forks w
 
 By default the local server gives the page to a headless Chrome, so no window opens and nothing takes your focus; `CHROME` names another Chromium browser. `scripts/selftest.sh window` runs it in the real desktop window instead, which also proves what only the window does: its commands, its version and zooming. Run that before a release, with the window in front and your hands off it: out of sight a page's timers run slow, so the run stops and says so. The last line of the report gives the time a run took.
 
+## Performance
+
+`scripts/perf.sh` measures release builds on made-up records: about 500 Claude Code and 250 Codex sessions over 30 folders, with a 400-turn, a 120-turn and a 150-turn Codex chat of prose, lists, code, tables, math, thinking and tool calls. `SCALE=2` doubles the counts. It reports:
+
+- **Cold commands:** how long `sessions`, `search` and `usage` take and the most memory each holds.
+- **Operations:** the core's answers as the page asks for them, then opening chats and shells, switching tabs and views, hiding the list, scrolling a long chat, typing and closing panes. Each is timed from inside the page to the frame painted after it (`ui/src/test/perf.ts`), with its median and the longest gap between frames while it ran.
+- **The page:** how many elements it holds and its script heap, as it starts, with seven panes open, once they are closed, and after a long chat has opened and closed three times.
+- **Memory and storage:** the most the core and the page hold, sampled twice a second, and the store's size.
+
+The last line names a JSON copy of the operations and sizes, to compare runs. Headless Chrome paints at most every 16.7 ms, so an operation within a frame or two of that costs little; one with a worst frame well past it stalled. `scripts/perf.sh window` times the desktop window instead, where WebKit's costs differ: its style work grows with the number of elements, and its terminals' WebGL contexts take graphics memory.
+
 ## Screenshots
 
 `scripts/screenshots.sh` retakes the images in `docs/images`. It builds a made-up world, with domains, sessions of every agent, a year of tokens, a profile and one session's turn for the chat beside its changes, and photographs it in a headless Chrome, light and dark, so nothing of yours shows. It needs macOS, for `sips`, Chrome, `python3` and `node`.

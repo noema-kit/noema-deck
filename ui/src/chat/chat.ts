@@ -304,6 +304,12 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     },
     { root: scroll, rootMargin: "100% 0px" },
   );
+  /** Fills `node` in now, or as the reader nears it when it is `far` from the end. */
+  const whenNear = (node: HTMLElement, fillIn: () => void, far: boolean) => {
+    if (!far) return fillIn();
+    unfilled.set(node, fillIn);
+    nearing.observe(node);
+  };
   let place: { from: number; turn: number; to: number } | null = null; // Where what was read lies in the record.
   let busy = false;
   let timer = 0;
@@ -313,11 +319,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   let elsewhere = false; // Whether another app runs the session, so the chat only reads until it lets go.
   let working = false; // Whether the agent is taking a turn.
   let began = Date.now(); // When the turn it takes began.
-  // The time a turn has taken counts up while it shows, without drawing the chat again.
-  setInterval(() => {
-    const since = working && inSight() && node.querySelector(".activity .since");
-    if (since) since.textContent = lasted(Date.now() - began);
-  }, 1000);
+  let counting = 0; // The clock the time a turn has taken counts up on while the chat shows.
   let said = ""; // What an agent that could not go on said of it.
   const asks: ChatAsk[] = []; // What the agent waits to be answered, the oldest first.
   let asked: { id: string; node: HTMLElement } | null = null; // The ask on the composer, which keeps what was picked on it.
@@ -747,8 +749,11 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     );
   }
 
-  /** What a turn that has ended took and what it changed, with a way to copy its answer. */
-  function ending(turn: ChatItem[]) {
+  /**
+   * What a turn that has ended took and what it changed, with a way to copy
+   * its answer, whose buttons wait until the reader nears it when it is `far`.
+   */
+  function ending(turn: ChatItem[], far: boolean) {
     const times = turn.flatMap((item) => (item.at === undefined ? [] : [item.at + ((isWork(item) && item.took) || 0)]));
     const took = times.length > 1 ? Math.max(...times) - times[0] : 0;
     const edits = turn.filter(isStep).filter((step) => step.does === "edit" && step.state === "done");
@@ -763,14 +768,18 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       if (changes) link.addEventListener("click", changes);
       line.append(link);
     }
-    if (reply?.row === "said") line.append(copier("copy", "Copy the answer", reply.text));
+    if (!reply) return line;
     // A fork holds the conversation through this answer: up to what the person
     // said next, as the record holds it when asked, or else the whole of it.
     const forkHere = () => {
       const next = order.slice(order.indexOf(turn.at(-1)!.id) + 1).map((id) => items.get(id)!).find((item) => item.row === "said" && item.by === "you");
       lent.fork?.(next && !faint.has(next.id) && !next.id.startsWith("typed:") ? next.id : "", "", composer.values());
     };
-    if (reply && lent.fork) line.append(button("copy", lent.icon("fork"), "Fork from here", forkHere));
+    line.classList.add("answered");
+    whenNear(line, () => {
+      if (reply.row === "said") line.append(copier("copy", "Copy the answer", reply.text));
+      if (lent.fork) line.append(button("copy", lent.icon("fork"), "Fork from here", forkHere));
+    }, far);
     return line;
   }
 
@@ -814,23 +823,27 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     return el("span", { className: most ? "shots" : "shots whole" }, ...shown, more > 0 ? el("span", { className: "more", textContent: `+${more}` }) : null);
   }
 
-  /** What the person said, on its own side: its pictures, fetched from the record unless they are known, over its words, with what can be done from it under them. */
-  function you(id: string, text: string, pictures: number) {
+  /**
+   * What the person said, on its own side: its pictures, fetched from the
+   * record unless they are known, over its words, with what can be done from
+   * it under them, made as the reader nears it when it is `far` from the end.
+   */
+  function you(id: string, text: string, pictures: number, far: boolean) {
     const shown = Array.from({ length: pictures }, (_, nth) => pictureOf(id, nth));
     // What the agent has taken can be forked from, and its files put back as they were before it.
     const taken = !faint.has(id) && !id.startsWith("typed:");
-    const acts = el(
-      "div",
-      { className: "acts" },
-      copier("", "Copy", text),
-      taken && lent.fork ? button("", lent.icon("fork"), "Fork from here", () => lent.fork?.(id, text, composer.values())) : null,
-      taken && lent.restore ? button("", lent.icon("again"), "Put back files changed since", () => ((restoring = id), drawFoot())) : null,
-    );
+    const acts = el("div", { className: "acts" });
     // A command of the agent's own shows as one, before what it was given.
     const command = /^\/[\w:.-]+/.exec(text)?.[0];
     const words = command ? [el("span", { className: "command", textContent: command }), ...withCode(text.slice(command.length))] : withCode(text);
     const bubble = el("div", { className: "bubble" }, shown.length ? el("div", { className: "pictures" }, ...shown) : null, ...words);
-    return el("div", { className: `you${faint.has(id) ? " sent" : ""}` }, bubble, acts);
+    const row = el("div", { className: `you${faint.has(id) ? " sent" : ""}` }, bubble, acts);
+    whenNear(row, () => acts.append(
+      copier("", "Copy", text),
+      ...(taken && lent.fork ? [button("", lent.icon("fork"), "Fork from here", () => lent.fork?.(id, text, composer.values()))] : []),
+      ...(taken && lent.restore ? [button("", lent.icon("again"), "Put back files changed since", () => ((restoring = id), drawFoot()))] : []),
+    ), far);
+    return row;
   }
 
   /** Draws every row told, in the record's order, making again only what has changed. */
@@ -890,13 +903,15 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       if (open) return;
       // The latest box asks and answers; an earlier one keeps only what it said was true.
       const next = of.findLast(isNext) as Step | undefined;
-      if (of.length > 1) put(`turn:${of[0].id}`, of.map((item) => `${item.id}:${version(item.id)}`).join(), () => ending(of));
+      if (of.length > 1) put(`turn:${of[0].id}`, of.map((item) => `${item.id}:${version(item.id)}`).join(), () => ending(of, far && !made.has(`turn:${of[0].id}`)));
       // The latest stands last, under the task list, as in Claude's desktop app.
       if (next && last) latest = next;
       else if (next) put(`next:${next.id}`, `${version(next.id)}:false:${closed.has(next.id)}`, () => nextStep(next, false));
     };
     const near = all.length - FILLED;
+    let far = false; // Whether the row drawn is far from the end, where what is not in sight waits to be made.
     for (const [at, item] of all.entries()) {
+      far = at < near;
       if (item.row === "said" && item.by === "you") endTurn(false);
       turn.push(item);
       // Questions still asked stand on the composer; once answered, or left, they stand here with their answers.
@@ -919,17 +934,14 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       }
       const shows = `${version(item.id)}`;
       if (item.row === "note") put(item.id, `${shows}:${unfolded.has(item.id)}`, () => notice(item));
-      else if (item.by === "you") put(item.id, `${shows}:${faint.has(item.id)}`, () => you(item.id, item.text, item.pictures ?? 0));
+      else if (item.by === "you") put(item.id, `${shows}:${faint.has(item.id)}`, () => you(item.id, item.text, item.pictures ?? 0, far && !made.has(item.id)));
       else
         put(item.id, item.id === writing ? "writing" : shows, () => {
           if (item.id === writing) return writer(item.id);
           const said = el("div", { className: "reply" });
           const fillIn = () => render?.(said, item.text, folder ?? "/", links);
           // One drawn before may be in sight, and is filled in at once.
-          if (at < near && !made.has(item.id)) {
-            unfilled.set(said, fillIn);
-            nearing.observe(said);
-          } else fillIn();
+          whenNear(said, fillIn, far && !made.has(item.id));
           return said;
         });
     }
@@ -1500,7 +1512,14 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     show(on) {
       node.hidden = !on;
       clearInterval(timer);
+      clearInterval(counting);
+      // A chat closed or turned away holds no clock, which would keep it all.
       if (!on) return;
+      // The time a turn has taken counts up, without drawing the chat again.
+      counting = window.setInterval(() => {
+        const since = working && inSight() && node.querySelector(".activity .since");
+        if (since) since.textContent = lasted(Date.now() - began);
+      }, 1000);
       // The composer is measured now that it shows.
       drawFoot();
       // The agent starts as its chat shows, unless General says to wait for

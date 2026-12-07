@@ -7,7 +7,8 @@
 //!
 //! `scripts/selftest.sh` serves the page this way to a headless browser, with
 //! `NOEMA_DECK_SELFTEST` set: the page then runs its self-test, and the server
-//! prints the report and exits with its outcome.
+//! prints the report and exits with its outcome. Set to `perf`, as
+//! `scripts/perf.sh` sets it, the page times its operations instead.
 
 use std::{
     env, fs,
@@ -41,7 +42,9 @@ pub fn run(deck: Deck, ui: &Path, port: u16) -> Result<()> {
         TcpListener::bind(("127.0.0.1", port)).with_context(|| format!("Listen on port {port}"))?;
     let port = listener.local_addr()?.port();
     println!("Serving the map at http://127.0.0.1:{port}");
-    let selftest = env::var_os("NOEMA_DECK_SELFTEST").is_some();
+    let selftest = env::var("NOEMA_DECK_SELFTEST")
+        .ok()
+        .map(|mode| if mode == "perf" { PERF } else { SELFTEST });
     let server = Arc::new(Server { deck, ui: ui.into(), port, selftest });
     for stream in listener.incoming() {
         let server = Arc::clone(&server);
@@ -59,8 +62,8 @@ struct Server {
     deck: Deck,
     ui: PathBuf,
     port: u16,
-    /// Whether the page runs its self-test.
-    selftest: bool,
+    /// What starts the page's self-test, if it runs one.
+    selftest: Option<&'static str>,
 }
 
 /// The parts of a request this server reads.
@@ -106,7 +109,9 @@ impl Server {
             return Response::text("403 Forbidden");
         }
         match (request.method.as_str(), request.path.as_str()) {
-            ("POST", "/selftest") if self.selftest && request.is_json => finish(&request.body),
+            ("POST", "/selftest") if self.selftest.is_some() && request.is_json => {
+                finish(&request.body)
+            }
             ("POST", route) if request.is_json => match self.call(route, &request.body) {
                 Ok(Some(body)) => Response { status: "200 OK", kind: "application/json", body },
                 Ok(None) => Response::text("400 Bad Request"),
@@ -152,8 +157,8 @@ impl Server {
         match fs::read(self.ui.join(name)) {
             // The page runs its self-test once it has loaded, as the desktop
             // window has it do.
-            Ok(mut body) if self.selftest && name == "index.html" => {
-                body.extend_from_slice(SELFTEST.as_bytes());
+            Ok(mut body) if let (Some(start), "index.html") = (self.selftest, name) => {
+                body.extend_from_slice(start.as_bytes());
                 Response { status: "200 OK", kind, body }
             }
             Ok(body) => Response { status: "200 OK", kind, body },
@@ -170,6 +175,12 @@ fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
 /// Starts the self-test in a page that has loaded.
 const SELFTEST: &str = r#"<script type="module">
 addEventListener("load", () => deckTest().then((test) => test.run(false)));
+</script>
+"#;
+
+/// Starts the timings in a page that has loaded.
+const PERF: &str = r#"<script type="module">
+addEventListener("load", () => deckTest().then((test) => test.perf()));
 </script>
 "#;
 
