@@ -28,8 +28,6 @@ export async function showChat(pane: TermPane, on: boolean) {
   if (!pane.key || !pane.faces || !panes.includes(pane)) return;
   // An agent named in Settings has no terminal.
   if (!on && pane.agent === "acp") return;
-  // The terminal runs the session itself, so the chat's agent ends first, unless it is at work.
-  if (!on && pane.runs === "chat" && atWork(pane)) return;
   if (on && !pane.chat) {
     const { makeChat } = await import("../chat/chat");
     if (pane.chat) return showChat(pane, on);
@@ -98,6 +96,7 @@ export async function showChat(pane: TermPane, on: boolean) {
     pane.node.append(chat.node);
   }
   pane.reads = on;
+  pane.handing = false;
   pane.body.hidden = on;
   drawers();
   pane.chat?.show(on);
@@ -106,7 +105,12 @@ export async function showChat(pane: TermPane, on: boolean) {
   rememberSoon();
   if (on) return;
   fitPane(pane);
-  // The face turns at once, and the session's program changes after.
+  // The face turns at once, and the session's program changes after: the terminal runs the session itself,
+  // so a chat's agent at work finishes its turn first.
+  if (pane.runs === "chat" && working(pane)) {
+    pane.handing = true;
+    return toast("The terminal takes over when the agent is done.");
+  }
   if (pane.runs === "chat" && !(await release(pane))) return;
   // A session typed in a shell runs there again.
   if (pane.shell) return pane.runs === "terminal" ? undefined : backToShell(pane, true);
@@ -142,9 +146,16 @@ async function planOf(agent: Agent, fresh: boolean) {
  * plan to be approved, may be ended, and the other face goes on from there.
  */
 function atWork(pane: TermPane) {
-  const busy = !pane.ended && pane.status.now?.state === "working";
+  const busy = working(pane);
   if (busy) toast("The agent is at work. Stop it, or wait for it.");
   return busy;
+}
+
+const working = (pane: TermPane) => !pane.ended && pane.status.now?.state === "working";
+
+/** Gives the terminal the session it was turned to while the chat's agent worked, once that agent is done. */
+function handOn(pane: TermPane) {
+  if (pane.handing && !pane.reads && !working(pane)) void showChat(pane, false);
 }
 
 /**
@@ -248,6 +259,7 @@ function hear(pane: TermPane, events: NonNullable<PaneReply["events"]>) {
   }
   if (events.length) pane.heard = Date.now();
   tick();
+  handOn(pane);
 }
 
 /** Follows a chat's agent until it ends or the tab lets it go. The tab stays, and reads the record again. */
@@ -265,7 +277,8 @@ export async function listen(pane: TermPane) {
     if (reply.exited) {
       letGo(pane, reply.note ?? "");
       rememberSoon();
-      return tick();
+      tick();
+      return handOn(pane);
     }
   }
 }

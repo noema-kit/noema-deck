@@ -2005,12 +2005,14 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     tell(chat, "Once more");
     await until("its question again", () => asked(chat));
     expect(one(".go", chat).title === "Stop", "an agent at work could not be stopped");
-    one(".go", chat).click();
-    await until("the turn stopped", () => !asked(chat) && one(".go", chat).title === "Send" && mood() !== "blocked");
-
-    // Its terminal runs the session in the chat's place, and the chat then only reads, until it takes the session back.
+    // Its terminal, turned to while the agent works, shows at once, and runs the session in the chat's place once the turn ends.
+    // The chat then only reads, until it takes the session back.
     const [asChat, asTerminal] = all(".faces button", pane.tools);
+    pane.status.take("state=working");
     asTerminal.click();
+    await until("the terminal face", () => chat.hidden && !pane.body.hidden);
+    expect(pane.runs === "chat" && pane.handing === true, "the agent at work was ended for its terminal");
+    one(".go", chat).click();
     await until("its agent in the terminal", () => pane.runs === "terminal" && screenText(pane).includes("fake agent --resume 00000001"));
     const size = () => `${pane.term.cols}x${pane.term.rows}`;
     const fitted = size();

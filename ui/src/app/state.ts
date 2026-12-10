@@ -95,6 +95,7 @@ export interface TermPane extends Pane {
   faces?: HTMLElement; // The switch between its chat and its terminal, for a session that reads as a chat.
   chat?: Chat; // Its session as a chat, once that was asked for.
   reads?: boolean; // Whether the chat shows in place of the terminal.
+  handing?: boolean; // Whether its terminal, turned to while the chat's agent worked, takes the session once that agent is done.
   early?: ChatEvent[]; // What its chat's agent told before the chat was there to take it.
   draft?: string; // What was typed in its chat when Deck last stopped.
   wanted?: Record<string, string>; // What a fork's agent is to run with: what the chat it came from ran with.
