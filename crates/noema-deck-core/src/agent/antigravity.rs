@@ -167,6 +167,17 @@ fn transcript(home: &Path, id: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// The summary the last compaction of the conversation `id` left in its
+/// transcript, if any.
+pub(crate) fn last_summary(id: &str) -> Option<String> {
+    let text = fs::read_to_string(transcript(&home().ok()?, id)?).ok()?;
+    text.lines().rev().find_map(|line| {
+        let step = serde_json::from_str::<serde_json::Value>(line).ok()?;
+        (step["type"] == "CHECKPOINT")
+            .then(|| step["content"].as_str().unwrap_or_default().to_owned())
+    })
+}
+
 /// The folders of the CLI, `home`, and of the editor, which keeps its own beside it.
 fn apps(home: &Path) -> Vec<PathBuf> {
     let editor = home.with_file_name("antigravity");

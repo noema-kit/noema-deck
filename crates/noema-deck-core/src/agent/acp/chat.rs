@@ -257,6 +257,14 @@ fn input(raw: &Value) -> String {
     command.or_else(|| raw.as_str().map(str::to_owned)).unwrap_or_else(|| raw.to_string())
 }
 
+/// A prompt the agent answers: whether it has told anything of it, and
+/// whether it asks it to compact the session, which `agy` does without a word.
+#[derive(Clone, Copy)]
+struct Answering {
+    said: bool,
+    compacting: bool,
+}
+
 /// An agent speaking ACP as its chat runs it: the session it works in, the
 /// prompt it answers, what it asks, and what it runs with.
 pub struct Live {
@@ -281,9 +289,8 @@ pub struct Live {
     unopened: Option<String>,
     /// Whether the session is new, and its ID has yet to be handed on.
     new: bool,
-    /// Whether it answers a prompt, and if so whether it has told anything
-    /// of it; and what was sent meanwhile.
-    since: Option<bool>,
+    /// The prompt it answers, if any; and what was sent meanwhile.
+    since: Option<Answering>,
     queued: Vec<(String, Vec<Value>)>,
     /// What Deck tells of its own doing, told before what the agent says next.
     told: Vec<Event>,
@@ -368,7 +375,8 @@ impl Live {
             });
         }
         let at = now();
-        self.since = Some(false);
+        let compacting = text.split_whitespace().next() == Some("/compact");
+        self.since = Some(Answering { said: false, compacting });
         let pictures = blocks.iter().filter(|block| block["type"] == "image").count();
         let id = self.decoder.number("you");
         let row = Row::Said { by: By::You, text, pictures };
@@ -393,7 +401,7 @@ impl Live {
                     }
                     _ => true,
                 };
-                if let Some(said) = &mut self.since {
+                if let Some(Answering { said, .. }) = &mut self.since {
                     *said |= worded
                         && told
                             .iter()
@@ -522,7 +530,8 @@ impl Live {
             }
             "prompt" => {
                 // An agent may end a turn it could not take with no word of why.
-                let quiet = self.since.is_some_and(|said| !said);
+                let quiet = self.since.is_some_and(|since| !since.said);
+                let compacting = self.since.is_some_and(|since| since.compacting);
                 let cut = match result["stopReason"].as_str() {
                     Some("cancelled") => Some((Noted::Stopped, "")),
                     Some("refusal") => Some((Noted::Failed, "The agent refused to go on")),
@@ -532,12 +541,15 @@ impl Live {
                     Some("max_turn_requests") => {
                         Some((Noted::Failed, "The turn reached the most requests it may make"))
                     }
+                    // A compaction is told as its record tells it, with the summary it left.
+                    _ if quiet && compacting => Some((Noted::Compacted, "")),
                     _ if quiet => Some((Noted::Failed, "The agent ended its turn without a word")),
                     _ => None,
                 };
                 if let Some((note, text)) = cut {
                     let id = self.decoder.number("note");
-                    let row = Row::Note { note, text: text.to_owned() };
+                    let text = if note == Noted::Compacted { self.summary() } else { text.into() };
+                    let row = Row::Note { note, text };
                     events.push(Event::Item(Item { id, within: None, at: Some(now()), row }));
                 }
                 self.ended();
@@ -668,6 +680,13 @@ impl Live {
         self.asks.clear();
         self.decoder.begin();
         self.since = None;
+    }
+
+    /// The summary the session's last compaction left in its record, or
+    /// nothing where Deck reads none.
+    fn summary(&self) -> String {
+        let id = self.session.as_deref().filter(|_| self.decoder.agent == Agent::Antigravity);
+        id.and_then(crate::agent::antigravity::last_summary).unwrap_or_default()
     }
 
     /// What a person may change of the agent, with what each is now: its
@@ -1196,6 +1215,13 @@ mod tests {
         let (events, _) = live.take(&line(&ended));
         let noted = rows(&events).into_iter().map(|row| row.row);
         assert!(noted.into_iter().any(|row| matches!(row, Row::Note { note: Noted::Failed, text } if text.ends_with("without a word"))));
+        // A compaction, which `agy` ends without a word, says the earlier turns were summarised.
+        let compact = frames(&live.send("/compact", &[]).0)?;
+        let ended = json!({ "id": compact[0]["id"], "result": { "stopReason": "end_turn" } });
+        let (events, _) = live.take(&line(&ended));
+        let noted: Vec<_> = rows(&events).into_iter().map(|row| row.row).collect();
+        assert!(noted.iter().any(|row| matches!(row, Row::Note { note: Noted::Compacted, .. })));
+        assert!(!noted.iter().any(|row| matches!(row, Row::Note { note: Noted::Failed, .. })));
         Ok(())
     }
 
