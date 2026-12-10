@@ -302,6 +302,16 @@ impl Store {
         self.set_setting("last_agent", agent.name())
     }
 
+    /// The sessions Deck started that their agents had not stored when it
+    /// last told them.
+    pub fn unstored(&self) -> Result<Vec<SessionKey>> {
+        self.json("unstored_sessions")
+    }
+
+    pub fn set_unstored(&self, sessions: &[SessionKey]) -> Result<()> {
+        self.set_json("unstored_sessions", sessions)
+    }
+
     /// The panes open when Deck last stopped. What an older or newer Deck
     /// wrote and this one cannot read is dropped.
     pub fn open_panes(&self) -> Result<OpenPanes> {

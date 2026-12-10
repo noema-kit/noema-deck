@@ -55,7 +55,7 @@ impl Deck {
         thread::spawn(crate::system::fonts::installed);
         let store = store::path(store)?;
         let mut map = Map::open(&store, Homes::find()?)?;
-        map.forget_stand_ins()?;
+        map.forget_unstored()?;
         let deck = Self {
             map: Arc::new(Mutex::new(map)),
             // Keepers are this very program, started again to keep one pane.

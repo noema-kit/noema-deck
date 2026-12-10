@@ -377,7 +377,7 @@ impl Map {
         };
         self.sessions.insert(0, session);
         self.started.push(Started { pane, key, name, unknown, acp });
-        Ok(())
+        self.keep_started()
     }
 
     /// Gives the session started in `pane` the ID its agent told, where the
@@ -409,20 +409,30 @@ impl Map {
             self.started.retain(|started| started.pane != pane);
             self.refresh()?;
         }
+        self.keep_started()?;
         Ok(Some(found))
     }
 
     /// Drops the sessions an earlier run started that their agents had not
-    /// stored. Their panes ended with that run, so the IDs their agents chose
-    /// can no longer be followed, and they would stay in their domains as
-    /// missing sessions for good.
-    pub fn forget_stand_ins(&mut self) -> Result<()> {
+    /// stored, and still do not list. Their panes ended with that run, or
+    /// cannot open again on a session nothing lists, so they would stay in
+    /// their domains as missing sessions for good.
+    pub fn forget_unstored(&mut self) -> Result<()> {
+        let unstored = self.store.unstored()?;
         for (_, key) in self.store.assignments()? {
-            if key.id.starts_with(STAND_IN) {
+            let never = unstored.contains(&key) && self.session(&key).is_none();
+            if key.id.starts_with(STAND_IN) || never {
                 self.store.forget_session(&key)?;
             }
         }
-        Ok(())
+        self.keep_started()
+    }
+
+    /// Notes the sessions started and not stored yet, for the next run to
+    /// let go of those it finds never were.
+    fn keep_started(&self) -> Result<()> {
+        let keys: Vec<_> = self.started.iter().map(|started| started.key.clone()).collect();
+        self.store.set_unstored(&keys)
     }
 
     /// Tidies up after `pane` closed. A session started there that never got a
@@ -434,7 +444,8 @@ impl Map {
         };
         let Started { key, .. } = self.started.remove(index);
         self.sessions.retain(|session| session.key != key);
-        self.store.forget_session(&key)
+        self.store.forget_session(&key)?;
+        self.keep_started()
     }
 
     /// Gives a session Deck keeps a title in its record of it: the one its
@@ -499,7 +510,12 @@ impl Map {
                 }
             }
         }
+        // A session the agent has just stored, which `recognise` may have rekeyed, is waited for no more.
+        let waited = self.started.len();
         self.started.retain(|started| !listed.iter().any(|session| session.key == started.key));
+        if self.started.len() != waited {
+            self.keep_started()?;
+        }
         let waiting =
             |session: &Session| self.started.iter().any(|started| started.key == session.key);
         self.sessions.retain(waiting);
@@ -847,6 +863,7 @@ mod tests {
 
     #[test]
     fn a_session_an_earlier_run_never_saw_stored_is_dropped() -> Result<()> {
+        // One whose agent had chosen its ID, and one Deck named, as Claude Code takes.
         let folder = tempfile::tempdir()?;
         let mut earlier = map(folder.path())?;
         let top = earlier.add_domain("Top", None)?;
@@ -860,13 +877,17 @@ mod tests {
             None,
         )?;
         earlier.record_start(top, plan, PANE, None)?;
+        earlier.identify(PANE, "019ad5e2-0000-7000-8000-000000000000")?;
+        let folder_name = work.to_str().context("folder name")?;
+        let plan = earlier.plan_start(top, Agent::Claude, folder_name, None, None, None)?;
+        earlier.record_start(top, plan, PaneId::new(8), None)?;
         earlier.store.assign(top, &SessionKey { agent: Agent::Claude, id: LISTED.into() })?;
         drop(earlier);
 
         // The next run opens the same store.
         let mut map = map(folder.path())?;
-        assert_eq!(snapshot(&map)?["missing"].as_array().map(Vec::len), Some(1));
-        map.forget_stand_ins()?;
+        assert_eq!(snapshot(&map)?["missing"].as_array().map(Vec::len), Some(2));
+        map.forget_unstored()?;
 
         let snapshot = snapshot(&map)?;
         assert_eq!(snapshot["missing"], json!([]));
