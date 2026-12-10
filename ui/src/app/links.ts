@@ -7,7 +7,7 @@ import { openTarget } from "../side/side";
 import { coreOf } from "../terminal/xterm";
 import { activate } from "./panes";
 import { paneCall, tauri } from "./requests";
-import { panes, type TermPane } from "./state";
+import { panes, state, type TermPane } from "./state";
 import { complain } from "./toast";
 
 // Links in a pane's text that no program marked: web addresses, and paths,
@@ -132,8 +132,9 @@ export function pastePaths(pane: TermPane, paths: string[]) {
   pane.term.paste(`${paths.map((path) => path.replace(SPECIAL, "\\$&")).join(" ")} `);
 }
 
-// The window takes files dropped on it from Finder, and says where, in the
-// screen's pixels, which the page's zoom scales as well.
+// The window takes files dropped on it from Finder, and says where in its
+// points, which the page's zoom scales: not in the screen's pixels, as Tauri
+// names them, so a Retina screen does not halve them.
 tauri?.webview.getCurrentWebview().onDragDropEvent(({ payload }) => {
-  if (payload.type === "drop") dropFiles(payload.paths, payload.position.x / devicePixelRatio, payload.position.y / devicePixelRatio);
+  if (payload.type === "drop") dropFiles(payload.paths, payload.position.x / state.zoom, payload.position.y / state.zoom);
 });
