@@ -2055,7 +2055,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one(".close", pane.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
-  ["a turn Claude's desktop app wraps up checks off its task list and ends with a box whose buttons answer it", async () => {
+  ["a turn Claude's desktop app wraps up checks off its task list, which then goes, and ends with a box whose buttons answer it", async () => {
     one('[aria-label="Read as a chat"]', leaf("Alpha")).click();
     const chat = await until("the chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
     await until("the record's turn", () => chat.querySelector(".turn"));
@@ -2065,9 +2065,8 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     tell(chat, "Wrap up");
     const next = await until("the next-step box", () => chat.querySelector<HTMLElement>(".next"));
     expect(one(".recap", next).textContent === "The fix is in and its tests pass." && one(".asking", next).textContent === "Commit it?", `the box showed "${next.textContent}"`);
-    // It stands last, under the task list, which it checked off.
-    const list = [...chat.querySelectorAll(".todo")].at(-1)!;
-    expect(list.querySelectorAll(".done").length === 2 && list.compareDocumentPosition(next) === Node.DOCUMENT_POSITION_FOLLOWING, `the list read "${list.innerHTML}"`);
+    // The task list, all checked off, goes with the turn.
+    await until("the finished task list gone", () => !chat.querySelector(".todo"));
     // A button answers as a reply, and the box then asks no more.
     one(".reply.primary", next).click();
     await until("the reply sent", () => [...chat.querySelectorAll(".you")].some((you) => you.textContent?.includes("Commit it")));

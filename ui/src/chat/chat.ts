@@ -870,7 +870,10 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
     };
     // Word of a limit stands on the composer, not in the transcript; the task list shows where it was last told,
     // or, told in the turn under way, at its foot, as Claude's desktop app keeps it under the latest message.
-    const lastTasks = order.findLast((id) => items.get(id)!.row === "tasks");
+    // A list with every task done goes once the turn ends, as the agents clear their own.
+    const listed = order.findLast((id) => items.get(id)!.row === "tasks");
+    const finished = (id: string) => (items.get(id) as ChatItem & { row: "tasks" }).tasks.every((task) => task.state === "done");
+    const lastTasks = listed && (working || !finished(listed)) ? listed : undefined;
     const lastSaid = order.findLastIndex((id) => { const item = items.get(id)!; return item.row === "said" && item.by === "you"; });
     const pinned = lastTasks && order.indexOf(lastTasks) > lastSaid ? (items.get(lastTasks) as ChatItem & { row: "tasks" }) : undefined;
     const all = order.map((id) => items.get(id)!).filter((item) => !item.within && (item.row !== "tasks" || (item.id === lastTasks && !pinned)) && !(item.row === "note" && item.note === "limit"));
