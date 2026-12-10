@@ -7,7 +7,7 @@ import { dropFiles, map, panes, reopen, screenText, send, setWidth, showList, st
 import { $ } from "../shared/dom";
 import { shared } from "../side/panel";
 import { closeMenu } from "../shared/menu";
-import { binding } from "../chat/compose";
+import { binding, makeComposer } from "../chat/compose";
 import { sideTiming } from "../side/side";
 import { EditorView } from "@codemirror/view";
 import type { ILink, Terminal } from "@xterm/xterm";
@@ -2232,6 +2232,19 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     chooser.files = chosen.files;
     chooser.dispatchEvent(new Event("change"));
     await until("the picture attached", () => chat.querySelector(".attached img"));
+    // A picture attached is carried to another chat's composer, which holds it in its place.
+    const again = new DataTransfer();
+    again.items.add(new File([dot], "dot.png", { type: "image/png" }));
+    chooser.files = again.files;
+    chooser.dispatchEvent(new Event("change"));
+    await until("the picture attached again", () => all(".attached img", chat).length === 2);
+    const other = makeComposer({ agent: "other", icon: () => document.createElementNS("http://www.w3.org/2000/svg", "svg"), names: async () => [], read: async () => null, set() {}, submit() {}, stop() {}, changed() {}, tell() {} });
+    const beside = Object.assign(document.createElement("div"), { className: "chat", style: "position: fixed; top: 0; left: 0; z-index: 10; width: 320px" });
+    document.body.append(beside);
+    beside.append(other.node);
+    await carryTo(all(".attached .thumb", chat)[1], centre(other.node));
+    beside.remove();
+    expect(beside.querySelector(".attached img") && all(".attached img", chat).length === 1 && !document.querySelector(".carried-picture"), "the picture carried did not move to the other chat");
     press("Enter");
     const sent = all(".you", chat).at(-1)!;
     expect(sent.classList.contains("sent") && sent.textContent === "See @repo/README.md" && sent.querySelector("img"), "what was sent did not show with its picture");

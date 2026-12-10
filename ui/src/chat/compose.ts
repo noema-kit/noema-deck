@@ -9,7 +9,7 @@
 // before it starts and tells them again. ↑ in an empty box brings back what
 // was sent last, and ⇧⇥ turns to the agent's next mode.
 
-import { button, el, keep, kept } from "../shared/dom";
+import { button, el, keep, kept, targetOf } from "../shared/dom";
 import { closeMenu, menu, menuItem, menuRule } from "../shared/menu";
 import { nameOf, parentOf, score } from "../shared/path";
 import type { ChatCommand, ChatFacts, ChatSetting, Limit, Picture, Plan } from "../shared/types";
@@ -118,6 +118,9 @@ export function binding(limits: Limit[], model: string) {
   return (fitting.length ? fitting : limits).reduce((most, limit) => (limit.used > most.used ? limit : most));
 }
 
+/** Each composer on the page, by its node, with how it takes a picture carried from another. */
+const takers = new WeakMap<Element, (picture: Picture) => boolean>();
+
 /** A file's path as a message mentions it. */
 const mention =(path: string) => (/\s/.test(path) ? `@"${path}" ` : `@${path} `);
 
@@ -141,6 +144,13 @@ export function makeComposer(lent: ComposerLent): Composer {
   // A click in the box beside what is typed is a click in it.
   frame.addEventListener("click", (event) => (event.target === frame || event.target === bar) && box.focus());
   let pictures: Picture[] = [];
+  takers.set(node, (picture) => {
+    if (box.disabled) return false;
+    pictures.push(picture);
+    changed();
+    box.focus();
+    return true;
+  });
   let commands = recall<ChatCommand>(`commands-${lent.agent}`);
   let told: ChatSetting[] = []; // The settings the running agent told.
   let picked: Record<string, string> = {}; // Values chosen before it told them.
@@ -186,9 +196,45 @@ export function makeComposer(lent: ComposerLent): Composer {
           pictures = pictures.filter((kept) => kept !== picture);
           changed();
         });
-        return el("div", { className: "thumb" }, el("img", { src: address(picture), alt: "Attached picture" }), off);
+        const thumb = el("div", { className: "thumb" }, el("img", { src: address(picture), alt: "Attached picture", draggable: false }), off);
+        carriable(thumb, picture);
+        return thumb;
       }),
     );
+  }
+
+  /**
+   * Lets a picture attached here be carried to another chat's composer, which
+   * then holds it in place of this one. Deck carries it itself: the window
+   * takes every drag WebKit starts as one of files.
+   */
+  function carriable(thumb: HTMLElement, picture: Picture) {
+    thumb.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || targetOf(event).closest("button")) return;
+      event.preventDefault();
+      const [x, y] = [event.clientX, event.clientY];
+      let ghost: HTMLElement | null = null;
+      let over: Element | null = null;
+      const move = (event: PointerEvent) => {
+        if (!ghost && Math.hypot(event.clientX - x, event.clientY - y) < 5) return;
+        ghost ??= document.body.appendChild(el("img", { className: "carried-picture", src: address(picture) }));
+        ghost.style.transform = `translate(${event.clientX - 20}px, ${event.clientY - 20}px)`;
+        const to = document.elementFromPoint(event.clientX, event.clientY)?.closest(".chat")?.querySelector<HTMLElement>(".composer");
+        over?.classList.remove("taking");
+        over = to && to !== node && to.offsetParent ? to : null;
+        over?.classList.add("taking");
+      };
+      const end = () => {
+        document.removeEventListener("pointermove", move);
+        ghost?.remove();
+        over?.classList.remove("taking");
+        if (!over || !takers.get(over)?.(picture)) return;
+        pictures = pictures.filter((kept) => kept !== picture);
+        changed();
+      };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", end, { once: true });
+    });
   }
 
   function changed() {

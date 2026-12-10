@@ -1137,6 +1137,10 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 .chat .thumb img { display: block; width: 56px; height: 56px; border-radius: 10px; object-fit: cover; }
 .chat .thumb button { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--muted); font-size: 12px; line-height: 1; }
 .chat .thumb button:hover { color: var(--ink); }
+/* A picture carried to another chat follows the pointer, and the composer that would take it lights. */
+.chat .thumb img { cursor: grab; }
+.carried-picture { position: fixed; top: 0; left: 0; z-index: 9; width: 40px; height: 40px; border: 1px solid var(--accent); border-radius: 8px; object-fit: cover; opacity: 0.85; pointer-events: none; }
+.chat .composer.taking .frame { border-color: var(--accent); }
 
 /* While the session's terminal runs it: a bar that says so in the composer's place. */
 .chat .handed { display: none; align-items: center; gap: 8px; min-height: 52px; padding: 8px 8px 8px 16px; border: 1px solid var(--lift-edge); border-radius: 16px; background: var(--lift); box-shadow: var(--lift-shade); color: var(--muted); font-size: 13px; }
