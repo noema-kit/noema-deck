@@ -807,28 +807,26 @@ body:not(.listed) .group.corner .strip { padding-left: calc(var(--lights) + var(
 
 /* Tabs: quiet names in a row, and a plate under the one in front. A tab is as
    wide as its name asks, up to a limit, and as wide in front as behind, so
-   nothing shifts when another comes forward. Only a strip without the room
-   makes tabs give way: first the room kept for their close button, then the
-   longer names more, down to their logos; then the row scrolls, without a bar. */
+   nothing shifts when another comes forward. As in VS Code, a strip without
+   the room keeps every name and scrolls the row, without a bar, which would
+   lie on the line that marks the active group. */
 .strip .tabs { display: flex; flex: 0 1 auto; align-items: center; gap: 2px; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
 .strip .tabs::-webkit-scrollbar { display: none; }
 .strip .tab {
   display: flex;
-  flex: 0 1 auto;
+  flex: none;
   align-items: center;
   position: relative;
   gap: 7px;
-  min-width: 44px;
   max-width: 240px;
   height: 28px;
   padding: 0 6px 0 9px;
   border-radius: 7px;
   color: var(--muted);
 }
-.strip .tab::after { flex: 0 1000 auto; width: 18px; content: ""; }
+.strip .tab::after { flex: none; width: 18px; content: ""; }
 .strip .tab:hover { background: var(--field); color: var(--ink); }
-/* The one in front keeps its whole name while the others give way, up to what the row has. */
-.strip .tab.front { flex-shrink: 0; max-width: min(240px, 100%); background: var(--raised); color: var(--ink); }
+.strip .tab.front { max-width: min(240px, 100%); background: var(--raised); color: var(--ink); }
 .group.active .strip .tab.front { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .strip .tab .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 calc(14px * var(--display-size)) var(--font-display); }
 /* The agent's sign, with how the session is doing in its corner, as in the list. */

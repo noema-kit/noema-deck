@@ -668,6 +668,9 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
       return at.width > 0 && at.left >= box.left - 1 && at.right <= box.right + 1;
     };
     await until("the tab in front in sight", () => within(alpha.tab, one(".strip .tabs")) && within(one(".strip .add"), one(".strip")));
+    // As in VS Code, the tabs keep their names, and the row scrolls instead.
+    const tabs = one(".strip .tabs");
+    expect(widths() === wide && !cut().length && tabs.scrollWidth > tabs.clientWidth, `in a narrow strip, the tabs were ${widths()}, not ${wide}, with ${cut()} cut short`);
     $("shell").style.right = "";
     // With room again, the names are whole, and each tab as wide as it was with the other in front.
     await until("the tabs at their own widths", () => widths() === wide && !cut().length).catch((error) => {

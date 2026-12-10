@@ -130,8 +130,8 @@ function groupBox(leaf: Leaf) {
   add.setAttribute("aria-haspopup", "menu");
   const tabs = el("div", { className: "tabs" }, ...leaf.tabs.map((pane) => pane.tab));
   tabs.setAttribute("role", "tablist");
-  // A wheel that turns down moves a full strip along, as in a browser.
-  tabs.addEventListener("wheel", (event) => (tabs.scrollLeft += event.deltaX || event.deltaY), { passive: true });
+  // A wheel that turns down moves a full strip along, as in a browser; one that turns sideways moves it by itself.
+  tabs.addEventListener("wheel", (event) => !event.deltaX && (tabs.scrollLeft += event.deltaY), { passive: true });
   const gap = el("span", { className: "gap" });
   const slot = el("span", { className: "slot" });
   const end = el("span", { className: "end" });
