@@ -1,4 +1,4 @@
-// Runs before the page is drawn, so Deck opens in the look of its last run
+// Runs before the page is drawn, so ADE opens in the look of its last run
 // rather than flashing the default. `src/settings/theme.ts` then puts on what
 // the core keeps.
 try {

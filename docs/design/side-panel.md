@@ -1,12 +1,12 @@
 # Side panel
 
-Agents write files; the side panel shows them without leaving Deck, as Claude's and Codex's desktop apps do. [Architecture › Files](../architecture/files.md) says how it is built.
+Agents write files; the side panel shows them without leaving ADE, as Claude's and Codex's desktop apps do. [Architecture › Files](../architecture/files.md) says how it is built.
 
 It sits to the right of the terminal and follows the active pane: for an agent's pane the session's own folder, for a shell the folder it is in now. **Changes**, **Files** and **Web** stand once at the top right of the terminal, and ⇧⌘G, ⇧⌘E and ⌥⌘B show the first two, or the panel as it was. With both open, Changes sits above Files; the line between them and the panel's edge drag, and any section can fill the window in place of the terminal.
 
 ## Sections
 
-- **Changes** lists every changed file at once, each against a base, with the lines it added and removed: removed lines above added ones, unchanged stretches folded. The picker at the top names the repository and what is compared, as `noema-deck main → working tree`, and offers the repositories and worktrees to compare in, those the session's agent wrote in among them, and the base: uncommitted changes, unstaged, staged, or everything on the branch since it left the default one. In an agent's pane, **This session** keeps to the files that agent wrote, as its own records tell; a shell command's writes leave no such record. **Revert** on a change puts it back at once and offers Undo. A file's button, or a double click on a line, opens it in Files.
+- **Changes** lists every changed file at once, each against a base, with the lines it added and removed: removed lines above added ones, unchanged stretches folded. The picker at the top names the repository and what is compared, as `noema-ade main → working tree`, and offers the repositories and worktrees to compare in, those the session's agent wrote in among them, and the base: uncommitted changes, unstaged, staged, or everything on the branch since it left the default one. In an agent's pane, **This session** keeps to the files that agent wrote, as its own records tell; a shell command's writes leave no such record. **Revert** on a change puts it back at once and offers Undo. A file's button, or a double click on a line, opens it in Files.
 - **Files** shows the folder as a tree, faint where the repository ignores it and coloured by change, with a dot on each folder that holds one, and the files open in tabs. Its filter (⌥⌘P) finds any file by the letters of its name; after `?` it finds text in the files, and opens a match at its line. A narrow panel shows the tree or the file, and the tree button switches.
 - **Web** shows the pages the active pane serves: the ports that its program, and what it started, listen on, a page of the first in a frame, and the others to choose. The frame shows once its page has come, on the panel's own ground; a page that sets no colours of its own still draws itself light, as in any browser. An address on this Mac typed at the top shows there too, and one elsewhere opens in the browser, as does the page shown, with its button. A web address on this Mac clicked in a chat opens here. Web shows on its own, Changes and Files in its place.
 
@@ -19,9 +19,9 @@ It sits to the right of the terminal and follows the active pane: for an agent's
 
 ## Opened from elsewhere
 
-Deck is where files open:
+ADE is where files open:
 
-- `noema-deck open src/main.rs:12` shows a file in the window at a line, or a folder as a tree, starting Deck if need be. Given a session's ID it opens the session in its agent, as before.
-- The Finder lists Deck under Open With for every text file, and Get Info can make it the default for a kind.
-- A `noema-deck://open?path=…&line=…` address does the same from a page or another app. It can only show a file, never run or change one.
+- `noema-ade open src/main.rs:12` shows a file in the window at a line, or a folder as a tree, starting ADE if need be. Given a session's ID it opens the session in its agent, as before.
+- The Finder lists ADE under Open With for every text file, and Get Info can make it the default for a kind.
+- A `noema-ade://open?path=…&line=…` address does the same from a page or another app. It can only show a file, never run or change one.
 - What another app opens shows without its repository's changes until **Compare with Git** is pressed, since a repository can name commands for Git to run.

@@ -1,4 +1,4 @@
-// Interface for Noema Deck. The core owns every rule; the page sends
+// Interface for Noema ADE. The core owns every rule; the page sends
 // requests, hands each snapshot to the map and fills the lists around it.
 // This module starts it: it lends each part of the page what it needs, puts
 // back the last run's widths, list and panes, and takes files other programs
@@ -33,7 +33,7 @@ import type { FilesReply, HostsReply, Target } from "./shared/types";
 import { openTarget, restoreSide, setupSide } from "./side/side";
 
 // What the self-test and the screenshot script reach through
-// `window.deckTest`. The self-test imports it from here, so it waits for the
+// `window.adeTest`. The self-test imports it from here, so it waits for the
 // page to start.
 export type { Face, Pane, TermPane } from "./app/state";
 export { map, panes, state, timing } from "./app/state";
@@ -61,7 +61,7 @@ window.addEventListener("pagehide", () => {
 
 // The self-test and the screenshot script, which run from outside the page,
 // reach it through this. Nothing of theirs loads until one of them asks.
-window.deckTest = () => import("./test/selftest");
+window.adeTest = () => import("./test/selftest");
 
 // The Enter that picks an input method's candidate only picks it: no field
 // takes it as its own, to send or rename. A terminal's own text area keeps
@@ -202,7 +202,7 @@ reopen().then(findStrays);
 setTimeout(() => import("./chat/chat").then(() => import("./markdown/markdown")).catch(() => {}), 2000);
 
 // Files other programs ask the window to show: the Finder's Open With, and
-// `noema-deck open` or a `noema-deck://` link elsewhere.
+// `noema-ade open` or a `noema-ade://` link elsewhere.
 async function takeOpened() {
   const targets = await tauri!.core.invoke<Target[]>("opened");
   for (const target of targets) await openTarget(target.path, target.line, target.column, true);

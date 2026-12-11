@@ -1,6 +1,6 @@
-// Who uses this copy of Deck: a name and a picture, at the foot of the list
+// Who uses this copy of ADE: a name and a picture, at the foot of the list
 // and on the Profile page, as Claude's and Codex's desktop apps show the
-// person signed in. Deck has no accounts; the core keeps both on this machine.
+// person signed in. ADE has no accounts; the core keeps both on this machine.
 
 import { $, el, svg } from "../shared/dom";
 import type { Profile } from "../shared/types";

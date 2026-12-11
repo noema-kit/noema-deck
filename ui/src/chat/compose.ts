@@ -37,7 +37,7 @@ export interface ComposerLent {
   /** Says that what is typed or attached is no longer what it was. */
   changed(): void;
   tell(message: string): void;
-  /** The agent's plan limits, as last known, or asked of the agent `fresh`; none for an agent that has no plan Deck reads. */
+  /** The agent's plan limits, as last known, or asked of the agent `fresh`; none for an agent that has no plan ADE reads. */
   limits?(fresh: boolean): Promise<Plan | null>;
   /** Shows every agent's usage, in Settings. */
   usage?(): void;
@@ -205,7 +205,7 @@ export function makeComposer(lent: ComposerLent): Composer {
 
   /**
    * Lets a picture attached here be carried to another chat's composer, which
-   * then holds it in place of this one. Deck carries it itself: the window
+   * then holds it in place of this one. ADE carries it itself: the window
    * takes every drag WebKit starts as one of files.
    */
   function carriable(thumb: HTMLElement, picture: Picture) {

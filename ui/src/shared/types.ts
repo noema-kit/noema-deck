@@ -1,5 +1,5 @@
 // What the core answers, as the page reads it. Each type mirrors the Rust
-// type of the same name in `crates/noema-deck-core`, as JSON spells it;
+// type of the same name in `crates/noema-ade-core`, as JSON spells it;
 // `Domain` and `Session` are the core's `DomainView` and `SessionView`.
 
 export type Agent = "claude" | "codex" | "antigravity" | "acp";
@@ -50,7 +50,7 @@ export type OpenPane = ({ kind: "session"; session: SessionKey; chat?: boolean; 
 export type Direction = "row" | "column";
 /**
  * How kept panes tile: a group of tabs, each a pane by its place in `open`,
- * with the one in front; a pane alone, as Deck kept it before it had tabs;
+ * with the one in front; a pane alone, as ADE kept it before it had tabs;
  * or a split of parts.
  */
 export type Layout = number | { tabs: number[]; front: number } | { dir: Direction; items: Layout[]; sizes: number[] };
@@ -100,7 +100,7 @@ export interface Snapshot {
   agents: Named[];
 }
 
-/** A machine reached over SSH: one the person's `ssh` config names, or one added in Deck. */
+/** A machine reached over SSH: one the person's `ssh` config names, or one added in ADE. */
 export interface Host {
   name: string;
   /** What `ssh` is given: the config's alias, or `user@machine`. */
@@ -108,11 +108,11 @@ export interface Host {
   port?: number | null;
   /** The folder shells and new sessions start in there. */
   folder?: string | null;
-  /** Whether the `ssh` config names it, so Deck keeps only its folder. */
+  /** Whether the `ssh` config names it, so ADE keeps only its folder. */
   config: boolean;
   /** Its user, machine and port as far as known. */
   detail: string;
-  /** Whether Deck keeps a password for it, in the Keychain. The password itself never comes here. */
+  /** Whether ADE keeps a password for it, in the Keychain. The password itself never comes here. */
   password?: boolean;
   /** Whether the person took it out of the lists. */
   hidden?: boolean;
@@ -137,7 +137,7 @@ export interface PaneReply {
   events?: ChatEvent[]; // What a chat pane's agent told, where a terminal's gives `data`.
   pane?: PaneId;
   keeper?: string; // The name the pane's keeper is found again by.
-  elsewhere?: boolean; // Another Deck holds the pane's keeper, so none opened here.
+  elsewhere?: boolean; // Another ADE holds the pane's keeper, so none opened here.
   strays?: { keeper: string; folder: string }[]; // Shells whose keepers run with no pane kept for them.
   agent?: Agent; // The agent a shell runs, as typed there.
   light?: boolean; // Whether that agent draws for a light terminal, by its own settings.

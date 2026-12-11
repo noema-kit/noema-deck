@@ -1,5 +1,5 @@
 // Requests to the core: through Tauri in the desktop window, or over HTTP to
-// `noema-deck-cli serve` in a browser.
+// `noema-ade-cli serve` in a browser.
 
 import type { PaneReply } from "../shared/types";
 import { complain } from "./toast";

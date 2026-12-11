@@ -1,7 +1,7 @@
 #!/bin/sh
-# Measures Deck on made-up records: the CLI's cold commands, the interface's
+# Measures ADE on made-up records: the CLI's cold commands, the interface's
 # common operations, and what the core and the page hold. By default
-# `noema-deck-cli serve` serves the interface to a headless Chrome; pass
+# `noema-ade-cli serve` serves the interface to a headless Chrome; pass
 # `window` to time the real desktop window instead. Release builds are
 # measured. SCALE (default 1) multiplies how many sessions there are, and
 # about 500 Claude Code and 250 Codex sessions, with three long chats, are
@@ -10,7 +10,7 @@ set -eu
 cd "$(dirname "$0")/.."
 mode=${1:-headless}
 
-work=${TMPDIR:-/tmp}/noema-deck-perf
+work=${TMPDIR:-/tmp}/noema-ade-perf
 rm -rf "$work"
 mkdir -p "$work/antigravity"
 work=$(cd "$work" && pwd -P)
@@ -18,12 +18,12 @@ node scripts/perf/fixture.mjs "$work" "${SCALE:-1}"
 
 export CLAUDE_CONFIG_DIR="$work/claude"
 export CODEX_HOME="$work/codex"
-export NOEMA_DECK_STORE="$work/deck.db"
-export NOEMA_DECK_ANTIGRAVITY_HOME="$work/antigravity"
+export NOEMA_ADE_STORE="$work/deck.db"
+export NOEMA_ADE_ANTIGRAVITY_HOME="$work/antigravity"
 # No agent runs: chats are only read, and a typed one would find nothing.
-export NOEMA_DECK_CLAUDE=/usr/bin/false NOEMA_DECK_CODEX=/usr/bin/false NOEMA_DECK_ANTIGRAVITY=/usr/bin/false
+export NOEMA_ADE_CLAUDE=/usr/bin/false NOEMA_ADE_CODEX=/usr/bin/false NOEMA_ADE_ANTIGRAVITY=/usr/bin/false
 export SHELL=/bin/sh
-export NOEMA_DECK_SELFTEST=perf
+export NOEMA_ADE_SELFTEST=perf
 
 # Prints a process's resident memory in MB.
 rss() { ps -o rss= -p "$1" 2> /dev/null | awk '{ printf "%d", $1 / 1024 }'; }
@@ -40,10 +40,10 @@ watch_memory() {
 }
 
 if [ "$mode" = window ]; then
-    cargo build --quiet --release -p noema-deck
+    cargo build --quiet --release -p noema-ade
     scripts/ui.sh
     known=$(pgrep -f com.apple.WebKit.WebContent | tr '\n' ' ')
-    target/release/noema-deck > "$work/report" &
+    target/release/noema-ade > "$work/report" &
     app=$!
     watch_memory "$app" "echo core $app; for pid in \$(pgrep -f com.apple.WebKit.WebContent); do case ' $known ' in *\" \$pid \"*) ;; *) echo page \$pid ;; esac; done" &
     wait "$app" || true
@@ -56,10 +56,10 @@ else
         if [ -z "$chrome" ] && [ -x "$candidate" ]; then chrome=$candidate; fi
     done
     [ -n "$chrome" ] || { echo "No Chrome to measure in: set CHROME, or pass \`window\`" >&2; exit 1; }
-    cargo build --quiet --release -p noema-deck-cli
+    cargo build --quiet --release -p noema-ade-cli
     scripts/ui.sh
 
-    cli=target/release/noema-deck-cli
+    cli=target/release/noema-ade-cli
     $cli sessions > /dev/null # Makes the store, which only a first run does.
     echo "cold command                                  took   memory"
     for command in sessions "search flushes" usage; do
@@ -79,7 +79,7 @@ else
         --no-first-run --no-default-browser-check --enable-precise-memory-info \
         --js-flags=--expose-gc "$url" > /dev/null 2>&1 &
     browser=$!
-    watch_memory "$server" "echo core $server; ps -A -o pid=,command= | awk '/--type=renderer/ && /noema-deck-perf/ && !/awk/ { print \"page\", \$1 }'" &
+    watch_memory "$server" "echo core $server; ps -A -o pid=,command= | awk '/--type=renderer/ && /noema-ade-perf/ && !/awk/ { print \"page\", \$1 }'" &
     deadline=$(($(date +%s) + 300))
     while kill -0 "$server" 2> /dev/null; do
         if [ "$(date +%s)" -ge "$deadline" ]; then

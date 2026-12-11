@@ -52,7 +52,7 @@ function arrange() {
   }
   $("side-split").hidden = !(state.sections.has("changes") && state.sections.has("files")) || state.wide !== null;
   placeSplit();
-  document.dispatchEvent(new CustomEvent("deck-side"));
+  document.dispatchEvent(new CustomEvent("ade-side"));
   keep("side", [...state.sections].join(",") || "hidden");
   if (shown) keep("side-last", [...state.sections].join(","));
   clearInterval(state.timer);

@@ -246,7 +246,7 @@ async function startWith(agent: string, name: string) {
 
 /**
  * Starts a session of `agent`, which `program` runs, and follows it to the ID
- * the program chose. `joined` runs before Deck reads the sessions again. Stored
+ * the program chose. `joined` runs before ADE reads the sessions again. Stored
  * by the agent, the session stays in Memory, then of `kept`, when its pane closes.
  */
 async function followsId(agent: string, program: string, chosen: string, kept: number, joined?: () => Promise<unknown>) {
@@ -692,8 +692,8 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const input = all(".pane .xterm-helper-textarea")[1];
     const shell = () => screenText(1);
     await until("the shell's prompt", () => shell().includes("$"));
-    typeIn(input, "echo deck-$((6*7))\r");
-    await until("the shell's answer", () => shell().includes("deck-42"));
+    typeIn(input, "echo ade-$((6*7))\r");
+    await until("the shell's answer", () => shell().includes("ade-42"));
     // A shell shows the colours its person chose, as a prompt's, as they are: no tone, and no text darkened to read.
     typeIn(input, "printf '\\033[38;5;254;48;5;146mlilac\\033[0m\\n'\r");
     await until("the coloured word", () => shell().includes("lilac"));
@@ -717,9 +717,9 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const mood = () => one(".dot", row()).className.replace("dot ", "");
     await until("the shell's prompt", () => shell().includes("$"));
 
-    // A program asks whether its reports are read, and Deck answers in ten characters.
+    // A program asks whether its reports are read, and ADE answers in ten characters.
     typeIn(input, `${says("?")}; IFS= read -rs -n 10 -t 5 heard; echo "heard-\${#heard}"\r`);
-    await until("Deck's answer", () => shell().includes("heard-10"));
+    await until("ADE's answer", () => shell().includes("heard-10"));
 
     typeIn(input, `${says("state=working:app=stand-in")}; sleep 30\r`);
     await until("the pane at work", () => mood() === "active");
@@ -740,7 +740,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(!$("show-shell").classList.contains("blocked"), "the terminal's button still says a pane waits");
     $("show-shell").click();
 
-    // A report Deck cannot read changes nothing, and clearing goes back to watching the output.
+    // A report ADE cannot read changes nothing, and clearing goes back to watching the output.
     typeIn(input, `${says("state=napping")}; ${says("state=blocked:id=a b")}; ${says("state=clear")}; echo cleared\r`);
     await until("the reports cleared", () => shell().includes("cleared") && mood() !== "blocked");
     typeIn(input, "exit\r");
@@ -940,7 +940,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
       throw new Error(`${error.message}: [${tree().join()}] under ${$("files-root").title}; changes ${JSON.stringify(shared.changes?.files.map((change) => `${change.kind} ${change.path}`))} at ${shared.changes?.root}`);
     });
 
-    // A Markdown file opens as it reads, and its links open in Deck.
+    // A Markdown file opens as it reads, and its links open in ADE.
     all(".side-row", $("files-tree")).find((row) => row.textContent?.includes("README.md"))!.click();
     const page = () => document.querySelector<HTMLElement>("#files-docs .doc:not([hidden]) .markdown");
     await until("the preview", () => page()?.querySelector("h1")?.textContent === "Title");
@@ -1140,7 +1140,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     // which terminal this is, whether characters are measured whole, and
     // which keys it is told of in full, having asked for some.
     const asks = [
-      ["\\033[>q", "\\", "PNoemaDeck"],
+      ["\\033[>q", "\\", "PNoemaADE"],
       ["\\033[?2027$p", "y", "20273"],
       ["\\033[>5u\\033[?u\\033[<u", "u", "5"],
     ];
@@ -1258,7 +1258,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
       const top = () => buffer.getLine(buffer.viewportY)!.translateToString(true);
       await until("the view to glide up to the line", () => top().startsWith(at));
       // What the terminal last drew when the page is painted after a change of
-      // size: Deck fits a pane as its box changes, and this observer comes after.
+      // size: ADE fits a pane as its box changes, and this observer comes after.
       let drawn = top();
       const draws = coreOf(term)._renderService!.onRender(() => (drawn = top()));
       let shown: string | undefined;
@@ -1313,7 +1313,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one(".close", pane.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
-  ["a pane found again after Deck quit shows what its keeper kept, without answering the questions in it", async () => {
+  ["a pane found again after ADE quit shows what its keeper kept, without answering the questions in it", async () => {
     $("new-shell").click();
     await until("a shell", () => panes.at(-1)?.id != null);
     const first = newest();
@@ -1325,10 +1325,10 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(first.keeper, "the pane has no keeper");
     // Sooner, the first pane would end as one whose program failed at once, and stay.
     await sleep(timing.linger);
-    // As when Deck starts again: the pane comes back from what was kept for it.
+    // As when ADE starts again: the pane comes back from what was kept for it.
     state.snapshot.panes = { open: [{ kind: "shell", folder: first.folder!, name: null, keeper: first.keeper }], layout: 0 };
     void reopen();
-    // While it is found again, which takes a while when another Deck holds it, the pane already names its keeper, so what is kept meanwhile keeps it too.
+    // While it is found again, which takes a while when another ADE holds it, the pane already names its keeper, so what is kept meanwhile keeps it too.
     expect(newest() !== first && newest().keeper === first.keeper, "the pane being found again named no keeper");
     await until("the pane again", () => panes.at(-1) !== first && newest().id != null && !panes.includes(first));
     const again = newest();
@@ -1341,7 +1341,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one(".close", again.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
-  ["a shell run in the background leaves its tab, runs on after Deck quits, and takes a tab again", async () => {
+  ["a shell run in the background leaves its tab, runs on after ADE quits, and takes a tab again", async () => {
     $("new-shell").click();
     await until("a shell", () => panes.at(-1)?.id != null);
     const first = newest();
@@ -1362,7 +1362,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     };
     const open = await until("it kept without a tab", () => kept(true));
 
-    // As when Deck starts again: its keeper ran it on, and it stays in the background.
+    // As when ADE starts again: its keeper ran it on, and it stays in the background.
     state.snapshot.panes = { open, layout: null };
     void reopen();
     await until("the shell found again", () => panes.at(-1) !== first && newest().id != null && !panes.includes(first));
@@ -1726,7 +1726,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     key("Escape");
     expect($("connect").hidden, "Escape left the palette open");
   }],
-  ["Settings › Hosts tests a host, keeps one added in Deck, deletes it and takes that back, and hides one of the config's", async () => {
+  ["Settings › Hosts tests a host, keeps one added in ADE, deletes it and takes that back, and hides one of the config's", async () => {
     $("add-host").click();
     await until("the form", () => !$("settings").hidden && !$("host-form").hidden && document.activeElement === $("host-name"));
     const rows = () => all("#hosts-table li").map((node) => node.dataset.host).join();
@@ -1764,7 +1764,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     tool("Bench", "Delete").click();
     await until("the host deleted again", () => state.snapshot.hosts?.length === 1);
 
-    // A host of the ssh config is changed in the config. Deck keeps a folder and a password for it, and hides it.
+    // A host of the ssh config is changed in the config. ADE keeps a folder and a password for it, and hides it.
     tool("lab", "Edit").click();
     expect($("host-name").disabled && !$("host-password").disabled && $("host-form-title").textContent === "lab · ssh config", "the config's host could be renamed");
     $("host-cancel").click();
@@ -1790,7 +1790,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     // The page is told that one is kept, and never which.
     expect(!JSON.stringify(state.snapshot).includes("not the word") && $("host-password").value === "", "the password came back to the page");
     tool("Test").click();
-    await until("the refusal", () => answer() === "Vault refused the password Deck keeps for it");
+    await until("the refusal", () => answer() === "Vault refused the password ADE keeps for it");
     tool("Edit").click();
     expect($("host-password").placeholder === "Kept in Keychain" && !$("host-forget").hidden, "the form did not say a password is kept");
     $("host-password").value = "open sesame";
@@ -1947,7 +1947,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     asChat.click();
     await until("the chat again", () => !chat.closest<HTMLElement>(".chat")!.hidden && pane.body.hidden);
     expect((await snapshot()).panes.open.some((kept) => kept.kind === "session" && kept.chat), "the tab was not kept as a chat");
-    // An agent found running after Deck quit tells again all it printed since it started, earlier turns among it, which go above the record's last turn already shown.
+    // An agent found running after ADE quit tells again all it printed since it started, earlier turns among it, which go above the record's last turn already shown.
     const [agent, id] = pane.key!.split("/");
     const { events } = await send<ChatReply>("chat", { command: "read", args: { session: { agent, id } } });
     pane.chat!.tell([{ event: "item", id: "earlier", row: "said", by: "agent", text: "Said before" }, ...events, { event: "turn", failed: false }]);
@@ -2127,15 +2127,15 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     const faces = () => shell.tools.querySelector<HTMLElement>(".faces");
     const asShell = async (what: string) => {
       await until(what, () => sign() === "Shell" && !shell.key && !faces() && shell.title.textContent === "Shell" && shell.runs === "terminal");
-      typeIn(input, "echo deck-$((6*7))\r");
-      await until("the shell's answer", () => screenText(shell).includes("deck-42"));
+      typeIn(input, "echo ade-$((6*7))\r");
+      await until("the shell's answer", () => screenText(shell).includes("ade-42"));
       shell.term.clear();
     };
 
     // Typed at the prompt, the agent makes the tab its session's, with the
     // switch to its chat, found as the agent notes it with nothing typed to
     // name it, and drawn as an agent's: Claude Code's dark theme turned over.
-    typeIn(input, '"$NOEMA_DECK_CLAUDE"\r');
+    typeIn(input, '"$NOEMA_ADE_CLAUDE"\r');
     await until("the session's tab", () => sign() === "Claude Code" && shell.key === "claude/00000001-0000-4000-8000-000000000000" && shell.title.textContent === "Alpha" && faces()?.hidden === false);
     await until("the session in the list", () => titles("open-list").join() === "Alpha");
     expect(shell.turned === true && shell.light === false, "the agent was drawn as a shell");
@@ -2153,7 +2153,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     expect(!shell.turned && titles("open-list").join() === "Shell", "the shell kept the agent's look or name");
 
     // Its terminal runs the session in the shell again, and ⌃C there ends it.
-    typeIn(input, '"$NOEMA_DECK_CLAUDE" --resume 00000001-0000-4000-8000-000000000000\r');
+    typeIn(input, '"$NOEMA_ADE_CLAUDE" --resume 00000001-0000-4000-8000-000000000000\r');
     await until("the session's tab again", () => shell.key === "claude/00000001-0000-4000-8000-000000000000" && faces()?.hidden === false);
     all("button", faces()!)[0].click();
     const again = await until("the chat again", () => shell.node.querySelector<HTMLElement>(".chat:not([hidden])"));
@@ -2403,7 +2403,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     // An answer forks too, holding the conversation through it, with nothing typed.
     one('.turn [aria-label="Fork from here"]', chat).click();
     const whole = await until("the fork of the whole", () => (panes.length === 2 && newest().runs === "chat" && newest().chat ? newest() : null)).catch((error) => {
-      throw new Error(`${error.message}: Deck said "${$("toast").textContent}"`);
+      throw new Error(`${error.message}: Ade said "${$("toast").textContent}"`);
     });
     expect(whole.title.textContent!.endsWith("(fork)") && !(one(".chat textarea", whole.node) as HTMLTextAreaElement).value, `the answer's fork opened as "${whole.title.textContent}"`);
     one(".close", whole.tab).click();
@@ -2593,7 +2593,7 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     $("starter").requestSubmit();
     const chat = await until("the new chat", () => document.querySelector<HTMLElement>(".pane:not([hidden]) .chat:not([hidden])"));
     const pane = newest();
-    // Deck opens it in Auto mode.
+    // ADE opens it in Auto mode.
     await until("what agy runs with", () => runsWith(chat) === "Gemini 4 Neon,High,Auto");
     await until("the ID agy chose", () => pane.key === "antigravity/6b4c3a20-0000-4000-8000-00000000000c");
     expect(!all(".you [aria-label]", chat).length, "Antigravity offered something it cannot do");
@@ -2687,12 +2687,12 @@ const steps: [name: string, step: (hold: boolean) => Promise<void>][] = [
     one(".close", pane.tab).click();
     await until("the map", () => $("shell").hidden && !document.querySelector(".pane"));
   }],
-  ["an agent named in Settings runs as a chat over ACP: Deck keeps its session, takes the title the agent gives, and the agent replays the session when it opens again", async () => {
+  ["an agent named in Settings runs as a chat over ACP: ADE keeps its session, takes the title the agent gives, and the agent replays the session when it opens again", async () => {
     $("show-settings").click();
     one('#settings-nav [data-page="agents"]').click();
     $("agent-new").click();
     $("agent-name").value = "Stand";
-    $("agent-command").value = '"$(dirname "$NOEMA_DECK_ANTIGRAVITY")/chat/agy" named';
+    $("agent-command").value = '"$(dirname "$NOEMA_ADE_ANTIGRAVITY")/chat/agy" named';
     $("agent-save").click();
     await until("the agent kept", () => all("#agents-table h4").map((name) => name.textContent).join() === "Stand" && $("agent-form").hidden);
     $("close-settings").click();
@@ -2754,7 +2754,7 @@ export async function run(hold: boolean) {
   // while the next step aims at it.
   Element.prototype.setPointerCapture = () => {};
   map.still = true;
-  // Deck's waits on panes are shortened, and each step that tests one waits it out.
+  // ADE's waits on panes are shortened, and each step that tests one waits it out.
   Object.assign(timing, { quiet: 600, linger: 400, settle: 800 });
   sideTiming.every = 400;
 

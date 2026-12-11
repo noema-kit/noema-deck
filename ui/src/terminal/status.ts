@@ -1,7 +1,7 @@
 // What the program in a pane says it is doing, by the Program Status
 // Protocol (OSC 7501): idle, working, blocked on the person, done or failed.
 // Claude Code and Antigravity report this to a terminal that answers their
-// question, so Deck need not guess from what they print.
+// question, so ADE need not guess from what they print.
 
 /** What a terminal answers a program that asks whether it reads reports. */
 export const KNOWN = "\x1b]7501;?\x1b\\";
@@ -35,7 +35,7 @@ function text(value: string) {
 /**
  * Reads the body of one report: `{ id, state, kind, message }`, where `state`
  * may also be "clear". Nothing comes back for a report to ignore, which is
- * one without a state Deck knows, or with a record name or a message it
+ * one without a state ADE knows, or with a record name or a message it
  * cannot read.
  */
 export function read(body: string): Told | null {

@@ -15,7 +15,7 @@ import type { ChatAnswer, ChatAsk, ChatEvent, ChatItem, ChatJob, ChatReply, Chat
 export interface ChatLent {
   /** The agent's name, as a message to it is asked for. */
   agent: string;
-  /** The agent's plan limits, as last known or asked for `fresh`, where Deck reads its plan. */
+  /** The agent's plan limits, as last known or asked for `fresh`, where ADE reads its plan. */
   limits?(fresh: boolean): Promise<Plan | null>;
   /** Shows every agent's usage, in Settings. */
   usage?(): void;
@@ -45,7 +45,7 @@ export interface ChatLent {
   set(name: string, value: string): void;
   /** Ends the session's program in its terminal, so the chat can run it. */
   take(): void;
-  /** Tries again to run a session another app ran: another Deck, or the Codex app. */
+  /** Tries again to run a session another app ran: another ADE, or the Codex app. */
   retry(): void;
   /** Turns the tab to the session's terminal. */
   terminal(): void;
@@ -67,7 +67,7 @@ export interface ChatLent {
   /**
    * What the record holds of the rows the agent tells as it runs: the same
    * rows under the same IDs, read while it runs too; its own, read only while
-   * it does not; or nothing Deck reads, as the agent replays its session each
+   * it does not; or nothing ADE reads, as the agent replays its session each
    * time it starts, which showing the chat does.
    */
   record: "same" | "own" | "none";
@@ -1020,7 +1020,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
         nearing.disconnect();
         made.clear();
       }
-      // An agent whose record Deck cannot read tells every row itself.
+      // An agent whose record ADE cannot read tells every row itself.
       if (lent.record === "none") return draw();
       if (before) return take(await lent.read({ before: place!.from }), true);
       const reply = await lent.read(place ? { from: place.turn, seen: place.to } : {});
@@ -1055,7 +1055,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
   /**
    * Puts the rows `ids` names, in its order, among those shown: each one not
    * shown yet before the next that is, and the rest at the end. An agent found
-   * running after Deck quit tells again what it printed since it started,
+   * running after ADE quit tells again what it printed since it started,
    * whose earlier turns go above the last one, which the record may have
    * shown already.
    */
@@ -1527,7 +1527,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       drawFoot();
       // The agent starts as its chat shows, unless General says to wait for
       // typing, so what it runs with, its commands and its context are there
-      // before anything is typed; one whose record Deck cannot read starts
+      // before anything is typed; one whose record ADE cannot read starts
       // anyway, as it tells the session itself.
       if (lent.wakes() || lent.record === "none") wakeInSight();
       look();
@@ -1548,7 +1548,7 @@ export function makeChat(folder: string | null | undefined, lent: ChatLent, type
       // and gives back what waited for it. The record then tells it all, with
       // what the agent only said while it ran: what a command printed.
       const ended = live && !now.live;
-      // An agent whose record Deck cannot read tells it all again as it starts.
+      // An agent whose record ADE cannot read tells it all again as it starts.
       if (!live && now.live && lent.record === "none") forget();
       if (!now.live) {
         working = false;

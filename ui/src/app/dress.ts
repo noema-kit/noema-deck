@@ -12,7 +12,7 @@ import { scheme, type } from "./terminal";
 /** Agents that take a light or dark theme when they start, and keep it. */
 const THEMED = new Set<Agent | undefined>(["claude", "antigravity"]);
 
-/** Whether a pane's agent draws in the colours of the mode it started in, which Deck has since left. */
+/** Whether a pane's agent draws in the colours of the mode it started in, which ADE has since left. */
 export const foreign = (pane: TermPane) => THEMED.has(pane.agent) && pane.light !== undefined && pane.light !== (look.mode === "light") && !pane.hears;
 
 /**

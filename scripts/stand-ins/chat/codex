@@ -21,7 +21,7 @@ answer() { say '{"id":'"$(request "$1")"',"result":'"$2"'}'; }
 # Answers what is asked of the server itself, and says whether it was such a request.
 asked() {
     case "$1" in
-        *'"method":"initialize"'*) answer "$1" '{"userAgent":"noema_deck/0.172.0","codexHome":"/Users/me/.codex","platformFamily":"unix","platformOs":"macos"}' ;;
+        *'"method":"initialize"'*) answer "$1" '{"userAgent":"noema_ade/0.172.0","codexHome":"/Users/me/.codex","platformFamily":"unix","platformOs":"macos"}' ;;
         *'"method":"thread/start"'* | *'"method":"thread/resume"'* | *'"method":"thread/fork"'*)
             case "$1" in *'"method":"thread/fork"'*) thread=01a23293-f0f0-7000-8000-00000000f0f0 ;; *'"threadId"'*) thread=$(field "$1" threadId) ;; esac
             answer "$1" '{"thread":{"id":"'"$thread"'"},"model":"gpt-6.2-sol","reasoningEffort":"low","approvalPolicy":"on-request","sandbox":{"type":"readOnly"}}'

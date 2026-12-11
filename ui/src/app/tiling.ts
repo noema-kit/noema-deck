@@ -292,4 +292,4 @@ export function arrange() {
 export function markSides() {
   for (const section of ["changes", "files", "web"] as const) sides[section].classList.toggle("on", sectionShown(section));
 }
-document.addEventListener("deck-side", markSides);
+document.addEventListener("ade-side", markSides);

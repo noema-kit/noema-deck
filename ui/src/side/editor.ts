@@ -184,7 +184,7 @@ export function makeEditor(parent: HTMLElement, options: Options): Editor {
     syntaxHighlighting(style),
     look,
     language.of(options.prose ?? []),
-    // Saving is Deck's own shortcut, which the person may move.
+    // Saving is ADE's own shortcut, which the person may move.
     keymap.of([...searchKeymap, ...historyKeymap, indentWithTab, ...defaultKeymap]),
     EditorState.readOnly.of(!options.writable),
     EditorView.updateListener.of((update) => {

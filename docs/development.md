@@ -5,29 +5,29 @@
 Requires Rust 1.95, which `rust-toolchain.toml` selects, Node.js 22.17 or later for the interface, and Claude Code, Codex or Antigravity sessions on this machine.
 
 ```sh
-cargo run -p noema-deck         # the desktop window
+cargo run -p noema-ade         # the desktop window
 cargo run -- serve              # the same map at http://127.0.0.1:4270
 cargo run -- sessions           # any command, without the window
 cargo run -- monitor            # what the machine is doing, once
 cargo run -- monitor --host lab # the same for a host, over SSH
 ```
 
-Plain `cargo` commands leave the window out, because it pulls in a web view. Name it with `-p noema-deck`, or use `--workspace`. The first build takes a few minutes, because development builds optimise the core and every dependency.
+Plain `cargo` commands leave the window out, because it pulls in a web view. Name it with `-p noema-ade`, or use `--workspace`. The first build takes a few minutes, because development builds optimise the core and every dependency.
 
 The interface in `ui/` is TypeScript, which `scripts/ui.sh` checks and builds into `ui/dist`, fetching its packages on first use. Building the window runs it whenever the interface changed, since the app holds `ui/dist` inside itself. `serve` reads `ui/dist` as it runs, so run `scripts/ui.sh` after a change, or leave `npx vite build --watch` running in `ui/`, which rebuilds without checking types. Run `scripts/ui.sh` after deleting `ui/dist` too: nothing else tells the window's build that it is gone.
 
 | Variable | Effect |
 | --- | --- |
-| `NOEMA_DECK_STORE` | The store file, in place of the per-user one. `--store` does the same. |
-| `NOEMA_DECK_CLAUDE` | The Claude Code executable, when it is not `claude` on the `PATH`. |
+| `NOEMA_ADE_STORE` | The store file, in place of the per-user one. `--store` does the same. |
+| `NOEMA_ADE_CLAUDE` | The Claude Code executable, when it is not `claude` on the `PATH`. |
 | `CLAUDE_CONFIG_DIR` | Where Claude Code keeps its sessions, as Claude Code itself reads it. |
-| `NOEMA_DECK_CODEX` | The Codex executable, when it is not `codex` on the `PATH`. |
+| `NOEMA_ADE_CODEX` | The Codex executable, when it is not `codex` on the `PATH`. |
 | `CODEX_HOME` | Where Codex keeps its sessions, as Codex itself reads it. |
-| `NOEMA_DECK_ANTIGRAVITY` | The Antigravity CLI executable, when it is not `agy` on the `PATH`. |
-| `NOEMA_DECK_ANTIGRAVITY_HOME` | Where Deck reads Antigravity's conversations, in place of `~/.gemini/antigravity-cli`. `agy` itself does not read it. |
-| `NOEMA_DECK_SSH` | The program Deck reaches hosts with, when it is not `ssh` on the `PATH`. |
-| `NOEMA_DECK_SSH_CONFIG` | The file Deck reads hosts from, in place of `~/.ssh/config`. `ssh` itself does not read it. |
-| `NOEMA_DECK_SECURITY` | The program Deck keeps hosts' passwords with, in place of the macOS Keychain's `/usr/bin/security`. |
+| `NOEMA_ADE_ANTIGRAVITY` | The Antigravity CLI executable, when it is not `agy` on the `PATH`. |
+| `NOEMA_ADE_ANTIGRAVITY_HOME` | Where ADE reads Antigravity's conversations, in place of `~/.gemini/antigravity-cli`. `agy` itself does not read it. |
+| `NOEMA_ADE_SSH` | The program ADE reaches hosts with, when it is not `ssh` on the `PATH`. |
+| `NOEMA_ADE_SSH_CONFIG` | The file ADE reads hosts from, in place of `~/.ssh/config`. `ssh` itself does not read it. |
+| `NOEMA_ADE_SECURITY` | The program ADE keeps hosts' passwords with, in place of the macOS Keychain's `/usr/bin/security`. |
 
 ## Check
 
@@ -40,7 +40,7 @@ scripts/selftest.sh
 
 `scripts/selftest.sh` builds the interface first, and that build fails on a type error. `npm run check` in `ui/` checks the types alone.
 
-The self-test drives the map, the session list, terminal tabs and groups, the side panel, the monitor, a new session, an import, hosts, Settings with its Profile, Agents, Usage and Hosts pages, chats of every agent, one on a host, the Web section, and shortcuts from inside the page. It uses a fixture store, fixture sessions with a reply's tokens each, a small Git repository, an `ssh` config that names one host, and stand-ins for Claude Code, Codex, Antigravity, `ssh`, which runs what it is given on this machine, gives each host a Claude Code folder of its own and wants a password of one host, the Keychain, and the program that opens links, so it changes nothing of yours, and reads only what this machine is doing, for the monitor. It shortens Deck's waits on panes (`timing` in `ui/src/app/state.ts`), and each step that tests one waits it out, so a run takes about half a minute. The steps build on one another, so they run as a whole.
+The self-test drives the map, the session list, terminal tabs and groups, the side panel, the monitor, a new session, an import, hosts, Settings with its Profile, Agents, Usage and Hosts pages, chats of every agent, one on a host, the Web section, and shortcuts from inside the page. It uses a fixture store, fixture sessions with a reply's tokens each, a small Git repository, an `ssh` config that names one host, and stand-ins for Claude Code, Codex, Antigravity, `ssh`, which runs what it is given on this machine, gives each host a Claude Code folder of its own and wants a password of one host, the Keychain, and the program that opens links, so it changes nothing of yours, and reads only what this machine is doing, for the monitor. It shortens ADE's waits on panes (`timing` in `ui/src/app/state.ts`), and each step that tests one waits it out, so a run takes about half a minute. The steps build on one another, so they run as a whole.
 
 `scripts/stand-ins/chat/` keeps one short real turn of each agent in its structured mode, with the same turn's record beside it: Claude Code 2.1.333 (`claude -p` on `stream-json`), Codex 0.172.0 (`codex app-server`) and Antigravity 1.5.21 (`agy acp`). In each the agent reads a file, changes it and runs a command, asking leave on the way; Claude Code asks a question first. The core's chat tests read them. Before they were kept, the folder became `/work/demo` and the home `/Users/me`, the lists of tools, commands and models were cut to a few, and what told of the account, the machine, its MCP servers and its hooks was taken out; of Codex's rollout only its events are kept. Record them again when an agent changes what it sends.
 
@@ -71,17 +71,17 @@ The last line names a JSON copy of the operations and sizes, to compare runs. He
 
 ## Release
 
-Set the version in `Cargo.toml` and `crates/noema-deck/tauri.conf.json`, commit, then push a tag that names it, with the release notes as its message:
+Set the version in `Cargo.toml` and `crates/noema-ade/tauri.conf.json`, commit, then push a tag that names it, with the release notes as its message:
 
 ```sh
 git tag -a v0.1.1 -F notes.md
 git push origin v0.1.1
 ```
 
-The message's first line is its title, such as `Noema Deck 0.1.1`, and the rest becomes the notes. Git drops lines that start with `#`, so use bold words, not headings. The Release workflow builds one app for Apple silicon and Intel, packs it in a disk image and publishes it as the tag's release, with those notes and a link to the commits. The app is signed ad hoc, not with a Developer ID, and is not notarised. To build the same disk image here for this Mac alone:
+The message's first line is its title, such as `Noema ADE 0.1.1`, and the rest becomes the notes. Git drops lines that start with `#`, so use bold words, not headings. The Release workflow builds one app for Apple silicon and Intel, packs it in a disk image and publishes it as the tag's release, with those notes and a link to the commits. The app is signed ad hoc, not with a Developer ID, and is not notarised. To build the same disk image here for this Mac alone:
 
 ```sh
-cd crates/noema-deck && npx @tauri-apps/cli@2.12.6 build --bundles app,dmg
+cd crates/noema-ade && npx @tauri-apps/cli@2.12.6 build --bundles app,dmg
 ```
 
 ## Conventions
@@ -96,5 +96,5 @@ cd crates/noema-deck && npx @tauri-apps/cli@2.12.6 build --bundles app,dmg
 | Files | Note |
 | --- | --- |
 | `ui/dist`, `ui/node_modules` | The built interface and its packages. Neither is committed. |
-| `ui/package.json` | Pins CodeMirror's and Lezer's packages to exact versions, for the side panel's editor and Markdown, and KaTeX's and Mermaid's, for its math and diagrams. It also pins xterm.js and its fit, WebGL, search and grapheme add-ons to exact versions of the 6.1 line, which is published only as pre-releases so far. Deck needs it: it is the first to tell a program of keys in full, which every agent asks for, and to keep a character an input method types with ⇧, and the grapheme add-on of the 6.0 line gives some emoji one cell. Move to 6.1.0 once it is released. `ui/src/terminal/xterm.ts` names the parts Deck reaches that xterm.js does not publish, so run the self-test after changing a version. The app carries their MIT licences in `licenses/`. |
-| `crates/noema-deck/icons/*.png`, `icon.icns` | Rendered from `icon.svg`, the Noema Kit mark, by `scripts/icons.sh`, which needs `rsvg-convert`. `ui/public/icon.svg` is the same mark with the margin cut away. |
+| `ui/package.json` | Pins CodeMirror's and Lezer's packages to exact versions, for the side panel's editor and Markdown, and KaTeX's and Mermaid's, for its math and diagrams. It also pins xterm.js and its fit, WebGL, search and grapheme add-ons to exact versions of the 6.1 line, which is published only as pre-releases so far. ADE needs it: it is the first to tell a program of keys in full, which every agent asks for, and to keep a character an input method types with ⇧, and the grapheme add-on of the 6.0 line gives some emoji one cell. Move to 6.1.0 once it is released. `ui/src/terminal/xterm.ts` names the parts ADE reaches that xterm.js does not publish, so run the self-test after changing a version. The app carries their MIT licences in `licenses/`. |
+| `crates/noema-ade/icons/*.png`, `icon.icns` | Rendered from `icon.svg`, the Noema Kit mark, by `scripts/icons.sh`, which needs `rsvg-convert`. `ui/public/icon.svg` is the same mark with the margin cut away. |

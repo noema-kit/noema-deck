@@ -236,7 +236,7 @@ export function renderList() {
 // takes out a part they do not use.
 const partNodes = Object.fromEntries(PARTS.map((part) => [part, document.querySelector<HTMLElement>(`#list-body [data-part="${part}"]`)!])) as Record<Part, HTMLElement>;
 
-/** The parts as kept: in their order, a part this Deck added since at the end, and those taken out. */
+/** The parts as kept: in their order, a part this ADE added since at the end, and those taken out. */
 export function partsFrom(text: string | null) {
   const saved: { order?: unknown; hidden?: unknown } = JSON.parse(text ?? "{}") ?? {};
   const known = (list: unknown) => (Array.isArray(list) ? list.filter((item): item is Part => PARTS.includes(item)) : []);

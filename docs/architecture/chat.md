@@ -83,7 +83,7 @@ The page keeps every row told, in `chat.ts`, and draws them in the record's orde
 
 A Claude Code chat there is `ssh -T` with the same command line as a terminal's, behind `env CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true`, under a keeper on pipes. Its record is found with one script, `wc -c` and its path under `projects`, and a stretch is `tail -c +N | head -c M`, read as bytes through the shared connection, so a first reading or a follow costs one or two `ssh` calls that open nothing.
 
-`Stretches`, in `chat::record`, is what a reading needs of a record, here or there; a test reads one record both ways to the same rows. Pictures, sub-agents' own records and forks are read on this Mac only, and such a chat is lent none of this Mac's files: no `@` list, file links or Changes. [Hosts](hosts.md) tells how Deck reaches one.
+`Stretches`, in `chat::record`, is what a reading needs of a record, here or there; a test reads one record both ways to the same rows. Pictures, sub-agents' own records and forks are read on this Mac only, and such a chat is lent none of this Mac's files: no `@` list, file links or Changes. [Hosts](hosts.md) tells how ADE reaches one.
 
 ## A tab's face
 

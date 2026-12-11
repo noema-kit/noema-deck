@@ -545,7 +545,7 @@ class Writer {
     return out;
   }
 
-  /** Makes a link open where it leads: the browser, a place on the page, or a file in Deck. */
+  /** Makes a link open where it leads: the browser, a place on the page, or a file in ADE. */
   follow(link: HTMLAnchorElement, href: string) {
     link.addEventListener("click", (event) => {
       event.preventDefault();
@@ -570,7 +570,7 @@ export function embedded(name: string, words: string | undefined, links: Links) 
   return made;
 }
 
-/** Opens where `href`, in a file in `folder`, leads: the browser, or a file in Deck. */
+/** Opens where `href`, in a file in `folder`, leads: the browser, or a file in ADE. */
 export function go(href: string, folder: string, links: Links) {
   if (/^(https?:|mailto:)/i.test(href)) return links.web(href);
   // A file's name with a line, as agents link `cluster_task.go:1215`, reads as no scheme; a `file:` URL, as Antigravity links, as its path.

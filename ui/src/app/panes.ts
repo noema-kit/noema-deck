@@ -47,7 +47,7 @@ let serials = 0; // Each pane's own number, which names it in the layout.
  * already has a place.
  */
 export function showPane(pane: Pane, spot: Spot = "tab") {
-  // One in the background takes a tab again, and stops with Deck as any other.
+  // One in the background takes a tab again, and stops with ADE as any other.
   if (pane.away) {
     pane.away = false;
     paneCall("background", { pane: pane.id, on: false }).catch(() => {});
@@ -163,7 +163,7 @@ export function goToPane(by: number | "left" | "right" | "up" | "down") {
  * `folder`, or else where the active pane works now, as a new tab in
  * Terminal starts where the last one is, or where the last session ran.
  * Beside a pane on a host it opens on that host, as it does given a `host`,
- * by a name Deck knows or an address.
+ * by a name ADE knows or an address.
  */
 export async function openShell(folder?: string | null, how: Direction | "tab" = "tab", name?: string, host = folder ? undefined : state.active?.host): Promise<TermPane | null> {
   const beside = folder || host ? null : state.active?.id ?? null;
@@ -227,10 +227,10 @@ export async function launch(pane: TermPane, command: string, args: object) {
       paneCall("close", { pane: reply.pane }).catch(() => {});
       return null;
     }
-    // Another Deck runs it: the tab stays, with the keeper's name to ask again by Run again.
+    // Another ADE runs it: the tab stays, with the keeper's name to ask again by Run again.
     if (reply.elsewhere) {
       Object.assign(pane, { keeper: reply.keeper ?? null, elsewhere: true, ended: true });
-      pane.term.write("\x1b[2mOpen in another Deck. Close it there, then Run again.\x1b[0m\r\n");
+      pane.term.write("\x1b[2mOpen in another ADE. Close it there, then Run again.\x1b[0m\r\n");
       rememberSoon();
       return null;
     }
@@ -314,7 +314,7 @@ export function addPane(name: string, folder: string | null | undefined, key: st
   pane.term.registerLinkProvider({ provideLinks: (row, done) => textLinks(pane, row).then(done, () => done(undefined)) });
   body.addEventListener("mousedown", (event) => followLink(pane, event), true);
   pane.term.onData((data) => live() && type(pane, data));
-  // A program can ask to hear when Deck turns light or dark, as Neovim does
+  // A program can ask to hear when ADE turns light or dark, as Neovim does
   // (mode 2031), and ask which it is now (996). It then reads the colours
   // again, so a running editor follows a change of theme.
   pane.term.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) => {
@@ -334,7 +334,7 @@ export function addPane(name: string, folder: string | null | undefined, key: st
     return true;
   });
   // A program asks which terminal this is (XTVERSION), and what it can do
-  // only of one that answers. Deck answers as itself, not as xterm.js: Claude
+  // only of one that answers. ADE answers as itself, not as xterm.js: Claude
   // Code treats the wheel of a terminal so named as xterm.js reports it, and
   // a pane reports it line by line, as a native terminal does.
   pane.term.parser.registerCsiHandler({ prefix: ">", final: "q" }, (params) => {
@@ -346,7 +346,7 @@ export function addPane(name: string, folder: string | null | undefined, key: st
     if (live()) type(pane, scheme());
     return true;
   });
-  // A program asks whether Deck reads what it is doing (OSC 7501), and says
+  // A program asks whether ADE reads what it is doing (OSC 7501), and says
   // so from then on. What it finished or asks for out of sight is news.
   pane.term.parser.registerOscHandler(7501, (body) => {
     if (body.trim() === "?") {
@@ -449,7 +449,7 @@ function untab(pane: Pane) {
 
 /**
  * Takes a shell's tab away and leaves it running in the background, also
- * once Deck quits, until it ends or is shown again. The open list keeps it.
+ * once ADE quits, until it ends or is shown again. The open list keeps it.
  */
 export function sendAway(pane: Pane) {
   if (!panes.includes(pane) || !canSendAway(pane)) return;
@@ -499,7 +499,7 @@ async function restart(pane: Pane) {
   }
   if (state.active === pane) state.active = fresh;
   closePane(pane);
-  // One another Deck ran is asked for again, and starts afresh once that one has let it go.
+  // One another ADE ran is asked for again, and starts afresh once that one has let it go.
   const keeper = pane.elsewhere ? pane.keeper : undefined;
   const reply = pane.shell
     ? await launch(fresh, "shell", { folder: pane.folder, host: pane.host, keeper })

@@ -6,7 +6,7 @@
 # while it waits, it ends the prompt there. Each turn it plays it also adds to
 # the conversation's transcript, as `agy` does, from `agy-record.jsonl`.
 #
-# Run as `agy named`, it stands in for an agent named in Deck's Settings
+# Run as `agy named`, it stands in for an agent named in ADE's Settings
 # instead: nothing lists its sessions, and loading one replays what was said,
 # or fails where nothing was.
 here=$(dirname "$0")
@@ -61,7 +61,7 @@ play() {
         esac
     done
     [ -n "$named" ] && answer "$1" '{"stopReason":"end_turn"}' && return
-    logs="$NOEMA_DECK_ANTIGRAVITY_HOME/brain/$session/.system_generated/logs"
+    logs="$NOEMA_ADE_ANTIGRAVITY_HOME/brain/$session/.system_generated/logs"
     mkdir -p "$logs"
     sed -e 's/"step_index":\([0-9]\)/"step_index":'"$turns"'\1/' -e "s|/work/demo|$folder|g" \
         "$here/agy-record.jsonl" >> "$logs/transcript_full.jsonl"

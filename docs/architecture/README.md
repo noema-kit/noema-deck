@@ -1,10 +1,10 @@
 # Architecture
 
-How Deck is built. [Design](../design/README.md) says what it does.
+How ADE is built. [Design](../design/README.md) says what it does.
 
 | Page | Covers |
 | --- | --- |
-| [Agents](agents.md) | The one interface every agent implements, and how Deck lists, opens and starts each agent's sessions |
+| [Agents](agents.md) | The one interface every agent implements, and how ADE lists, opens and starts each agent's sessions |
 | [Store](store.md) | The SQLite file, its tables and upgrades |
 | [Interface](interface.md) | What the page keeps, how it draws the window, and the map's canvas |
 | [Panes](panes.md) | Tabs, keepers, and the environment a pane's program runs in |
@@ -21,10 +21,10 @@ How Deck is built. [Design](../design/README.md) says what it does.
 
 ```mermaid
 flowchart LR
-    UI["ui/: map, lists, terminals, side panel, monitor and settings"] -->|map, pane, chat, files, usage, limits, search, monitor, hosts, fonts| APP["noema-deck: desktop window"]
-    UI -->|/map, /pane, /chat, /files, /usage, /limits, /search, /monitor, /hosts, /fonts| CLI["noema-deck-cli: commands and local server"]
+    UI["ui/: map, lists, terminals, side panel, monitor and settings"] -->|map, pane, chat, files, usage, limits, search, monitor, hosts, fonts| APP["noema-ade: desktop window"]
+    UI -->|/map, /pane, /chat, /files, /usage, /limits, /search, /monitor, /hosts, /fonts| CLI["noema-ade-cli: commands and local server"]
     APP --> CLI
-    APP --> CORE["noema-deck-core"]
+    APP --> CORE["noema-ade-core"]
     CLI --> CORE
     CORE --> S["SQLite store"]
     CORE --> A["Claude Code, Codex and Antigravity: session files and CLIs"]
@@ -35,9 +35,9 @@ flowchart LR
 
 | Part | Role |
 | --- | --- |
-| `noema-deck-core` | Everything Deck knows and does. No window, no arguments, no printing. |
-| `noema-deck-cli` | The commands, what they print, and a local server that gives the interface to a browser. The commands are in `src/commands/`: `sessions`, `domains`, `usage`, `monitor` and `serve`, the local server. At the crate's root, `cli.rs` holds the arguments, `find.rs` finds the domain or session a person named, and `print.rs` what the commands print. |
-| `noema-deck` | The Tauri window. Given a command, it hands it to the CLI library, so one program is both the app and the command-line tool. Its `notify` tells macOS, under Deck's own name, of an agent that waits or finished while the window was away; a page in a browser uses the web's notifications instead. |
+| `noema-ade-core` | Everything ADE knows and does. No window, no arguments, no printing. |
+| `noema-ade-cli` | The commands, what they print, and a local server that gives the interface to a browser. The commands are in `src/commands/`: `sessions`, `domains`, `usage`, `monitor` and `serve`, the local server. At the crate's root, `cli.rs` holds the arguments, `find.rs` finds the domain or session a person named, and `print.rs` what the commands print. |
+| `noema-ade` | The Tauri window. Given a command, it hands it to the CLI library, so one program is both the app and the command-line tool. Its `notify` tells macOS, under ADE's own name, of an agent that waits or finished while the window was away; a page in a browser uses the web's notifications instead. |
 | `ui/` | HTML, CSS and TypeScript with no framework, which Vite builds into `ui/dist`. [Interface files](#interface-files) lists them. |
 
 ## Core modules
@@ -46,7 +46,7 @@ flowchart LR
 | --- | --- |
 | `agent`, `agent::claude`, `agent::codex`, `agent::antigravity`, `agent::acp` | The agents, each a type with one interface, as [Agents](agents.md) tells. `agent::acp` holds the agents named in Settings, each a command that speaks ACP. |
 | `agent::records` | The agents' files, each read once and again only when it changes, on every core. `usage` and `search` both read through it. A folder is listed in the order of its names, with what each entry is, so the listing looks at no file alone and comes sorted. |
-| `model`, `model::session`, `model::domain`, `model::folder` | The things Deck works with. `model::session` and `model::domain` hold the records Deck works with, and `model::folder` folders as the interface shows them, with the home directory as `~`, and as a person types them. |
+| `model`, `model::session`, `model::domain`, `model::folder` | The things ADE works with. `model::session` and `model::domain` hold the records ADE works with, and `model::folder` folders as the interface shows them, with the home directory as `~`, and as a person types them. |
 | `store` | The SQLite file: tables and upgrades, domains, assignments, settings. |
 | `map`, `map::import` | Domains, links and assignments joined with the agents' sessions. One `Request` goes in and one `Snapshot` comes out. `map::arrange` lays the domains out by depth around one centre. `map::import` turns a folder tree into domains laid out on rings. |
 | `pane`, `pane::keep`, `pane::served` | Panes, each running a program that a keeper process holds: on a pseudoterminal, or a chat's agent on pipes; and the ports a pane's processes listen on. |
@@ -55,8 +55,8 @@ flowchart LR
 | `search` | What was said in each session, and the sessions that hold a phrase. |
 | `files`, `files::git`, `files::written`, `files::target` | Folders, files to read and save, every file's name and where text occurs, a repository's changes against a base, its worktrees, the files a session's agent wrote, and what other programs ask the window to show. |
 | `system`, `system::monitor`, `system::processes`, `system::fonts` | This machine. `system::monitor` and `system::processes` hold what the machine is doing: processors, memory, graphics, disks and network, every process, and what each pane's processes add up to. `system::fonts` holds the installed typefaces, read once: which share one width, and which draw prompt icons. |
-| `host`, `host::ssh`, `host::config`, `host::record`, `host::monitor`, `host::secret` | The machines reached over SSH: the hosts of the person's `ssh` config and those added in Deck, the commands that open a shell or run an agent there, scripts asked of a host in the background, and a host's readings for the Monitor. `host::ssh` runs `ssh`, `host::config` reads the person's `ssh` config, `host::record` reads a Claude Code record on a host, `host::monitor` takes a host's readings, and `host::secret` keeps its password. |
-| `deck` | One running Deck: the map behind a lock, the panes, the usage as last read, and the machine's readings. |
+| `host`, `host::ssh`, `host::config`, `host::record`, `host::monitor`, `host::secret` | The machines reached over SSH: the hosts of the person's `ssh` config and those added in ADE, the commands that open a shell or run an agent there, scripts asked of a host in the background, and a host's readings for the Monitor. `host::ssh` runs `ssh`, `host::config` reads the person's `ssh` config, `host::record` reads a Claude Code record on a host, `host::monitor` takes a host's readings, and `host::secret` keeps its password. |
+| `ade` | One running ADE: the map behind a lock, the panes, the usage as last read, and the machine's readings. |
 
 ## Interface files
 
@@ -85,7 +85,7 @@ The interface keeps no state of its own about domains or sessions. It sends a re
 ```mermaid
 sequenceDiagram
     participant UI as Interface
-    participant D as Deck
+    participant D as ADE
     participant M as Map
     UI->>D: map { command: "link", args }
     D->>M: handle(request)
@@ -93,8 +93,8 @@ sequenceDiagram
     M-->>UI: Snapshot: domains, links, sessions, missing
 ```
 
-Every rule lives in the core: a refused link, a domain's count, which sessions are missing. The window and the server pass the same routes through unchanged, `map`, `pane`, `chat`, `files`, `usage`, `limits`, `search`, `monitor`, `hosts` and `fonts`, so the interface behaves the same in both. A snapshot equal to the one on screen is not drawn again. An agent whose records cannot be read, say mid-update, keeps the sessions last read, so the others stay listed and Deck still starts.
+Every rule lives in the core: a refused link, a domain's count, which sessions are missing. The window and the server pass the same routes through unchanged, `map`, `pane`, `chat`, `files`, `usage`, `limits`, `search`, `monitor`, `hosts` and `fonts`, so the interface behaves the same in both. A snapshot equal to the one on screen is not drawn again. An agent whose records cannot be read, say mid-update, keeps the sessions last read, so the others stay listed and ADE still starts.
 
 ## Local server
 
-`noema-deck serve` gives the same interface to a browser. It listens on this machine only. Because a pane can type into an agent, it answers only its own page and only JSON requests, which a page from another site cannot send. With `NOEMA_DECK_SELFTEST` set, the page runs the self-test, and the server prints its report and exits with its outcome.
+`noema-ade serve` gives the same interface to a browser. It listens on this machine only. Because a pane can type into an agent, it answers only its own page and only JSON requests, which a page from another site cannot send. With `NOEMA_ADE_SELFTEST` set, the page runs the self-test, and the server prints its report and exits with its outcome.

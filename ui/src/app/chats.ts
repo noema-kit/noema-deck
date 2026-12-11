@@ -44,7 +44,7 @@ export async function showChat(pane: TermPane, on: boolean) {
       {
         agent: agentName(sessionByKey(pane.key) ?? { agent: session().agent as Agent }),
         mark: () => agentMark(pane.agent, pane.host),
-        // Antigravity's rows as it runs are not its transcript's; an agent named in Settings has none Deck reads.
+        // Antigravity's rows as it runs are not its transcript's; an agent named in Settings has none ADE reads.
         record: pane.agent === "antigravity" ? "own" : pane.agent === "acp" ? "none" : "same",
         read: (bounds) => send<ChatReply>("chat", { command: "read", args: { session: session(), ...bounds } }),
         open: here ? (path, line) => openTarget(path, line) : undefined,
@@ -183,7 +183,7 @@ async function release(pane: TermPane) {
 }
 
 /**
- * Tries again to run a chat another app ran. One another Deck holds is asked
+ * Tries again to run a chat another app ran. One another ADE holds is asked
  * for again; a Codex whose thread the Codex app held starts afresh.
  */
 async function retry(pane: TermPane) {
@@ -218,7 +218,7 @@ async function startChat(pane: TermPane, keeper?: string | null) {
   pane.asked = true;
   try {
     const reply = await paneCall("open", { session: refOf(session), rows: pane.term.rows, cols: pane.term.cols, chat: true, keeper });
-    // Another Deck runs it: this one reads the record, and keeps the keeper's name to ask again.
+    // Another ADE runs it: this one reads the record, and keeps the keeper's name to ask again.
     if (reply.elsewhere && panes.includes(pane)) {
       Object.assign(pane, { keeper: reply.keeper ?? keeper ?? null, asked: false, elsewhere: true });
       pane.chat?.set({ live: false, held: false, elsewhere: true });

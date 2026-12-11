@@ -1,22 +1,22 @@
 <p align="center">
-  <img src="crates/noema-deck/icons/icon.png" width="112" alt="">
+  <img src="crates/noema-ade/icons/icon.png" width="112" alt="">
 </p>
 
-<h1 align="center">Noema Deck</h1>
+<h1 align="center">Noema ADE</h1>
 
 <p align="center">
-  <b>One map for all your coding agents' sessions.</b><br>
-  Claude Code, Codex, Antigravity and any ACP agent: sorted by topic, run as chat or terminal, here or over SSH.
+  <b>The agent-centric development environment for the age of agents.</b><br>
+  Claude Code, Codex, Antigravity and any ACP agent in one window: sorted by topic, run as chat or terminal, here or over SSH.
 </p>
 
 <p align="center">
-  <a href="https://github.com/noema-kit/noema-deck/releases/latest"><img src="https://img.shields.io/github/v/release/noema-kit/noema-deck?label=release" alt="Latest release"></a>
+  <a href="https://github.com/noema-kit/noema-ade/releases/latest"><img src="https://img.shields.io/github/v/release/noema-kit/noema-ade?label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platform-macOS-lightgrey" alt="macOS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT licence"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/noema-kit/noema-deck/releases/latest">Download</a> ·
+  <a href="https://github.com/noema-kit/noema-ade/releases/latest">Download</a> ·
   <a href="docs/design/README.md">Design</a> ·
   <a href="docs/architecture/README.md">Architecture</a> ·
   <a href="docs/themes.md">Themes</a>
@@ -27,16 +27,18 @@
   <img src="docs/images/map-light.jpg" alt="The domain tree on the left, the map of domains in the middle and the Kernel domain's sessions on the right">
 </picture>
 
-## Why Deck
+## Why an ADE
 
-Agents keep every session as a flat history, one list per agent. Deck adds one idea, **domains**, and runs every session in one window.
+An IDE is built around files: you write the code and tools assist. In the age of agents, agents write and run the code, and the work lives in their sessions, which each agent keeps as a flat history of its own.
+
+Noema ADE, an agentic development environment, puts the agent session at the centre. It adds one idea, **domains**, to sort every agent's sessions by topic, and runs each session in one window beside the files, changes and machine it works on.
 
 | | |
 | --- | --- |
 | **Topic map** | Sessions of every agent in nested domains. Size shows how many, colour how recent. |
 | **Agent-native** | Your agents' own CLIs and records, with your own sign-in. No copies, no wrappers. |
 | **Chat or terminal** | One session, two faces, one key (⇧⌘J). Read any past session as a chat at once. |
-| **Keeps working** | An agent finishes its turn after Deck quits, and a shell in the background runs on. Tabs come back as you left them. |
+| **Keeps working** | An agent finishes its turn after ADE quits, and a shell in the background runs on. Tabs come back as you left them. |
 | **One window** | Changes, files, served pages, monitor and usage beside the agent. |
 | **Local** | One SQLite file. Passwords in the Keychain only. Nothing installed on hosts. |
 
@@ -87,7 +89,7 @@ Agents keep every session as a flat history, one list per agent. Deck adds one i
       </picture>
     </td>
     <td width="50%">
-      <img src="docs/images/galaxy.jpg" alt="Deck in the Galaxy theme, with domains drawn as stars">
+      <img src="docs/images/galaxy.jpg" alt="ADE in the Galaxy theme, with domains drawn as stars">
     </td>
   </tr>
   <tr>
@@ -98,14 +100,14 @@ Agents keep every session as a flat history, one list per agent. Deck adds one i
 
 ## Install
 
-Download the disk image from [Releases](https://github.com/noema-kit/noema-deck/releases/latest) and move Deck to Applications. It is not notarised: open it once, then choose **Open Anyway** in System Settings › Privacy & Security, or run `xattr -dr com.apple.quarantine "/Applications/Noema Deck.app"`.
+Download the disk image from [Releases](https://github.com/noema-kit/noema-ade/releases/latest) and move ADE to Applications. It is not notarised: open it once, then choose **Open Anyway** in System Settings › Privacy & Security, or run `xattr -dr com.apple.quarantine "/Applications/Noema ADE.app"`.
 
 Needs one of [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex) or the Antigravity CLI (`agy`).
 
 Build with Rust 1.95 and Node.js 22.17 or later:
 
 ```sh
-cargo run -p noema-deck     # the desktop app
+cargo run -p noema-ade     # the desktop app
 scripts/ui.sh               # build the interface for serve
 cargo run -- serve          # the interface at http://127.0.0.1:4270
 cargo run -- --help         # the command-line tool
@@ -119,7 +121,7 @@ cargo run -- --help         # the command-line tool
 
 ## How it works
 
-- **Agents own the sessions.** Terminals run `claude --resume`, `codex resume` or `agy --conversation`; chats drive Claude Code's stream-json, `codex app-server` or ACP. Deck stores only domains, links and assignments.
+- **Agents own the sessions.** Terminals run `claude --resume`, `codex resume` or `agy --conversation`; chats drive Claude Code's stream-json, `codex app-server` or ACP. ADE stores only domains, links and assignments.
 - **The core owns the rules.** A Rust core answers every request with a snapshot. The window and a local web server pass requests through; the interface only draws. [Architecture](docs/architecture/README.md) maps the crates, the core's modules and the page's folders.
 - **Nothing extra.** HTML and TypeScript without a framework, your login shell, your installed fonts.
 
@@ -127,13 +129,13 @@ cargo run -- --help         # the command-line tool
 
 | | |
 | --- | --- |
-| [Design](docs/design/README.md) | What Deck does, and why |
+| [Design](docs/design/README.md) | What ADE does, and why |
 | [Architecture](docs/architecture/README.md) | How it is built |
 | [Themes](docs/themes.md) | How to make a theme |
 | [Development](docs/development.md) | Building, testing and releasing |
 | [Index](docs/README.md) | Every page in one list |
 
-Deck is the first tool of [Noema Kit](https://github.com/noema-kit), a set of tools for an AI-native personal knowledge system.
+ADE is the first tool of [Noema Kit](https://github.com/noema-kit), a set of tools for an AI-native personal knowledge system.
 
 ## Licence
 

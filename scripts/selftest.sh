@@ -1,9 +1,9 @@
 #!/bin/sh
-# Runs the interface's self-test. By default `noema-deck-cli serve` serves the
+# Runs the interface's self-test. By default `noema-ade-cli serve` serves the
 # interface to a headless Chrome, so no window opens; set `CHROME` to pick the
 # browser. Pass `window` to run it in the real desktop window instead, or
 # `hold` to do that and keep a pane open for fifteen seconds partway through.
-# Deck gets a fixture store, three fixture Claude Code sessions, one Codex
+# ADE gets a fixture store, three fixture Claude Code sessions, one Codex
 # session and one Antigravity conversation, each agent with a reply's tokens
 # and its plan's limits, a small folder tree, a small Git repository,
 # stand-ins for the agents, a plain shell and an opener for links, so nothing
@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 mode=${1:-headless}
 
 work=$(mktemp -d)
-# Panes' keepers outlive Deck while their programs have work, and stand-in
+# Panes' keepers outlive ADE while their programs have work, and stand-in
 # agents that report nothing count as having some for a minute.
 trap 'pkill -f -- "--keep $work/" || true; rm -rf "$work"' EXIT
 
@@ -72,7 +72,7 @@ flowchart LR
 EOF
 printf '\nAs Antigravity links a file, [by its URL](file://%s/new.md).\n' "$repo" >> "$repo/README.md"
 git -C "$repo" add notes.md README.md
-git -C "$repo" -c user.name=Deck -c user.email=deck@example.com -c commit.gpgSign=false \
+git -C "$repo" -c user.name=ADE -c user.email=ade@example.com -c commit.gpgSign=false \
     -c core.hooksPath=/dev/null commit -q -m First
 printf 'One\nTwo, changed\nThree\n' > "$repo/notes.md"
 printf 'New\n' > "$repo/new.md"
@@ -226,20 +226,20 @@ chmod +x "$work/opener"
 
 export CLAUDE_CONFIG_DIR="$work/claude"
 export CODEX_HOME="$work/codex"
-export NOEMA_DECK_STORE="$work/deck.db"
-export NOEMA_DECK_CLAUDE="$work/agent"
-export NOEMA_DECK_CODEX="$work/codex-agent"
-export NOEMA_DECK_ANTIGRAVITY_HOME="$agy"
-export NOEMA_DECK_ANTIGRAVITY="$work/agy-agent"
-export NOEMA_DECK_OPEN="$work/opener"
-export NOEMA_DECK_SSH="$work/ssh"
-export NOEMA_DECK_SSH_CONFIG="$work/ssh_config"
-export NOEMA_DECK_SECURITY="$work/security"
+export NOEMA_ADE_STORE="$work/deck.db"
+export NOEMA_ADE_CLAUDE="$work/agent"
+export NOEMA_ADE_CODEX="$work/codex-agent"
+export NOEMA_ADE_ANTIGRAVITY_HOME="$agy"
+export NOEMA_ADE_ANTIGRAVITY="$work/agy-agent"
+export NOEMA_ADE_OPEN="$work/opener"
+export NOEMA_ADE_SSH="$work/ssh"
+export NOEMA_ADE_SSH_CONFIG="$work/ssh_config"
+export NOEMA_ADE_SECURITY="$work/security"
 export SHELL=/bin/sh
-export NOEMA_DECK_SELFTEST="$mode"
+export NOEMA_ADE_SELFTEST="$mode"
 
 if [ "$mode" != headless ]; then
-    cargo run --quiet -p noema-deck
+    cargo run --quiet -p noema-ade
     exit
 fi
 
@@ -256,12 +256,12 @@ if [ -z "$chrome" ]; then
     exit 1
 fi
 
-cargo build --quiet -p noema-deck-cli
+cargo build --quiet -p noema-ade-cli
 scripts/ui.sh
 # The server takes any free port and names it on its first line. A page
 # that goes away breaks the reads it was waiting on, which the server notes;
 # those notes are shown only when the run fails.
-target/debug/noema-deck-cli serve --port 0 > "$work/report" 2> "$work/notes" &
+target/debug/noema-ade-cli serve --port 0 > "$work/report" 2> "$work/notes" &
 server=$!
 until url=$(grep -o 'http://[^ ]*' "$work/report"); do
     kill -0 "$server" 2> /dev/null || exit 1

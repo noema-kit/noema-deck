@@ -111,10 +111,10 @@ async function disconnect(host: Host) {
   checkHosts();
 }
 
-/** What Deck keeps of a host, as the core takes it. */
+/** What ADE keeps of a host, as the core takes it. */
 const record = ({ name, address, port, folder, hidden }: Host, more: Partial<Host> = {}) => ({ name, address, port, folder, hidden, ...more });
 
-/** Takes a host out of Deck: one added here is deleted, with its password, and one the `ssh` config names is hidden. Either can be taken back. */
+/** Takes a host out of ADE: one added here is deleted, with its password, and one the `ssh` config names is hidden. Either can be taken back. */
 async function remove(host: Host) {
   if (editing?.was?.name === host.name) stopEditing();
   if (host.config) {

@@ -21,14 +21,14 @@ export interface Pane {
   serial: number; // Its own number, which names it in the layout.
   id: PaneId | null; // The core's number for it, once its process runs.
   key: string | null; // Its session, or null for a shell and for a session not yet started.
-  keeper: string | null; // The name of the process that holds its program, and may outlive Deck.
+  keeper: string | null; // The name of the process that holds its program, and may outlive ADE.
   agent: Agent | undefined;
   folder: string | null | undefined;
   shell?: boolean; // Whether it runs the login shell, which may run an agent typed at its prompt.
   name?: string; // What a shell was renamed to.
   host?: string; // The host it runs on, over SSH. This machine when none.
   away?: boolean; // Whether it runs in the background, with no tab.
-  elsewhere?: boolean; // Whether another Deck runs it, so this one only shows it until that one lets go.
+  elsewhere?: boolean; // Whether another ADE runs it, so this one only shows it until that one lets go.
   node: HTMLElement; // Its body, which shows while its tab is in front.
   face: Face; // What fills its body.
   tab: HTMLElement; // Its tab in its group's strip.
@@ -69,7 +69,7 @@ export interface Face {
   close(): void;
 }
 
-/** A pane whose body is a terminal, with what Deck keeps about that terminal. */
+/** A pane whose body is a terminal, with what ADE keeps about that terminal. */
 export interface TermPane extends Pane {
   body: HTMLElement; // Where its terminal is drawn.
   term: Terminal;
@@ -97,7 +97,7 @@ export interface TermPane extends Pane {
   reads?: boolean; // Whether the chat shows in place of the terminal.
   handing?: boolean; // Whether its terminal, turned to while the chat's agent worked, takes the session once that agent is done.
   early?: ChatEvent[]; // What its chat's agent told before the chat was there to take it.
-  draft?: string; // What was typed in its chat when Deck last stopped.
+  draft?: string; // What was typed in its chat when ADE last stopped.
   wanted?: Record<string, string>; // What a fork's agent is to run with: what the chat it came from ran with.
   begun?: object; // How its new session was started, which starts it again in the other face until the agent stores it.
   typed?: { agent: Agent; since: number; folder: string | null; known: Set<string> }; // The agent its shell runs, as typed there: since when, in which folder, and the sessions that agent had then.
@@ -126,7 +126,7 @@ export type Opening = "chat" | "terminal";
 export const WIDTHS = { list: [200, 264, 520], panel: [260, 320, 560] };
 export type Side = keyof typeof WIDTHS;
 
-/** How long Deck waits on a pane, in milliseconds. The self-test shortens these and waits each one out. */
+/** How long ADE waits on a pane, in milliseconds. The self-test shortens these and waits each one out. */
 export const timing = {
   quiet: 3000, // Without output before an open session counts as quiet.
   linger: 2000, // A pane whose process ends sooner stays up, so what it printed can be read.
@@ -166,10 +166,10 @@ export const state = {
 export const panes: Pane[] = []; // Every open pane, in the order opened.
 export const shown: Pane[] = []; // The panes on screen, each the front tab of its group, in reading order. Kept to match the layout.
 
-/** Choices about how Deck behaves, kept with the window's, which Settings changes. */
+/** Choices about how ADE behaves, kept with the window's, which Settings changes. */
 export const choices = {
   opensAs: (kept("face") ?? "terminal") as Opening, // The face sessions open with, a choice about the layout kept with the window's.
-  notifies: kept("notify") ?? "on", // Whether an agent that waits or finishes while Deck is away is told of.
+  notifies: kept("notify") ?? "on", // Whether an agent that waits or finishes while ADE is away is told of.
   wakesOn: kept("wake") ?? "open", // Whether a chat starts its agent as it opens, or only once something is typed.
   firstAgent: kept("first-agent") ?? "last", // The agent New session offers first, or the one last used.
   chatSize: kept("chat-size") ?? "14", // The size of a chat's text, in pixels.

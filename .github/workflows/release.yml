@@ -30,9 +30,9 @@ jobs:
       - name: Check the interface's types and build it
         run: scripts/ui.sh
       - name: Check the tag names this version
-        run: test "${GITHUB_REF_NAME#v}" = "$(jq -r .version crates/noema-deck/tauri.conf.json)"
+        run: test "${GITHUB_REF_NAME#v}" = "$(jq -r .version crates/noema-ade/tauri.conf.json)"
       - name: Build the app and its disk image
-        working-directory: crates/noema-deck
+        working-directory: crates/noema-ade
         run: npx --yes @tauri-apps/cli@2.12.6 build --target universal-apple-darwin --bundles app,dmg
       - name: Publish the release
         env:
@@ -42,7 +42,7 @@ jobs:
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           {
             git tag --list --format='%(contents:body)' "$GITHUB_REF_NAME"
-            echo 'Noema Deck is not notarised. After moving it to Applications, open it once, then choose **Open Anyway** in System Settings → Privacy & Security, or run `xattr -dr com.apple.quarantine "/Applications/Noema Deck.app"`.'
+            echo 'Noema ADE is not notarised. After moving it to Applications, open it once, then choose **Open Anyway** in System Settings → Privacy & Security, or run `xattr -dr com.apple.quarantine "/Applications/Noema ADE.app"`.'
           } > notes.md
           gh release create "$GITHUB_REF_NAME" target/universal-apple-darwin/release/bundle/dmg/*.dmg \
-            --title "Noema Deck $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
+            --title "Noema ADE $GITHUB_REF_NAME" --notes-file notes.md --generate-notes

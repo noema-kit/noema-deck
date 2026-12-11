@@ -1,6 +1,6 @@
-// The parts of xterm.js that Deck reaches and xterm.js does not publish. Their
+// The parts of xterm.js that ADE reaches and xterm.js does not publish. Their
 // names are those of the versions `package.json` pins, so run the self-test
-// after moving to others: it drives every one of them. Where Deck can do
+// after moving to others: it drives every one of them. Where ADE can do
 // without a part, it still checks that the part is there, so another version
 // does less rather than break.
 

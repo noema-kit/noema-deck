@@ -195,7 +195,7 @@ int handle_fault(struct mm *mm, unsigned long address, unsigned int flags)
 git = lambda *args, when=now: subprocess.run(["git", *args], cwd=kernel, check=True, capture_output=True, env={
     **os.environ, "GIT_AUTHOR_DATE": iso(when), "GIT_COMMITTER_DATE": iso(when), "HOME": str(home)})
 git("init", "-q", "-b", "main")
-git("config", "user.name", "Deck Demo")
+git("config", "user.name", "ADE Demo")
 git("config", "user.email", "demo@example.invalid")
 for days, message in [(30, "Start a toy kernel"), (24, "Map the kernel image"), (19, "Add a slab allocator"),
                       (15, "Walk page tables to the PTE"), (11, "Fault in anonymous pages"), (8, "Copy on write"),
@@ -265,7 +265,7 @@ os.utime(record, (now - 0.05 * 86400, now - 0.05 * 86400))
 
 # The store: domains, links and assignments, and a profile.
 env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "CLAUDE_CONFIG_DIR": str(claude_dir), "CODEX_HOME": str(codex_dir),
-       "NOEMA_DECK_ANTIGRAVITY_HOME": str(agy_dir)}
+       "NOEMA_ADE_ANTIGRAVITY_HOME": str(agy_dir)}
 server = subprocess.Popen([cli, "--store", store, "serve", "--ui", ui, "--port", "0"],
                           env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
 address = server.stdout.readline().split()[-1]

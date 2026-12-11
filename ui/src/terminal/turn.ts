@@ -1,6 +1,6 @@
 // The colours a program names in full, redrawn for the page. A program that
 // drew for a light ground and is now shown on a dark one, or the other way
-// round, has them turned over: Deck cannot ask such a program for other
+// round, has them turned over: ADE cannot ask such a program for other
 // colours, so each keeps its hue and its strength and takes the lightness
 // opposite its own, so black becomes white and a pale tint a deep one. Text
 // turns over exactly, so it keeps its contrast; a ground turns more gently,

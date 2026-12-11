@@ -149,7 +149,7 @@ function draw() {
   if (!where || !changes?.root) summary.replaceChildren();
   if (!where) return fill(list, "none", empty("No changes yet", "Open a session or a shell to see what it changed."));
   if (shared.context?.quiet && !state.repo) {
-    const ask = el("li", { className: "side-empty" }, el("p", { className: "lead", textContent: "Opened from another app" }), el("p", { textContent: "Deck runs Git in a folder you open only once you ask." }));
+    const ask = el("li", { className: "side-empty" }, el("p", { className: "lead", textContent: "Opened from another app" }), el("p", { textContent: "ADE runs Git in a folder you open only once you ask." }));
     ask.append(button("primary", "Compare with Git", "Read this folder's changes", () => host.trust()));
     return fill(list, `quiet ${where}`, ask);
   }

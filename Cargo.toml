@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/*"]
 # The desktop app pulls in a web view, so everyday builds and tests leave it out.
-default-members = ["crates/noema-deck-core", "crates/noema-deck-cli"]
+default-members = ["crates/noema-ade-core", "crates/noema-ade-cli"]
 resolver = "3"
 
 [workspace.package]
@@ -9,7 +9,7 @@ version = "0.1.3"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
-repository = "https://github.com/noema-kit/noema-deck"
+repository = "https://github.com/noema-kit/noema-ade"
 publish = false
 
 [workspace.lints.rust]
@@ -27,8 +27,8 @@ todo = "deny"
 unwrap_used = "deny"
 
 [workspace.dependencies]
-noema-deck-cli = { path = "crates/noema-deck-cli" }
-noema-deck-core = { path = "crates/noema-deck-core" }
+noema-ade-cli = { path = "crates/noema-ade-cli" }
+noema-ade-core = { path = "crates/noema-ade-core" }
 
 aho-corasick = "1.1"
 anyhow = "1"
@@ -55,7 +55,7 @@ uuid = { version = "1", features = ["v4"] }
 [profile.dev.package."*"]
 opt-level = 3
 
-[profile.dev.package.noema-deck-core]
+[profile.dev.package.noema-ade-core]
 opt-level = 3
 
 [profile.release]

@@ -16,7 +16,7 @@ import { keyOf, panes, refOf, sessionByKey, state, type TermPane } from "./state
 import { follow } from "./terminal";
 import { complain, toast } from "./toast";
 
-const AFTER = [300, 1200, 3000]; // Milliseconds after a line is typed in a shell that Deck looks at what it runs.
+const AFTER = [300, 1200, 3000]; // Milliseconds after a line is typed in a shell that ADE looks at what it runs.
 const EVERY = 2000; // Milliseconds between looks while a shell runs an agent, to see it end.
 const GRACE = 2500; // Milliseconds a shell has to start the agent it was told to run again.
 const REFRESH = 3000; // Milliseconds between readings of the agents' sessions while one typed is not yet found.

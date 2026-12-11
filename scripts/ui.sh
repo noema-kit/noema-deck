@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the interface into ui/dist, which `noema-deck-cli serve` serves.
+# Builds the interface into ui/dist, which `noema-ade-cli serve` serves.
 # Fetches its packages first when they are missing or the lockfile is newer.
 set -eu
 cd "$(dirname "$0")/../ui"

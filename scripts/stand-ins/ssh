@@ -32,7 +32,7 @@ if [ -f "$dir/lock-$host" ] && [ ! -f "$dir/reached-$host" ]; then
     fi
 fi
 touch "$dir/reached-$host"
-export NOEMA_DECK_REACHED="$host" CLAUDE_CONFIG_DIR="$dir/claude-$host"
+export NOEMA_ADE_REACHED="$host" CLAUDE_CONFIG_DIR="$dir/claude-$host"
 [ $# -eq 0 ] && { echo "reached $host"; exec sh -i; }
 case "$1" in "exec sh -c"*) echo "reached $host" ;; esac
 exec sh -c "$*"

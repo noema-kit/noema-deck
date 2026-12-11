@@ -1,8 +1,8 @@
 // Settings: a page for each part, in the manner of Claude's desktop app. The
 // look (theme, colour mode, typefaces) shows each change at once, and the core
-// keeps it; the other pages show who uses Deck (`profile.ts`), the shortcuts,
+// keeps it; the other pages show who uses ADE (`profile.ts`), the shortcuts,
 // the agents' usage (`usage.ts` draws it and the profile's figures) and what
-// this copy of Deck is.
+// this copy of ADE is.
 
 import { $, el, targetOf } from "../shared/dom";
 import { ACTIONS, display, keyOf, pressed, setMoved } from "../shared/keys";

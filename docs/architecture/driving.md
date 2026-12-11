@@ -6,7 +6,7 @@ A chat that runs its agent speaks to it through the agent's `Driver` in the core
 
 `open` with `chat` runs `claude -p` on `stream-json` both ways, with `--include-partial-messages`, `--replay-user-messages` and `--permission-prompt-tool stdio`, under a keeper on pipes, and greets it with `initialize`, as Anthropic's SDK does. Such a pane's `read` answers events where a terminal's answers text.
 
-`send` writes a `user` line, `interrupt` the request of that name, and `answer` the reply to a `can_use_tool` request: allow with the input the request held, with the agent's own suggestions to allow from now on, deny with a message, or the answers under each question's text. Each request is kept by its ID until it is answered, its call has a result or the turn ends, so one answered before Deck quit is not asked again of a keeper found again; any other request the agent makes, such as an MCP server's form, is refused at once, so it never waits on Deck. A picture goes as an `image` block beside the text.
+`send` writes a `user` line, `interrupt` the request of that name, and `answer` the reply to a `can_use_tool` request: allow with the input the request held, with the agent's own suggestions to allow from now on, deny with a message, or the answers under each question's text. Each request is kept by its ID until it is answered, its call has a result or the turn ends, so one answered before ADE quit is not asked again of a keeper found again; any other request the agent makes, such as an MCP server's form, is refused at once, so it never waits on ADE. A picture goes as an `image` block beside the text.
 
 `start` with `chat` starts a new session so, and with `fork` as a fork of another, resumed with `--fork-session` up to the agent's last message before the row.
 
@@ -26,7 +26,7 @@ After `initialize`, whose answer lists its models, its commands and its mode, th
 
 `send` starts a turn with `turn/start`, or joins the one running with `turn/steer`; `/compact` and `/review` are requests of their own, and a skill named after a `/` goes as one. `interrupt` is `turn/interrupt`.
 
-Asks are the server's requests for leave to run a command, to change files and for answers to questions: Allow is `accept`, the agent's proposal `acceptWithExecpolicyAmendment` or `acceptForSession`, and Deny `decline` with what was typed sent after it, or `cancel` where decline is not offered. A request Deck does not answer is refused at once, so the agent never waits on it.
+Asks are the server's requests for leave to run a command, to change files and for answers to questions: Allow is `accept`, the agent's proposal `acceptWithExecpolicyAmendment` or `acceptForSession`, and Deny `decline` with what was typed sent after it, or `cancel` where decline is not offered. A request ADE does not answer is refused at once, so the agent never waits on it.
 
 Codex takes the model, the effort and the mode with the next turn, so `set` answers with the settings at once. The modes are Codex's own four, each a policy for asking, a sandbox and who reviews:
 
@@ -35,7 +35,7 @@ Codex takes the model, the effort and the mode with the next turn, so `set` answ
 - auto, which Codex calls Approve for me and which has a reviewer agent answer what it asks;
 - and full access.
 
-A thread is opened in auto, as every session Deck opens runs in Auto mode.
+A thread is opened in auto, as every session ADE opens runs in Auto mode.
 
 Plan is a fifth mode, a collaboration mode beside the policy, kept with the mode before it: Codex talks the plan through and asks its questions, `request_user_input`, only there. `turn/start` takes it as `collaborationMode` with the model and effort, which needs `experimentalApi` declared in `initialize`, and the first turn after another mode is chosen takes `default`. A thread resumed in Plan opens in it. A question's answer is sent by each question's ID, and its step told at once, as the server tells no item for it.
 
@@ -43,7 +43,7 @@ A step still running when its turn ends was cut short, as Codex does not end an 
 
 ## Over ACP
 
-Antigravity, as `agy acp`, and the [agents named in Settings](agents.md#agents-named-in-settings) speak ACP. `agent::acp::chat` speaks the [Agent Client Protocol](https://agentclientprotocol.com), version 1: `initialize` with no files and no terminal offered, and forms as the one kind of elicitation taken, then `session/new`, `session/resume` where Deck reads the record, or `session/load`, which replays the session, where it cannot.
+Antigravity, as `agy acp`, and the [agents named in Settings](agents.md#agents-named-in-settings) speak ACP. `agent::acp::chat` speaks the [Agent Client Protocol](https://agentclientprotocol.com), version 1: `initialize` with no files and no terminal offered, and forms as the one kind of elicitation taken, then `session/new`, `session/resume` where ADE reads the record, or `session/load`, which replays the session, where it cannot.
 
 `session/update` is read into rows:
 

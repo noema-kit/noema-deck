@@ -34,7 +34,7 @@ export function renamer(pane?: Pane | null, session?: Session | null) {
 /** Takes a session out of a domain. */
 export const unassign = (domain: DomainId, session: SessionKey) => run("unassign", { domain, session: refOf(session) });
 
-/** Whether Deck can fork a session, or the one a tab runs: Claude Code's and Codex's, on this Mac. */
+/** Whether ADE can fork a session, or the one a tab runs: Claude Code's and Codex's, on this Mac. */
 export const forkable = (session: { agent?: Agent; host?: string | null }) => (session.agent === "claude" || session.agent === "codex") && !session.host;
 
 /**
@@ -94,8 +94,8 @@ export function sessionMenu(event: MouseEvent, session: Session | undefined, pan
   menu(event.currentTarget as HTMLElement, kept, { x: event.clientX, y: event.clientY });
 }
 
-/** Whether Deck can show an agent's session as a chat: any agent's on this machine, and Claude Code's on a host. */
-// On a host, Deck starts only Claude Code, which also runs there as a chat.
+/** Whether ADE can show an agent's session as a chat: any agent's on this machine, and Claude Code's on a host. */
+// On a host, ADE starts only Claude Code, which also runs there as a chat.
 export const readable = (agent?: Agent, host?: string | null) => !!agent && (!host || agent === "claude");
 /** Whether a session opens as a chat: where it can, once the person chose so in Settings. */
 // An agent named in Settings runs only as a chat.

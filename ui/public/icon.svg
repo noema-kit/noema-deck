@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824">
-  <!-- The page's icon: `crates/noema-deck/icons/icon.svg` with the margin a
+  <!-- The page's icon: `crates/noema-ade/icons/icon.svg` with the margin a
        macOS icon keeps cut away. -->
   <defs>
     <clipPath id="plate"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>

@@ -197,13 +197,13 @@ export function menuKey(pane: TermPane, event: KeyboardEvent) {
 }
 
 // What a pane calls itself when a program asks, with the version once the desktop app has said it.
-export let terminalName = "NoemaDeck";
+export let terminalName = "NoemaADE";
 tauri?.app
   ?.getVersion()
-  .then((version) => (terminalName = `NoemaDeck ${version}`))
+  .then((version) => (terminalName = `NoemaADE ${version}`))
   .catch(() => {});
 
-/** The report that says whether Deck is dark (1) or light (2). */
+/** The report that says whether ADE is dark (1) or light (2). */
 export const scheme = () => `\x1b[?997;${look.mode === "dark" ? 1 : 2}n`;
 
 /** Copies the pane's output to its terminal until the process ends or the pane closes. */

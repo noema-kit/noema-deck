@@ -1,5 +1,5 @@
 // How each open pane is doing: active, blocked, ready, quiet or ended, as its
-// marks in the lists and on its tab show, and the news told of it while Deck
+// marks in the lists and on its tab show, and the news told of it while ADE
 // is away.
 
 import { $ } from "../shared/dom";
@@ -14,7 +14,7 @@ export const seen = (pane: Pane) => state.view === "shell" && shown.includes(pan
 /**
  * How an open pane is doing. A program that reports its state is taken at
  * its word: active while it works, blocked while it waits for the person,
- * and ready once it finished out of sight. Of one that reports nothing Deck
+ * and ready once it finished out of sight. Of one that reports nothing ADE
  * knows only its output: active while it prints, and ready when it fell
  * quiet after output nobody saw.
  */
@@ -28,11 +28,11 @@ export function moodOf(pane: Pane, now: number) {
 
 /**
  * Tells the system that an agent which says what it does waits for the
- * person, or finished, while Deck is away: in the background, or hidden.
+ * person, or finished, while ADE is away: in the background, or hidden.
  */
 function news(pane: Pane, mood: "blocked" | "ready") {
   if (choices.notifies !== "on" || (document.hasFocus() && !document.hidden)) return;
-  const title = pane.title.textContent || "Noema Deck";
+  const title = pane.title.textContent || "Noema ADE";
   const body = mood === "blocked" ? waits(pane.status.now!) : pane.status.now?.state === "error" ? "Failed" : "Finished";
   // The window tells the system itself; a browser, once the person allowed it.
   if (tauri) tauri.core.invoke("notify", { title, body }).catch(() => {});

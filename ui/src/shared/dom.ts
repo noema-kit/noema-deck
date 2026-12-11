@@ -92,7 +92,10 @@ export function button(className: string, content: Node | string, label: string,
   return node;
 }
 
-/** Keeps a choice about the layout for the next run. The layout still works when it cannot be kept. */
+/**
+ * Keeps a choice about the layout for the next run. The layout still works when it cannot be kept.
+ * Keys keep the earlier name's `noema-deck-` prefix, so choices kept before carry over.
+ */
 export function keep(name: string, value: string | number) {
   try {
     localStorage.setItem(`noema-deck-${name}`, String(value));

@@ -20,7 +20,7 @@ What the program then draws again, an agent maybe the whole conversation, stays 
 
 ## State
 
-A program may tell its terminal what it is doing, by the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), OSC 7501: idle, working, blocked on a permission, a question or a sign-in, done, or failed. It first asks whether the terminal reads such reports, and reports only once answered, so the page answers, and `status.ts` keeps each pane's reports. Deck writes nothing to an agent's settings for this and never reads the screen to guess.
+A program may tell its terminal what it is doing, by the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), OSC 7501: idle, working, blocked on a permission, a question or a sign-in, done, or failed. It first asks whether the terminal reads such reports, and reports only once answered, so the page answers, and `status.ts` keeps each pane's reports. ADE writes nothing to an agent's settings for this and never reads the screen to guess.
 
 Claude Code 2.1.332 and Antigravity 1.5.19 were seen to ask and report, and Codex 0.172.0 to report without asking. Codex 0.171.0 sent nothing, and a pane without reports, like a shell's, goes by its output.
 
@@ -28,7 +28,7 @@ Claude Code 2.1.332 and Antigravity 1.5.19 were seen to ask and report, and Code
 
 An agent asks its terminal what it can do, and uses only what is answered. Captured on a pseudoterminal, Claude Code 2.1.332, Codex 0.172.0 and Antigravity 1.5.20 each ask which keys it tells of in full, by the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/); Claude Code and Antigravity ask which terminal it is (XTVERSION), and Claude Code asks about drawing a frame at once (mode 2026) only of one that named itself; Antigravity asks whether characters are measured whole (mode 2027). xterm.js 6.0.0 left the keys and the name unanswered, so in a pane each agent kept to what any terminal does.
 
-Panes answer all four: the keys and the frames through xterm.js, the name as `NoemaDeck`, and whole characters as set for good. The name is Deck's own and not xterm.js's: Claude Code treats the wheel of a terminal so named as xterm.js reports it, and a pane reports it line by line, as a native terminal does.
+Panes answer all four: the keys and the frames through xterm.js, the name as `NoemaADE`, and whole characters as set for good. The name is ADE's own and not xterm.js's: Claude Code treats the wheel of a terminal so named as xterm.js reports it, and a pane reports it line by line, as a native terminal does.
 
 ## Wheel
 

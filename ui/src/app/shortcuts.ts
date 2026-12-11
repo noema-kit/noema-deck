@@ -76,7 +76,7 @@ const SHORTCUTS: Record<string, () => unknown> = {
 };
 
 /**
- * What a key press asks of Deck, if anything. A terminal lets these keys
+ * What a key press asks of ADE, if anything. A terminal lets these keys
  * through, and the side panel takes ⌘F and ⌘W for itself.
  */
 export function shortcut(event: KeyboardEvent) {

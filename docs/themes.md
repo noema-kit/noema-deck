@@ -1,6 +1,6 @@
 # Themes
 
-A theme sets Deck's colours and typefaces and decides how the map is drawn. Deck ships two: **Noema**, the default, in light and dark, and **Galaxy**, a night sky. [Settings](design/settings.md) says how a person chooses one.
+A theme sets ADE's colours and typefaces and decides how the map is drawn. ADE ships two: **Noema**, the default, in light and dark, and **Galaxy**, a night sky. [Settings](design/settings.md) says how a person chooses one.
 
 ## A theme's folder
 
@@ -37,7 +37,7 @@ Tokens on `:root`, per mode under `:root[data-mode="light"]` and `:root[data-mod
 | `--away` | A shell running in the background. |
 | `--line`, `--field`, `--scrim`, `--shadow` | Hairlines, inputs, the veil behind a sheet, and floating pieces' shadow. |
 | `--primary-fill`, `--primary-ink`, `--primary-line` | The main button. Optional: the accent by default. |
-| `--font-ui`, `--font-mono` | The interface's and the terminals' typefaces. A person's own choice replaces them. Themes name installed typefaces only; Deck bundles none. |
+| `--font-ui`, `--font-mono` | The interface's and the terminals' typefaces. A person's own choice replaces them. Themes name installed typefaces only; ADE bundles none. |
 | `--font-display`, `--display-style`, `--display-size` | Names and headings: typeface, `normal` or `italic`, and a scale. |
 | `--map-canvas`, `--map-ink`, `--map-accent`, `--map-link`, `--map-node`, `--map-faded`, `--map-live` | The map's colours, as six-digit hex, so a painter can add an alpha. |
 | `--map-name`, `--map-top`, `--map-count` | Canvas fonts for a subdomain's name, a root domain's name, and a session count. |

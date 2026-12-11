@@ -4,7 +4,7 @@ Settings open with ⌘, or from the foot of the list, which shows your name and 
 
 | Page | Content |
 | --- | --- |
-| General | Whether sessions open as a terminal or as a chat, whether a chat starts its agent as it opens or once you type, the agent New session offers first, whether Deck notifies, and whether the side panel's editors take Vim's keys, where `:w` saves. Settings open here |
+| General | Whether sessions open as a terminal or as a chat, whether a chat starts its agent as it opens or once you type, the agent New session offers first, whether ADE notifies, and whether the side panel's editors take Vim's keys, where `:w` saves. Settings open here |
 | Profile | Your name and picture, lifetime figures and a year of token activity, as Codex's profile shows them |
 | Appearance | Theme, colour mode (light, dark or follow the system), interface font, and the size and width of a chat's text |
 | Terminal | Font, size and line height, with a preview |
@@ -22,10 +22,10 @@ There are no accounts. The name and picture stay in the store on this machine. T
 
 Usage is in two tabs, as in Codex's app. [Architecture › Usage](../architecture/usage.md) says how the figures are read.
 
-- **Overview.** A card per agent with a bar for each window of its plan, how much is used and when it starts again, as the agent itself reports it. Deck never reads an agent's login. Codex records its limits with every reply. Claude Code and Antigravity are asked through their own `/usage` command, which uses no model, when Deck starts and when the page opens, at most every two minutes. A card shows the last answer until the new one comes.
+- **Overview.** A card per agent with a bar for each window of its plan, how much is used and when it starts again, as the agent itself reports it. ADE never reads an agent's login. Codex records its limits with every reply. Claude Code and Antigravity are asked through their own `/usage` command, which uses no model, when ADE starts and when the page opens, at most every two minutes. A card shows the last answer until the new one comes.
 - **Analytics.** The last 7, 30 or 90 days, or a year a week to a bar, for every agent or one: tokens, replies, the share of input read from the prompt cache, and output; tokens by day stacked by agent, with each agent's share; then the sessions or the models that used the most. A session the agent lists opens on a click.
 
-Each reply counts once. Claude Code writes a reply in parts and copies earlier replies into a resumed session, so a reply counts by its message ID. A forked Codex session begins with a copy of the events before the fork, so an event counts by its time and running total. Deck estimates no cost: prices change, and a plan is not billed by the token.
+Each reply counts once. Claude Code writes a reply in parts and copies earlier replies into a resumed session, so a reply counts by its message ID. A forked Codex session begins with a copy of the events before the fork, so an event counts by its time and running total. ADE estimates no cost: prices change, and a plan is not billed by the token.
 
 ## Themes
 

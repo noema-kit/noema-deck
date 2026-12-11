@@ -1,5 +1,6 @@
 {
-  "name": "noema-deck-ui",
+  "name": "noema-ade-ui",
+  "description": "The interface of Noema ADE",
   "private": true,
   "type": "module",
   "scripts": {

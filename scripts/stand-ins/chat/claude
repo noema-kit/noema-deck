@@ -107,7 +107,7 @@ while IFS= read -r told; do
     case "$told" in *plan*) plan=1 ;; *) plan= ;; esac
     previewed "$told" && continue
     wrapped "$told" && continue
-    if [ -n "${NOEMA_DECK_REACHED-}" ] && [ -n "$session" ]; then
+    if [ -n "${NOEMA_ADE_REACHED-}" ] && [ -n "$session" ]; then
         mkdir -p "$CLAUDE_CONFIG_DIR/projects/host"
         cat "$(dirname "$0")/claude-record.jsonl" >> "$CLAUDE_CONFIG_DIR/projects/host/$session.jsonl"
     fi

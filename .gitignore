@@ -1,5 +1,5 @@
 /target/
-/crates/noema-deck/gen/
+/crates/noema-ade/gen/
 .DS_Store
 /ui/dist/
 /ui/node_modules/

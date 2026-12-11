@@ -1,6 +1,6 @@
 // Tooltips: what a control does, and its shortcut, on a small card beside it.
 // In the desktop window WebKit shows an element's own title late and far from
-// the pointer, so Deck shows titles itself. A title leaves its element only
+// the pointer, so ADE shows titles itself. A title leaves its element only
 // while the card stands in for it, so whatever reads titles still finds them.
 
 import { $, targetOf } from "./dom";

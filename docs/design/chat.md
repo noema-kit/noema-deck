@@ -1,6 +1,6 @@
 # Chat
 
-A session also shows as a chat: what you and the agent said, drawn from the agent's own record, and typed into without a terminal. Deck stores nothing of it, so any session reads so, whether it runs here, elsewhere or not at all. Claude Code, Codex and Antigravity read so on this Mac, and Claude Code on a [host](hosts.md#chats). An agent named in Settings › Agents, such as OpenCode, that speaks the Agent Client Protocol runs only as a chat; Deck cannot read its record, so it tells the session again each time it starts, which opening its chat does.
+A session also shows as a chat: what you and the agent said, drawn from the agent's own record, and typed into without a terminal. ADE stores nothing of it, so any session reads so, whether it runs here, elsewhere or not at all. Claude Code, Codex and Antigravity read so on this Mac, and Claude Code on a [host](hosts.md#chats). An agent named in Settings › Agents, such as OpenCode, that speaks the Agent Client Protocol runs only as a chat; ADE cannot read its record, so it tells the session again each time it starts, which opening its chat does.
 
 [Architecture › Chat](../architecture/chat.md) says how it is built.
 
@@ -8,7 +8,7 @@ A session also shows as a chat: what you and the agent said, drawn from the agen
 
 - **Two faces.** A session's tab has a switch between its chat and its terminal, and ⇧⌘J turns between them. **Read as a chat**, on a session's row in the list, opens it as a chat. A tab comes back at the next start as it was left, with what you had typed and not sent.
 - **Which face.** Settings › General says whether sessions open as a terminal or as a chat, and New session asks each time.
-- **Its agent.** A chat starts its agent, with no terminal, as it shows, unless the session's terminal runs it, so what it runs with, its commands and its context are there before anything is said. Settings › General can leave it until you type, which also starts it again once it has ended. An agent that cannot open the session says why, and what you send it then fails at once with the same words. A session another app runs, another Deck or, for Codex, its own app, shows a bar in the composer's place: Open in another app, with Retry and Branch chat.
+- **Its agent.** A chat starts its agent, with no terminal, as it shows, unless the session's terminal runs it, so what it runs with, its commands and its context are there before anything is said. Settings › General can leave it until you type, which also starts it again once it has ended. An agent that cannot open the session says why, and what you send it then fails at once with the same words. A session another app runs, another ADE or, for Codex, its own app, shows a bar in the composer's place: Open in another app, with Retry and Branch chat.
 - **One program to a tab.** A tab runs the agent's own interface in its terminal, or the agent with no terminal for its chat, never both. While the session runs in its terminal, the chat reads it, and a bar in the composer's place says so, with **Show terminal** and **Continue here**, which ends the terminal's program so the chat can run the session; turning to the terminal ends the chat's agent likewise. The face turns at once; the program changes after. **Continue here** ends no agent at work, and a terminal turned to while the chat's agent works takes the session once its turn ends. A new session its agent has not stored yet, as none is before its first message, starts again in the other face.
 - **Typed in a shell.** A session whose agent was typed in a [shell](terminal.md#tabs-and-groups) keeps that shell beneath its chat. ⌃C with no turn under way ends the session and gives the tab back to the shell; the terminal switch runs the session in the shell again.
 
@@ -40,16 +40,16 @@ A session also shows as a chat: what you and the agent said, drawn from the agen
 
 ## Your messages
 
-For Claude Code and Codex on this Mac, each has **Fork from here**, which opens a new chat that holds the conversation before that message, with the message typed in it, running with the model and effort the session ran with; and, for Claude Code, **Put back files changed since**, which asks first, then puts back what the agent changed after that message and names the files. Claude Code keeps files as they were only for sessions it ran in its own interface or as Deck's chat.
+For Claude Code and Codex on this Mac, each has **Fork from here**, which opens a new chat that holds the conversation before that message, with the message typed in it, running with the model and effort the session ran with; and, for Claude Code, **Put back files changed since**, which asks first, then puts back what the agent changed after that message and names the files. Claude Code keeps files as they were only for sessions it ran in its own interface or as ADE's chat.
 
 ## Agents named in Settings
 
-Each has a name and the command that runs it, as `opencode acp`. New session offers it by its name. Deck keeps its sessions as it keeps those on hosts, under the title the agent gives, or else the first words you sent, until you name it. A turn the agent ends having said nothing gets a note that says so, as some agents drop their own errors.
+Each has a name and the command that runs it, as `opencode acp`. New session offers it by its name. ADE keeps its sessions as it keeps those on hosts, under the title the agent gives, or else the first words you sent, until you name it. A turn the agent ends having said nothing gets a note that says so, as some agents drop their own errors.
 
 ## While away
 
-- **Notifications.** When an agent that says what it does waits for you or finishes while Deck is in the background, macOS is told, under the tab's name, for chats and terminals alike. Settings › General turns this off.
-- **Quitting mid-turn.** An agent at work in a chat finishes its turn with Deck closed, and one that asks waits; the chat shows what came meanwhile when it opens again, without asking again what you had answered. What you held for the turn's end is given back to the composer, not sent.
+- **Notifications.** When an agent that says what it does waits for you or finishes while ADE is in the background, macOS is told, under the tab's name, for chats and terminals alike. Settings › General turns this off.
+- **Quitting mid-turn.** An agent at work in a chat finishes its turn with ADE closed, and one that asks waits; the chat shows what came meanwhile when it opens again, without asking again what you had answered. What you held for the turn's end is given back to the composer, not sent.
 
 ## Not yet
 

@@ -36,7 +36,7 @@ export async function diagram(into: HTMLElement, code: string, dark: boolean, fo
     mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, theme: "base", themeVariables: colours, fontFamily: font });
     look = wanted;
   }
-  const { svg } = await mermaid.render(`deck-diagram-${(drawn += 1)}`, code);
+  const { svg } = await mermaid.render(`ade-diagram-${(drawn += 1)}`, code);
   into.innerHTML = svg;
   into.addEventListener("click", (event) => (event.target as Element).closest("a") && event.preventDefault());
 }

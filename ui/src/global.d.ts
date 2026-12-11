@@ -14,5 +14,5 @@ interface Window {
     };
   };
   /** Loads the self-test, which also hands the page to the screenshot script. */
-  deckTest(): Promise<typeof import("./test/selftest")>;
+  adeTest(): Promise<typeof import("./test/selftest")>;
 }

@@ -1,6 +1,6 @@
 # Design
 
-Deck sorts Claude Code, Codex and Antigravity sessions by domain, runs them as chats or in tabbed terminal panes beside the files they work on, on this machine or on a host over SSH, and shows what either is doing meanwhile. [Architecture](../architecture/README.md) says how it is built.
+Noema ADE is an agentic development environment for the age of agents, built around the agent session rather than the file. It sorts Claude Code, Codex and Antigravity sessions by domain, runs them as chats or in tabbed terminal panes beside the files they work on, on this machine or on a host over SSH, and shows what either is doing meanwhile. [Architecture](../architecture/README.md) says how it is built.
 
 | Page | Covers |
 | --- | --- |
@@ -15,10 +15,11 @@ Deck sorts Claude Code, Codex and Antigravity sessions by domain, runs them as c
 
 ## Principles
 
-- **Agents own their sessions.** Deck keeps no copy of a session: its terminal is the agent's own interface, and its chat draws the agent's own record. Deck stores only where each session belongs.
+- **Agent-centric.** The agent session is the unit of work. An IDE centres on the file; ADE centres on the session: what it is about, how it runs and what it changed.
+- **Agents own their sessions.** ADE keeps no copy of a session: its terminal is the agent's own interface, and its chat draws the agent's own record. ADE stores only where each session belongs.
 - **Opt in.** A session appears once it is assigned to a domain, so the map holds only work worth keeping.
 - **One place for each rule.** The core decides everything. The interface sends requests and draws what comes back.
-- **Fit in, don't take over.** Panes run the login shell with its own environment and say they are Deck's own terminal. The look uses installed fonts, follows the system's light and dark, and every shortcut can move.
+- **Fit in, don't take over.** Panes run the login shell with its own environment and say they are ADE's own terminal. The look uses installed fonts, follows the system's light and dark, and every shortcut can move.
 
 ## Model
 
@@ -40,4 +41,4 @@ Deck sorts Claude Code, Codex and Antigravity sessions by domain, runs them as c
 - Skills, system load and memory per domain
 - Links between sessions: fork, reference and handoff
 - On hosts: Codex and Antigravity sessions, files and changes, and programs that outlive a dropped connection
-- Holding what was typed for a chat's next turn while Deck is closed
+- Holding what was typed for a chat's next turn while ADE is closed

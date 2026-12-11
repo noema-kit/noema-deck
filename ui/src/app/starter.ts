@@ -26,7 +26,7 @@ const starting = { anchor: null as HTMLElement | null, chosen: { agent: "claude"
 
 /**
  * Fits the starter to the machine chosen in it. On a host only Claude Code
- * can be started, as Deck can follow only a session whose ID it chose, and
+ * can be started, as ADE can follow only a session whose ID it chose, and
  * the folder is one there: the one kept for the host, or its home.
  */
 function fitStarter() {
@@ -158,7 +158,7 @@ export function newTabMenu(anchor: HTMLElement) {
   const host = front?.host ?? undefined;
   const folder = front?.folder ?? last ?? "~";
   const domain = sessionByKey(front?.key)?.domains[0] ?? sessions.find((session) => session.folder === folder)?.domains[0] ?? state.focus ?? domains[0]?.id;
-  // On a host Deck starts only Claude Code; an agent named in Settings runs by its name.
+  // On a host ADE starts only Claude Code; an agent named in Settings runs by its name.
   const known = (Object.keys(AGENTS) as Agent[]).filter((agent) => agent !== "acp" && (!host || agent === "claude"));
   const chosen: Chosen[] = [...known.map((agent) => ({ agent })), ...(host ? [] : agents.map(({ name }) => ({ agent: "acp" as const, acp: name })))];
   const start = ({ agent, acp }: Chosen) => (domain === undefined ? toast(NO_DOMAIN) : startSession(domain, folder, null, agent!, { host, acp }));

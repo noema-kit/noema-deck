@@ -1,8 +1,8 @@
 #!/bin/sh
-# Renders every icon size from the master, `crates/noema-deck/icons/icon.svg`.
+# Renders every icon size from the master, `crates/noema-ade/icons/icon.svg`.
 # Needs `rsvg-convert`, and on macOS `iconutil` for the `.icns` file.
 set -eu
-cd "$(dirname "$0")/../crates/noema-deck/icons"
+cd "$(dirname "$0")/../crates/noema-ade/icons"
 
 render() {
     rsvg-convert --width "$1" --height "$1" icon.svg --output "$2"

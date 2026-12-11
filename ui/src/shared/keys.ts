@@ -1,4 +1,4 @@
-// Deck's keyboard shortcuts and the keys they are on. Each has its own key,
+// ADE's keyboard shortcuts and the keys they are on. Each has its own key,
 // and the person can move it to another in Settings; the core keeps the ones
 // moved. A key is written as the modifiers held, in the order `ctrl`, `alt`,
 // `shift`, `mod`, then the key's code: `shift+mod+KeyD`, where `mod` is

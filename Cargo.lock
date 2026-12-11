@@ -2307,34 +2307,34 @@ dependencies = [
 ]
 
 [[package]]
-name = "noema-deck"
+name = "noema-ade"
 version = "0.1.3"
 dependencies = [
  "anyhow",
  "clap",
  "mac-notification-sys",
- "noema-deck-cli",
- "noema-deck-core",
+ "noema-ade-cli",
+ "noema-ade-core",
  "parking_lot",
  "tauri",
  "tauri-build",
 ]
 
 [[package]]
-name = "noema-deck-cli"
+name = "noema-ade-cli"
 version = "0.1.3"
 dependencies = [
  "anyhow",
  "chrono",
  "clap",
- "noema-deck-core",
+ "noema-ade-core",
  "serde",
  "serde_json",
  "tempfile",
 ]
 
 [[package]]
-name = "noema-deck-core"
+name = "noema-ade-core"
 version = "0.1.3"
 dependencies = [
  "aho-corasick",

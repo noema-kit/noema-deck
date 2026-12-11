@@ -20,7 +20,7 @@ Claude Code's and Codex's records were read from the versions [Agents](agents.md
 
 | Agent | Plan limits |
 | --- | --- |
-| Claude Code | `claude -p /usage`, with no tools, settings or saved session, answered by Claude Code itself without a model. It keeps the answer in `.claude.json` as `cachedUsageUtilization`, whose `limits` Deck reads when it is for the account signed in |
+| Claude Code | `claude -p /usage`, with no tools, settings or saved session, answered by Claude Code itself without a model. It keeps the answer in `.claude.json` as `cachedUsageUtilization`, whose `limits` ADE reads when it is for the account signed in |
 | Codex | `rate_limits` of the latest `token_count` event. A window whose reset has passed was not used since |
 | Antigravity | `agy --print /usage --output-format json`: each model group's `5h` and `weekly` buckets, with the share remaining |
 
@@ -30,7 +30,7 @@ Claude Code and Antigravity are asked at most every two minutes and given 45 sec
 
 So the pages open on figures at hand:
 
-- **At start**, Deck reads the agents' records and asks both agents in the background. A later reading rereads only the files that changed, in a few hundredths of a second.
+- **At start**, ADE reads the agents' records and asks both agents in the background. A later reading rereads only the files that changed, in a few hundredths of a second.
 - **Antigravity's last answer** is kept in `limits.json` beside the [store](store.md), as `agy` keeps none. Claude Code keeps its own.
 - **Each card** asks its own agent, and takes the answer as it comes, showing the last one until then.
 - **A chat's usage ring** shows what is known as the chat opens, and asks its agent again when that is older than ten minutes, after a turn when older than five, and as its menu opens when older than two. It binds the model to its limit with `binding` in `chat/compose.ts`.

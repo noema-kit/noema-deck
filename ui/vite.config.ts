@@ -5,12 +5,12 @@ import { defineConfig, type Plugin } from "vite";
  * Files that reach the page as written, at the addresses `index.html` and
  * `boot.js` name. The style sheets are xterm.js's, from its package, and each
  * theme's, with the pictures it draws on: the page links them in order, so
- * Deck's own sheet follows xterm.js's and a theme's follows both. The licences
+ * ADE's own sheet follows xterm.js's and a theme's follows both. The licences
  * are xterm.js's, whose notices the built script no longer carries.
  */
 function kept(): Plugin {
   return {
-    name: "deck-kept",
+    name: "ade-kept",
     generateBundle() {
       const files = [
         ["xterm.css", "node_modules/@xterm/xterm/css/xterm.css"],

@@ -1,5 +1,5 @@
 // What the next run opens again: the open panes and their tiling, kept in the
-// store as they change, and opened again as Deck starts.
+// store as they change, and opened again as ADE starts.
 
 import type { Layout } from "../shared/types";
 import { converse, showChat } from "./chats";
@@ -68,13 +68,13 @@ export function rememberSoon() {
   remembering = setTimeout(remember, 300);
 }
 
-/** Opens the panes that were open when Deck last stopped, tiled as they were, behind the map. */
+/** Opens the panes that were open when ADE last stopped, tiled as they were, behind the map. */
 export async function reopen() {
   const { open, layout: saved } = state.snapshot.panes;
   const waits: Promise<unknown>[] = []; // The panes being found again, which are asked for before strays are.
   remembered = JSON.stringify(state.snapshot.panes);
   // Each pane keeps its keeper's name while it is found again, which may take
-  // a while when another Deck holds it, so what is kept meanwhile still names it.
+  // a while when another ADE holds it, so what is kept meanwhile still names it.
   const opened = open.map((item) => {
     if (item.kind === "shell") {
       const host = item.host ?? undefined;
@@ -89,14 +89,14 @@ export async function reopen() {
     // One typed in a shell goes back to a shell when it ends, a new one in its folder.
     const pane = Object.assign(paneFor(session), { draft: item.draft, shell: item.shell, keeper: item.keeper ?? null });
     if (item.chat) showChat(pane, true);
-    // A session at work when Deck quit may still be: its keeper is found
+    // A session at work when ADE quit may still be: its keeper is found
     // again, as its terminal's program or as its chat's. One that was only
     // read has no keeper, and runs nothing now either.
     if (item.driven) waits.push(converse(pane, item.keeper));
     return { pane, command: item.driven || item.shell || (item.chat && !item.keeper) ? null : "open", args: { session: refOf(session), keeper: item.keeper } };
   });
   // Turns the saved layout back into groups, leaving out the panes that could
-  // not open. A pane alone, as Deck kept it before it had tabs, is a group of one.
+  // not open. A pane alone, as ADE kept it before it had tabs, is a group of one.
   const restore = ({ tabs, front }: Kept): Leaf | null => {
     const found = tabs.flatMap((at) => opened[at]?.pane ?? []);
     return found.length ? { tabs: found, front: opened[front]?.pane ?? found[0] } : null;
@@ -116,7 +116,7 @@ export async function reopen() {
  * Finds again the shells whose keepers run on though no pane was kept for
  * them, as when the list of open panes lost one, and puts each in the
  * background, where it can be shown or stopped. A keeper a pane names, open
- * here or held by another Deck, is no stray.
+ * here or held by another ADE, is no stray.
  */
 export async function findStrays() {
   const known = [...state.snapshot.panes.open, ...panes].flatMap((item) => item.keeper ?? []);

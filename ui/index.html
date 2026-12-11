@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Noema Deck</title>
+  <title>Noema ADE</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <!-- In this order: Deck's sheet follows xterm.js's, and a theme's follows both.
+  <!-- In this order: ADE's sheet follows xterm.js's, and a theme's follows both.
        The build copies the first and the last as they are (see `vite.config.ts`). -->
   <link rel="stylesheet" href="xterm.css" vite-ignore>
   <link rel="stylesheet" href="/style.css">
@@ -386,7 +386,7 @@
             </div>
           </div>
           <div class="field">
-            <div><h4>Notifications</h4><p class="note">When an agent waits or finishes while Deck is away.</p></div>
+            <div><h4>Notifications</h4><p class="note">When an agent waits or finishes while ADE is away.</p></div>
             <div id="notify-choice" class="segmented" role="group" aria-label="Notifications">
               <button type="button" data-value="on">On</button>
               <button type="button" data-value="off">Off</button>
@@ -449,7 +449,7 @@
           </div>
           <h3>Preview</h3>
           <pre id="font-preview"><span data-ansi="blue">~/noema</span> <span data-ansi="magenta"> main</span> <span data-ansi="green">❯</span> cargo test
-   <span data-ansi="green">Compiling</span> noema-deck v0.1.0
+   <span data-ansi="green">Compiling</span> noema-ade v0.1.0
     <span data-ansi="green">Finished</span> in 2.4s · 0O 1lI {}[]</pre>
         </section>
 
@@ -551,13 +551,13 @@
           <div class="about">
             <img src="icon.svg" alt="" width="56" height="56">
             <div>
-              <h4>Noema Deck</h4>
+              <h4>Noema ADE</h4>
               <p id="version" class="note"></p>
             </div>
           </div>
-          <p>Organises Claude Code sessions by domain, on a map of what you work on.</p>
+          <p>The agent-centric development environment for the age of agents.</p>
           <dl class="keys">
-            <div><dt>Source</dt><dd class="text">github.com/noema-kit/noema-deck</dd></div>
+            <div><dt>Source</dt><dd class="text">github.com/noema-kit/noema-ade</dd></div>
             <div><dt>Themes</dt><dd class="text">docs/themes.md in the source</dd></div>
             <div><dt>Licence</dt><dd>MIT</dd></div>
           </dl>
@@ -570,7 +570,7 @@
     </form>
   </div>
 
-  <!-- A host in a few keys: the ones Deck knows, or an address as typed. -->
+  <!-- A host in a few keys: the ones ADE knows, or an address as typed. -->
   <div id="connect" hidden>
     <div class="sheet palette" role="dialog" aria-label="Connect to a host">
       <label class="row search">

@@ -1,6 +1,6 @@
 # Documentation
 
-- [Design](design/README.md): what Deck does, and why. Principles, model and later.
+- [Design](design/README.md): what Noema ADE, the agent-centric development environment, does, and why. Principles, model and later.
   - [Window](design/window.md): the list, the views, keys and the map
   - [Sessions](design/sessions.md): starting, finding, naming, state and quitting
   - [Terminal](design/terminal.md): tabs, groups, keys and colours

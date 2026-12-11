@@ -1,0 +1,26 @@
+[package]
+name = "noema-ade"
+description = "The agent-centric development environment for the age of agents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+noema-ade-cli.workspace = true
+noema-ade-core.workspace = true
+parking_lot.workspace = true
+tauri.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mac-notification-sys.workspace = true
